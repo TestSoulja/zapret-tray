@@ -15,9 +15,9 @@ using ZapretTray.UI;
 [assembly: AssemblyCopyright("Copyright © 2026 TestSoulja")]
 [assembly: ComVisible(false)]
 [assembly: Guid("6b0f8e2c-5c1d-4a57-9d0e-7a1c2f3b4d5e")]
-[assembly: AssemblyVersion("0.6.1.0")]
-[assembly: AssemblyFileVersion("0.6.1.0")]
-[assembly: AssemblyInformationalVersion("0.6.1")]
+[assembly: AssemblyVersion("0.6.2.0")]
+[assembly: AssemblyFileVersion("0.6.2.0")]
+[assembly: AssemblyInformationalVersion("0.6.2")]
 
 namespace ZapretTray
 {
@@ -101,7 +101,8 @@ namespace ZapretTray
 
                         AppController controller = new AppController(
                             settingsStore, activeStore, engineHost, monitor, stopper, hostsInspector, discord,
-                            localAppData, null, uiContext, null, null, flowsealUpdate, selfUpdate, autostart);
+                            localAppData, null, uiContext, null, null, flowsealUpdate, selfUpdate, autostart,
+                            null, new ConsoleWindowHider());
 
                         bool settingsFileExisted = File.Exists(settingsStore.FilePath);
                         controller.Initialize();

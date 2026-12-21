@@ -144,6 +144,17 @@ namespace ZapretTray.Tests
         }
     }
 
+    internal sealed class FakeConsoleWindowHider : IConsoleWindowHider
+    {
+        public List<int> Calls = new List<int>();
+
+        public int HideForProcess(int processId)
+        {
+            Calls.Add(processId);
+            return 1;
+        }
+    }
+
     internal sealed class FakeDiscordEnvironment : IDiscordEnvironment
     {
         public string BaseFolder;
@@ -401,6 +412,7 @@ namespace ZapretTray.Tests
         public string LogDir;
         public string LogDirectory { get { return LogDir; } }
         public FakeProcessApi Processes = new FakeProcessApi();
+        public FakeConsoleWindowHider ConsoleHider = new FakeConsoleWindowHider();
         public FakeServiceProbe Services = new FakeServiceProbe();
         public FakeNetworkProvider Network = new FakeNetworkProvider();
         public Func<DateTime> Clock;
@@ -459,7 +471,7 @@ namespace ZapretTray.Tests
             BypassMonitor monitor = new BypassMonitor(Processes, Services, Network, clock, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30));
             Stopper = new BypassStopper(Processes, Services, TimeSpan.FromMilliseconds(200), 5, delegate (int ms) { });
             Controller = new AppController(Settings, Active, Engine, monitor, Stopper, Hosts, Discord, LocalAppData, clock, null, Probe, Updates,
-                Flowseal, SelfUpdate, Autostart, Chain);
+                Flowseal, SelfUpdate, Autostart, Chain, ConsoleHider);
             Controller.OperationCompleted += delegate (object s, OperationOutcomeEventArgs e)
             {
                 LastOutcome = e.Outcome;
@@ -579,6 +591,7 @@ namespace ZapretTray.Tests
             RunGroup("geometry", TestGeometry);
             RunGroup("icons-static", TestIconsStatic);
             RunGroup("bugfix-051", TestBugfix051);
+            RunGroup("console-hide", TestConsoleHide);
             }
             catch (Exception ex)
             {

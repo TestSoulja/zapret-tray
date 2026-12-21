@@ -639,6 +639,8 @@ namespace ZapretTray.Core
         private readonly IAutostartManager _autostart;
         private readonly ChainCoordinator _chain;
         private readonly ChainStateStore _chainStore;
+        // 0.6.2: скрытие консольного окна только своего ручного обхода (winws/winws2).
+        private readonly IConsoleWindowHider _consoleHider;
         private AutostartStatus _autostartStatus;
         private volatile bool _chainCancelRequested;
         private volatile int _chainStep;
@@ -661,6 +663,7 @@ namespace ZapretTray.Core
         private NetworkStatus _network;
         private HostsBlockStatus _hosts;
         private ActiveRun _active;
+        private BypassProcessInfo _ownedBypass;
         private DateTime _lastHostsReadUtc;
         private LastEngineInfo _lastEngine;
         private LastEngineInfo _lastLaunch;
@@ -712,7 +715,8 @@ namespace ZapretTray.Core
             string localAppData, Func<DateTime> utcNow = null, SynchronizationContext uiContext = null,
             IProbeService probeService = null, IUpdateCheckService updateCheckService = null,
             IFlowsealUpdateService flowsealUpdateService = null, ISelfUpdateService selfUpdateService = null,
-            IAutostartManager autostartManager = null, ChainCoordinator chainCoordinator = null)
+            IAutostartManager autostartManager = null, ChainCoordinator chainCoordinator = null,
+            IConsoleWindowHider consoleWindowHider = null)
         {
             if (settingsStore == null) throw new ArgumentNullException("settingsStore");
             if (activeStore == null) throw new ArgumentNullException("activeStore");
@@ -744,6 +748,7 @@ namespace ZapretTray.Core
                 ? new ChainCoordinator(_chainStore, flowsealUpdateService, selfUpdateService, _probe, engineHost, monitor,
                     localAppData, engineHost.LogDirectory, _utcNow)
                 : null);
+            _consoleHider = consoleWindowHider ?? new ConsoleWindowHider();
             _chainCancelRequested = false;
             _chainStep = 0;
             _chainStepText = "";
@@ -1074,6 +1079,81 @@ namespace ZapretTray.Core
             _previousActiveFileExists = false;
         }
 
+        private static bool IsManualSingleBypass(BypassSnapshot snapshot)
+        {
+            if (snapshot == null || snapshot.Kind != BypassKind.RunningManual) return false;
+            if (snapshot.Processes == null || snapshot.Processes.Count != 1) return false;
+            BypassProcessInfo process = snapshot.Processes[0];
+            return process != null && ConsoleWindowHider.IsBypassProcessName(process.Name);
+        }
+
+        private static bool SameProcess(BypassProcessInfo a, BypassProcessInfo b)
+        {
+            if (a == null || b == null) return false;
+            return a.Pid == b.Pid && a.StartTimeUtc == b.StartTimeUtc;
+        }
+
+        private static BypassProcessInfo CloneProcess(BypassProcessInfo source)
+        {
+            BypassProcessInfo copy = new BypassProcessInfo();
+            copy.Name = source.Name;
+            copy.Pid = source.Pid;
+            copy.StartTimeUtc = source.StartTimeUtc;
+            return copy;
+        }
+
+        /// <summary>
+        /// 0.6.2: скрывать консоль только ручного обхода, который запущен треем/цепочкой:
+        /// PID+время старта совпадают с только что запущенным процессом или с active.json.
+        /// </summary>
+        private bool IsOwnedBypassProcess(BypassProcessInfo process)
+        {
+            if (process == null || !ConsoleWindowHider.IsBypassProcessName(process.Name)) return false;
+            if (SameProcess(_ownedBypass, process)) return true;
+            ActiveRun active = _active;
+            if (active != null && active.Processes != null && active.Processes.Count == 1)
+            {
+                ActiveProcessInfo info = active.Processes[0];
+                if (info != null && info.Pid == process.Pid && info.StartTimeUtc == process.StartTimeUtc
+                    && ConsoleWindowHider.IsBypassProcessName(info.Name))
+                    return true;
+            }
+            return false;
+        }
+
+        private void HideProcessConsole(int processId)
+        {
+            if (_consoleHider == null || processId <= 0) return;
+            try { _consoleHider.HideForProcess(processId); }
+            catch (Exception) { }
+        }
+
+        /// <summary>
+        /// 0.6.2: повторная проверка в RefreshLight/RefreshBeforeMenu — окно могло появиться
+        /// с задержкой после запуска winws/winws2; службу и чужие процессы не трогаем.
+        /// </summary>
+        private void EnsureBypassConsoleHidden()
+        {
+            if (_ownedBypass != null)
+            {
+                bool stillRunning = _snapshot != null && _snapshot.Processes != null
+                    && _snapshot.Processes.Any(p => SameProcess(_ownedBypass, p));
+                if (!stillRunning) _ownedBypass = null;
+            }
+            if (!IsManualSingleBypass(_snapshot)) return;
+            BypassProcessInfo process = _snapshot.Processes[0];
+            if (!IsOwnedBypassProcess(process)) return;
+            HideProcessConsole(process.Pid);
+        }
+
+        private void RecordLaunchedBypassAndHide(bool launched)
+        {
+            if (!launched || !IsManualSingleBypass(_snapshot)) return;
+            BypassProcessInfo process = _snapshot.Processes[0];
+            _ownedBypass = CloneProcess(process);
+            HideProcessConsole(process.Pid);
+        }
+
         private void RebuildState()
         {
             AppState s = new AppState();
@@ -1339,12 +1419,14 @@ namespace ZapretTray.Core
             {
                 RefreshRaw(false, false, false, false);
                 RefreshActiveMatching();
+                EnsureBypassConsoleHidden();
                 RebuildState();
                 return;
             }
             string before = BackgroundDataSignature();
             RefreshRaw(false, false, false, true);
             RefreshActiveMatching();
+            EnsureBypassConsoleHidden();
             if (string.Equals(before, BackgroundDataSignature(), StringComparison.Ordinal)) return;
             RebuildState();
         }
@@ -1366,6 +1448,7 @@ namespace ZapretTray.Core
             ReloadConfigsCore();
             RefreshRaw(true, true, true);
             RefreshActiveMatching();
+            EnsureBypassConsoleHidden();
             RebuildState();
         }
 
@@ -1613,6 +1696,7 @@ namespace ZapretTray.Core
                 }
             }
             if (!claimed) RefreshActiveMatching();
+            RecordLaunchedBypassAndHide(result.Started && pidChanged);
             // Прежние результаты проверок относились к другому запуску — до новой проверки они устарели.
             if (_probeResults != null) _probeStale = true;
 
@@ -1678,6 +1762,7 @@ namespace ZapretTray.Core
             {
                 _activeStore.Clear();
                 _active = null;
+                _ownedBypass = null;
                 _previousActiveFileExists = false;
                 // После остановки автопроверка не запускается; прежние результаты помечаются устаревшими.
                 if (_probeResults != null) _probeStale = true;
@@ -2114,6 +2199,7 @@ namespace ZapretTray.Core
             _lastLaunch = info;
 
             if (!configClaimed) RefreshActiveMatching();
+            RecordLaunchedBypassAndHide(pidChanged && result.Started);
 
             if (flow.Outcome == AutoSelectFlowOutcome.EarlyEngineFailure)
             {
@@ -2295,6 +2381,7 @@ namespace ZapretTray.Core
                 if (found != null) claimed = SaveActiveRun(found, flow.AutoSelectRan ? "auto" : "manual");
             }
             if (!claimed) RefreshActiveMatching();
+            RecordLaunchedBypassAndHide(flow.Launched && flow.LeftLive);
 
             if (flow.Launched && flow.EngineResult != null)
             {
@@ -3007,6 +3094,17 @@ namespace ZapretTray.Core
                         ClaimActiveFromChain(result.Launch.Config, "manual", result.Launch.Result, false);
                     }
                 }
+                bool chainLaunched = false;
+                if (result.StartupOutcome != StartupFlowOutcome.None)
+                {
+                    chainLaunched = result.StartupLaunched;
+                }
+                else
+                {
+                    if (result.AutoSelect != null && result.AutoSelect.Ran && result.AutoSelect.LeftLive) chainLaunched = true;
+                    if (result.Launch != null && result.Launch.Launched) chainLaunched = true;
+                }
+                RecordLaunchedBypassAndHide(chainLaunched);
                 if (result.Probe != null)
                 {
                     _probeResults = result.Probe;
