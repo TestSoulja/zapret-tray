@@ -1,0 +1,85 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using ZapretTray.Core;
+
+namespace ZapretTray.Tests
+{
+    internal static partial class TestMain
+    {
+        // ================================================================ 1.0.0: первый публичный релиз
+
+        private static void TestRelease100(string tmp)
+        {
+            string appDir = Path.Combine(Path.Combine(_root, "src"), "ZapretTray");
+            string distDir = Path.Combine(_root, "dist");
+            string exePath = Path.Combine(distDir, "ZapretTray.exe");
+            string sumsPath = Path.Combine(distDir, "SHA256SUMS.txt");
+            string readme = File.ReadAllText(Path.Combine(_root, "README.md"), Encoding.UTF8);
+            string changelog = File.ReadAllText(Path.Combine(_root, "CHANGELOG.md"), Encoding.UTF8);
+            string histReadme = File.ReadAllText(Path.Combine(Path.Combine(Path.Combine(_root, "docs"), "history"), "README.md"), Encoding.UTF8);
+            string histPath = Path.Combine(Path.Combine(Path.Combine(_root, "docs"), "history"), "1.0.0.md");
+            string histText = File.Exists(histPath) ? File.ReadAllText(histPath, Encoding.UTF8) : "";
+
+            // ---------- Версия 1.0.0 в исходниках.
+            Eq("100 app version", "1.0.0", AppInfo.Version);
+            string manifest = File.ReadAllText(Path.Combine(appDir, "app.manifest"), Encoding.UTF8);
+            string program = File.ReadAllText(Path.Combine(appDir, "Program.cs"), Encoding.UTF8);
+            Check("100 manifest version", manifest.Contains("version=\"1.0.0.0\""));
+            Check("100 program version", program.Contains("AssemblyVersion(\"1.0.0.0\")") &&
+                program.Contains("AssemblyFileVersion(\"1.0.0.0\")") &&
+                program.Contains("AssemblyInformationalVersion(\"1.0.0\")"), program);
+
+            // ---------- Релизная сборка: FileVersion 1.0.0.0 и SHA256SUMS.txt.
+            Check("100 dist exe and sums exist", File.Exists(exePath) && File.Exists(sumsPath), exePath);
+            if (File.Exists(exePath))
+            {
+                FileVersionInfo vi = FileVersionInfo.GetVersionInfo(exePath);
+                Check("100 dist exe FileVersion 1.0.0.0", vi.FileVersion == "1.0.0.0" &&
+                    vi.FileMajorPart == 1 && vi.FileMinorPart == 0 && vi.FileBuildPart == 0 && vi.FilePrivatePart == 0,
+                    vi.FileVersion);
+            }
+            if (File.Exists(exePath) && File.Exists(sumsPath))
+            {
+                byte[] sumsBytes = File.ReadAllBytes(sumsPath);
+                bool noBom = !(sumsBytes.Length >= 3 && sumsBytes[0] == 0xEF && sumsBytes[1] == 0xBB && sumsBytes[2] == 0xBF);
+                bool ascii = true, lfOnly = true;
+                for (int i = 0; i < sumsBytes.Length; i++)
+                {
+                    if (sumsBytes[i] > 127) ascii = false;
+                    if (sumsBytes[i] == 0x0D) lfOnly = false;
+                }
+                string exeHash = Sha256Hex(File.ReadAllBytes(exePath));
+                string sumsText = Encoding.ASCII.GetString(sumsBytes);
+                Check("100 SHA256SUMS.txt format and hash match exe", noBom && ascii && lfOnly &&
+                    sumsText == exeHash + "  ZapretTray.exe\n", sumsText);
+                Eq("100 self-update parses release sums", exeHash, SelfUpdateService.ParseExpectedSha256(sumsText, "ZapretTray.exe"));
+            }
+
+            // ---------- README: версия 1.0.0, чек-лист 1.0.0, без истории старых версий.
+            Check("100 readme status and checklist 1.0.0", readme.StartsWith("# Zapret Tray\n", StringComparison.Ordinal) &&
+                readme.Contains("**Статус:** 1.0.0") && readme.Contains("Ручной чек-лист 1.0.0") &&
+                readme.Contains("версия 1.0.0") && readme.Contains("(0.6.5–1.0.0)"));
+            Check("100 readme release and self-update", readme.Contains("v1.0.0") && readme.Contains("SHA256SUMS.txt") &&
+                readme.Contains("self-update") && !readme.Contains("Публичный релиз и тег ещё не создавались"));
+            Check("100 readme no placeholders", !readme.Contains("PLACEHOLDER"));
+            int readmeLines = readme.Replace("\r", "").Split('\n').Length;
+            Check("100 readme compact", readmeLines >= 250 && readmeLines <= 360, "lines=" + readmeLines);
+            Check("100 readme screenshots honestly from 0.6.8", readme.Contains("сняты на сборке 0.6.8") &&
+                !readme.Contains("**Статус:** 0.6.8") && !readme.Contains("Ручной чек-лист 0.6.8"));
+
+            // ---------- CHANGELOG 1.0.0 и история.
+            int idx100 = changelog.IndexOf("## [1.0.0] - 2026-12-21", StringComparison.Ordinal);
+            int idx068 = changelog.IndexOf("## [0.6.8] - 2026-12-21", StringComparison.Ordinal);
+            string cl100 = idx100 >= 0 && idx068 > idx100 ? changelog.Substring(idx100, idx068 - idx100) : "";
+            Check("100 changelog section 1.0.0 top", idx100 >= 0 && idx068 > idx100 &&
+                cl100.Contains("### Added") && cl100.Contains("### Changed") && cl100.Contains("### Fixed") &&
+                cl100.Contains("SHA256SUMS.txt") && cl100.Contains("v1.0.0") && !cl100.Contains("PLACEHOLDER"));
+            Check("100 history 1.0.0 exists", File.Exists(histPath) && histText.Contains("1.0.0") &&
+                histText.Contains("v1.0.0") && histText.Contains("SHA256SUMS.txt"));
+            Check("100 history readme links 1.0.0 above 0.6.8", histReadme.Contains("[1.0.0](1.0.0.md)") &&
+                histReadme.IndexOf("[1.0.0]", StringComparison.Ordinal) < histReadme.IndexOf("[0.6.8]", StringComparison.Ordinal));
+        }
+    }
+}

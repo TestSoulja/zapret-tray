@@ -1176,14 +1176,14 @@ namespace ZapretTray.Tests
                     EqInt("scroll back to top", 0, form.ScrollY);
 
                     // --- Guard-проверки исходников: без пустого MouseWheel, меню трея без Clear при Opening.
-                    Eq("version step68", "0.6.8", AppInfo.Version);
+                    Eq("version release100", "1.0.0", AppInfo.Version);
                     string appDir = Path.Combine(Path.Combine(_root, "src"), "ZapretTray");
                     string manifestSource = File.ReadAllText(Path.Combine(appDir, "app.manifest"), Encoding.UTF8);
                     string programSource = File.ReadAllText(Path.Combine(appDir, "Program.cs"), Encoding.UTF8);
-                    Check("version manifest 068", manifestSource.Contains("version=\"0.6.8.0\""));
-                    Check("version program 068", programSource.Contains("AssemblyVersion(\"0.6.8.0\")") &&
-                        programSource.Contains("AssemblyFileVersion(\"0.6.8.0\")") &&
-                        programSource.Contains("AssemblyInformationalVersion(\"0.6.8\")"), programSource);
+                    Check("version manifest 100", manifestSource.Contains("version=\"1.0.0.0\""));
+                    Check("version program 100", programSource.Contains("AssemblyVersion(\"1.0.0.0\")") &&
+                        programSource.Contains("AssemblyFileVersion(\"1.0.0.0\")") &&
+                        programSource.Contains("AssemblyInformationalVersion(\"1.0.0\")"), programSource);
                     string statusSource = File.ReadAllText(Path.Combine(appDir, "UI", "StatusForm.cs"), Encoding.UTF8);
                     Check("scroll dock order without bring to front", statusSource.Contains("Controls.Add(_scroll);") &&
                         statusSource.Contains("Controls.Add(_footer);") &&

@@ -127,8 +127,8 @@ namespace ZapretTray.Tests
                 if (wm.Success) int.TryParse(wm.Groups[1].Value, out imgW);
             }
             Check("066 readme logo removed 068", !logoImg.Success && readme.Contains("docs/zapret-tray-overview.svg"), logoImg.Value + " w=" + imgW);
-            Check("066 readme version 068", readme.Contains("**Статус:** 0.6.8") && readme.Contains("Ручной чек-лист 0.6.8") &&
-                readme.Contains("версия 0.6.8"));
+            Check("066 readme version 100", readme.Contains("**Статус:** 1.0.0") && readme.Contains("Ручной чек-лист 1.0.0") &&
+                readme.Contains("версия 1.0.0"));
             int ssStart = readme.IndexOf("## Скриншоты", StringComparison.Ordinal);
             int ssEnd = readme.IndexOf("## Ручной чек-лист", StringComparison.Ordinal);
             string ss = ssStart >= 0 && ssEnd > ssStart ? readme.Substring(ssStart, ssEnd - ssStart) : "";
