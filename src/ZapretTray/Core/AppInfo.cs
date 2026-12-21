@@ -2,7 +2,7 @@ namespace ZapretTray.Core
 {
     public static class AppInfo
     {
-        public const string Version = "0.6.5";
+        public const string Version = "0.6.6";
         public const string Copyright = "Copyright © 2026 TestSoulja";
     }
 }

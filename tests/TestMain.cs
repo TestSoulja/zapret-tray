@@ -595,6 +595,7 @@ namespace ZapretTray.Tests
             RunGroup("bugfix-063", TestBugfix063);
             RunGroup("bugfix-064", TestBugfix064);
             RunGroup("bugfix-065", TestBugfix065);
+            RunGroup("bugfix-066", TestBugfix066);
             }
             catch (Exception ex)
             {

@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
@@ -32,33 +33,24 @@ namespace ZapretTray.Tests
         {
             string[] art = RaccoonArt.AsciiArtLines;
 
-            // ---------- ASCII-арт: 30x64, рот ровный и симметричный (строки 19-24).
+            // ---------- ASCII-арт: 30x64, чистый 5-тоновый (0.6.6).
             Check("065 ascii dimensions", art.Length == 30 && RaccoonArt.AsciiColumns == 64 && RaccoonArt.AsciiRows == 30);
             bool allWidth = true;
             for (int i = 0; i < art.Length; i++)
                 if (art[i] == null || art[i].Length != 64) allWidth = false;
             Check("065 ascii each line 64 chars", allWidth);
-            bool mouthSym = true;
-            for (int r = 19; r <= 24; r++)
-                if (!IsAsciiSymmetricalRow(art[r], 18, 45)) mouthSym = false;
-            Check("065 ascii mouth rows symmetrical", mouthSym, art.Length > 24 ? art[21] + " | " + art[22] + " | " + art[23] : "");
-            // Ровный рот: по центру (колонки 31/32) симметричный стык "--" в строках 21-23, без перекоса справа.
-            Check("065 ascii mouth even seam", art[21].Contains("@@@@@@@@#--#@@@@@@@@") &&
-                art[22].Contains("#%#*--*#%#") &&
-                art[23].Contains("#*#%@@%#*#") && !art[23].Contains("+=-+") &&
-                art[21][31] == '-' && art[21][32] == '-' && art[22][31] == '-' && art[22][32] == '-' &&
-                art[23][31] == '@' && art[23][32] == '@',
-                art[21] + " | " + art[22] + " | " + art[23]);
-            string[] original = File.Exists(@"C:\VS\BGAssistant\outbox\zapret-tray-raccoon-ascii-green.txt")
-                ? File.ReadAllLines(@"C:\VS\BGAssistant\outbox\zapret-tray-raccoon-ascii-green.txt", Encoding.UTF8) : null;
-            if (original != null && original.Length == 30 && allWidth)
-            {
-                bool onlyMouthChanged = true;
-                for (int i = 0; i < 30; i++)
-                    if (i < 19 || i > 24)
-                        if (original[i] != art[i]) onlyMouthChanged = false;
-                Check("065 ascii changes only mouth rows", onlyMouthChanged);
-            }
+            bool onlyFive = true, hasDot = false, hasPlus = false, hasPct = false, hasAt = false;
+            for (int i = 0; i < art.Length; i++)
+                for (int j = 0; j < art[i].Length; j++)
+                {
+                    char ch = art[i][j];
+                    if (ch == '.') hasDot = true;
+                    else if (ch == '+') hasPlus = true;
+                    else if (ch == '%') hasPct = true;
+                    else if (ch == '@') hasAt = true;
+                    else if (ch != ' ') onlyFive = false;
+                }
+            Check("065 ascii clean five tones", onlyFive && hasDot && hasPlus && hasPct && hasAt);
 
             // ---------- Логотип SVG: 64x30, Consolas/Cascadia Mono/monospace, #36CC86 на #121821.
             string docsDir = Path.Combine(_root, "docs");
@@ -93,8 +85,9 @@ namespace ZapretTray.Tests
             Check("065 logo svg valid xml 30 lines", logoXmlOk && logoTexts == 30, "texts=" + logoTexts);
             Check("065 logo svg lines match corrected ascii", logoLinesMatch);
             Check("065 logo svg colors and font", logoSvg.Contains("#121821") && logoSvg.Contains("#36CC86") &&
-                logoSvg.Contains("Consolas") && logoSvg.Contains("Cascadia Mono") && logoSvg.Contains("monospace") &&
-                logoSvg.Contains("64") && (logoSvg.Contains("30") || logoSvg.Contains("430")));
+                logoSvg.Contains("#283445") && logoSvg.Contains("Consolas") && logoSvg.Contains("Cascadia Mono") &&
+                logoSvg.Contains("Courier New") && logoSvg.Contains("monospace") &&
+                logoSvg.Contains("font-weight=\"700\"") && logoSvg.Contains("font-size=\"16\""));
             Check("065 logo svg straight corners", !logoSvg.Contains("rx=\"") && !logoSvg.Contains("ry=\"") && !logoSvg.Contains("rounded"));
 
             // ---------- Обзорная схема: вместо щита с молнией — мини-ASCII енот на тёмной подложке.
@@ -118,19 +111,14 @@ namespace ZapretTray.Tests
             // ---------- README: логотип под заголовком, упоминание ASCII-енота, версия 0.6.5.
             string readme = File.ReadAllText(Path.Combine(_root, "README.md"), Encoding.UTF8);
             Match logoImg = Regex.Match(readme, "<img[^>]*docs/zapret-tray-logo\\.svg[^>]*>", RegexOptions.IgnoreCase);
-            bool readmeLogo = logoImg.Success && Regex.IsMatch(logoImg.Value, "width\\s*=\\s*[\"']?(3[6-9][0-9]|4[0-2][0-9])", RegexOptions.IgnoreCase);
-            if (!readmeLogo)
-            {
-                Match altImg = Regex.Match(readme, "!\\[[^\\]]*\\]\\(docs/zapret-tray-logo\\.svg\\)", RegexOptions.IgnoreCase);
-                readmeLogo = altImg.Success;
-            }
-            Check("065 readme logo image width 360-420", readmeLogo, logoImg.Value);
+            bool readmeLogo = logoImg.Success && Regex.IsMatch(logoImg.Value, "width\\s*=\\s*[\"']?(6[2-5][0-9]|660)", RegexOptions.IgnoreCase);
+            Check("066 readme logo image width 620-660", readmeLogo, logoImg.Value);
             Check("065 readme mentions green ascii raccoon", readme.Contains("ASCII-енот") && readme.Contains("зелёный ASCII-енот"));
             Check("065 readme overview kept", readme.Contains("docs/zapret-tray-overview.svg"));
-            Check("065 readme version 065", readme.Contains("**Статус:** 0.6.5") && readme.Contains("Ручной чек-лист 0.6.5") &&
-                readme.Contains("версия 0.6.5"));
+            Check("066 readme version 066", readme.Contains("**Статус:** 0.6.6") && readme.Contains("Ручной чек-лист 0.6.6") &&
+                readme.Contains("версия 0.6.6"));
             Check("065 readme old shield text removed", !readme.Contains("щит с молнией") && !readme.Contains("точка-индикатор иконки трея") &&
-                !readme.Contains("сам щит-логотип"));
+                !readme.Contains("сам щит-логотип") && !readme.Contains("прежняя иконка") && !readme.Contains("старая иконка"));
             Check("065 readme tray section ascii raccoon", readme.Contains("Иконки трея") &&
                 readme.Contains("#121821") && readme.Contains("цветом статуса"));
 

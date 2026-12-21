@@ -1339,6 +1339,9 @@ namespace ZapretTray.UI
 
         protected override void Dispose(bool disposing)
         {
+            // 0.6.6: сначала base.Dispose (дочерние контролы ещё держат _bodyFont/_smallFont и могут
+            // вызвать LayoutContent при разрушении окна), и только потом освобождаем свои шрифты.
+            base.Dispose(disposing);
             if (disposing)
             {
                 try { _tips.Dispose(); } catch (Exception) { }
@@ -1349,7 +1352,6 @@ namespace ZapretTray.UI
                 try { _markFont.Dispose(); } catch (Exception) { }
                 try { _bannerSmallFont.Dispose(); } catch (Exception) { }
             }
-            base.Dispose(disposing);
         }
     }
 }
