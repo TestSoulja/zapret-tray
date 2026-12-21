@@ -290,8 +290,8 @@ namespace ZapretTray
         public const string VerdictOffDescription = "Обход выключен: процессы winws/winws2 не найдены.";
         public const string VerdictConflictDescriptionFormat = "Конфликт: запущено несколько процессов winws/winws2 (процессов: {0}). Остановите лишние вручную.";
         public const string VerdictConflictServiceDescriptionFormat = "Конфликт: служба {0} и ручной процесс winws/winws2 работают одновременно.";
-        public const string VerdictGreenDescriptionFormat = "Bypass {0} · {1} · Discord-медиа OK · YouTube (сайт) OK";
-        public const string VerdictGreenDescriptionDohFormat = "Bypass {0} · {1} · Discord-медиа OK · YouTube (сайт, через DoH): OK";
+        public const string VerdictGreenDescriptionFormat = "Bypass {0} · {1} · Discord-медиа OK · YouTube OK";
+        public const string VerdictGreenDescriptionDohFormat = "Bypass {0} · {1} · Discord-медиа OK · YouTube (через DoH): OK";
         public const string VerdictDiscordFailedDescriptionFormat = "Discord-медиа не отвечает: {0}.";
         public const string VerdictDiscordPartialDescriptionFormat = "Discord-медиа отвечает частично: {0}.";
         public const string VerdictEngineErrorCodeDescriptionFormat = "Ошибка движка: код {0}. Откройте лог.";
@@ -307,8 +307,9 @@ namespace ZapretTray
         public const string RemarkServiceInstalledFormat = "служба {0} установлена";
         public const string RemarkUnknownConfig = "конфиг неизвестен";
         public const string RemarkYoutubeLimitedFormat = "YouTube: ограничен — {0}";
-        public const string RemarkYoutubeFailedFormat = "YouTube (сайт): не отвечает — {0}";
-        public const string RemarkYoutubeErrorFormat = "YouTube (сайт): проверка не удалась — {0}";
+        public const string RemarkYoutubePartialFormat = "YouTube: частично — {0}";
+        public const string RemarkYoutubeFailedFormat = "YouTube: не отвечает — {0}";
+        public const string RemarkYoutubeErrorFormat = "YouTube: проверка не удалась — {0}";
         public const string RemarkDiscordPartialFormat = "Discord-медиа: не отвечает {0} ({1})";
         public const string RemarkEngineCode2 = "движок: код 2 (медиа не подтверждено)";
         public const string RemarkEngineCode3 = "движок: код 3 (VPN)";
@@ -331,7 +332,8 @@ namespace ZapretTray
         public const string CheckService = "Служба zapret";
         public const string CheckHosts = "Пины hosts";
         public const string CheckDiscord = "Discord-медиа";
-        public const string CheckYoutube = "YouTube (сайт)";
+        public const string CheckYoutube = "YouTube (сайт, превью, видео)";
+        public const string CheckDiscordVoice = "Discord-голос";
         public const string MarkOk = "✓";
         public const string MarkInfo = "i";
         public const string MarkWarn = "!";
@@ -370,6 +372,20 @@ namespace ZapretTray
         public const string CheckYoutubeFailedFormat = "не отвечает ({0}) · {1} с";
         public const string CheckYoutubeOkDohFormat = "OK (через DoH) · HTTP {0} · {1} с";
         public const string CheckYoutubeLimitedDohFormat = "ограничен (через DoH) · HTTP {0} · {1} с";
+        // 1.1.0: строка YouTube с подпробами (сайт, превью, видео) — в статусе видно каждую.
+        public const string CheckYoutubeDetailOkFormat = "OK · {0} · {1} с";
+        public const string CheckYoutubeDetailOkDohFormat = "OK (через DoH) · {0} · {1} с";
+        public const string CheckYoutubeDetailLimitedFormat = "ограничен · {0} · {1} с";
+        public const string CheckYoutubeDetailLimitedDohFormat = "ограничен (через DoH) · {0} · {1} с";
+        public const string CheckYoutubePartialFormat = "частично ({0}) · {1} с";
+        public const string CheckYoutubePartialDohFormat = "частично (через DoH) ({0}) · {1} с";
+        // 1.1.0: диагностика голоса Discord (DNS + TCP; UDP не проверяется).
+        public const string CheckDiscordVoiceHint = "Проверяются DNS discord.media и TCP-порты 2053, 2083, 2087, 2096, 8443; UDP не проверяется. Только диагностика — на вердикт и автоподбор не влияет.";
+        public const string CheckDiscordVoiceOkFormat = "OK · {0} · {1} · UDP не проверяется · {2} с";
+        public const string CheckDiscordVoicePartialFormat = "частично · {0}: {1} · UDP не проверяется · {2} с";
+        public const string CheckDiscordVoiceFailedDnsFormat = "не отвечает: DNS {0} — {1} · UDP не проверяется · {2} с";
+        public const string CheckDiscordVoiceFailedTcpFormat = "не отвечает: {0} ({1}) · UDP не проверяется · {2} с";
+        public const string CheckDiscordVoiceErrorFormat = "ошибка: {0} · UDP не проверяется";
         public const string ProbeDnsBothFailed = "DNS не разрешился (системный DNS и DoH)";
         public const string CheckNotRun = "не проверялось";
         public const string CheckStaleFormat = "устарело · было: {0}";
@@ -391,8 +407,8 @@ namespace ZapretTray
         public const string HintStartSwitchFormat = "Запуск заменит работающий bypass на выбранный ALT: {0}.";
         public const string ReasonProbeBusy = "Идёт операция: проверка недоступна до её завершения.";
         public const string ReasonCheckUpdatesBusy = "Идёт операция: проверка обновлений недоступна до её завершения.";
-        public const string ConfirmAutoSelectDiscord = "Автоподбор перезапустит открытый Discord и заменит работающий bypass подобранным ALT. Несохранённый текст в Discord может пропасть.\n\nКритерий — рабочий Discord-медиа И YouTube (сайт). Проверяется кандидат движка, затем остальные ALT по порядку; перебор останавливается на первом подходящем.\n\nПродолжить?";
-        public const string ConfirmAutoSelect = "Автоподбор переберёт ALT-конфиги и заменит работающий bypass подобранным ALT.\n\nКритерий — рабочий Discord-медиа И YouTube (сайт). Проверяется кандидат движка, затем остальные ALT по порядку; перебор останавливается на первом подходящем.\n\nПродолжить?";
+        public const string ConfirmAutoSelectDiscord = "Автоподбор перезапустит открытый Discord и заменит работающий bypass подобранным ALT. Несохранённый текст в Discord может пропасть.\n\nКритерий — рабочий Discord-медиа И YouTube (сайт, превью и видео-хост). Проверяется кандидат движка, затем остальные ALT по порядку; перебор останавливается на первом подходящем.\n\nПродолжить?";
+        public const string ConfirmAutoSelect = "Автоподбор переберёт ALT-конфиги и заменит работающий bypass подобранным ALT.\n\nКритерий — рабочий Discord-медиа И YouTube (сайт, превью и видео-хост). Проверяется кандидат движка, затем остальные ALT по порядку; перебор останавливается на первом подходящем.\n\nПродолжить?";
 
         // Операции шага 2
         public const string OpAutoSelect = "Автоподбор конфига";
@@ -400,11 +416,11 @@ namespace ZapretTray
         public const string OpCheckUpdates = "Проверка обновлений";
         public const string OperationAutoSelectDisplay = "Автоподбор конфига";
         public const string ProbeSkippedBusyLog = "Проверка пропущена: предыдущая проверка ещё выполняется.";
-        public const string ProbeLogFormat = "Проверки: Discord={0}; YouTube={1}; длительность={2} мс; ошибка={3}";
+        public const string ProbeLogFormat = "Проверки: Discord={0}; YouTube={1}; голос={2}; длительность={3} мс; ошибка={4}";
 
         // Итоги автоподбора
         public const string AutoSelectSuccessTitle = "Конфиг подобран";
-        public const string AutoSelectSuccessMessageFormat = "Автоподбор выбрал ALT «{0}»: Discord-медиа OK и YouTube (сайт) OK (проверено конфигов: {1} из {2}). Конфиг сохранён в настройках и active.json.";
+        public const string AutoSelectSuccessMessageFormat = "Автоподбор выбрал ALT «{0}»: Discord-медиа OK и YouTube OK (сайт, превью, видео) (проверено конфигов: {1} из {2}). Конфиг сохранён в настройках и active.json.";
         public const string AutoSelectProgressFormat = "Автоподбор с YouTube: проверка ALT {0}/{1} — {2}";
         public const string AutoSelectProgressCandidate = "Автоподбор с YouTube: подбор кандидата движком…";
         public const string AutoSelectSuccessDiscordNotOkMessageFormat = "Автоподбор выбрал ALT «{0}», но проверка показала: Discord-медиа не OK. Перебор YouTube не запускался. Конфиг сохранён в настройках и active.json.";
@@ -512,6 +528,23 @@ namespace ZapretTray
         public const string ReasonAutostartBusy = "Идёт операция: изменить автозапуск нельзя до её завершения.";
         // 0.6.0: настройки запуска по умолчанию и миграция старых settings.json.
         public const string AutoConnectLogFormat = "Автоподключение при старте: {0}";
+        // 1.1.0: opt-in watchdog обрывов Discord (по умолчанию выключен; только уведомление, без автоперезапуска).
+        public const string DiscordWatchdogCheckBox = "Watchdog обрывов Discord: раз в 7 минут и при смене сети проверять Discord-медиа и голос; только уведомление в трее, без автоперезапуска";
+        public const string AccessibleDiscordWatchdogCheck = "Watchdog обрывов Discord: фоновая проверка Discord-медиа и голоса раз в 7 минут и при смене сети; только уведомление, без автоперезапуска";
+        public const string ReasonDiscordWatchdogBusy = "Идёт операция: изменить watchdog Discord нельзя до её завершения.";
+        public const string DiscordWatchdogToggleLogFormat = "Watchdog Discord: {0}";
+        public const string DiscordWatchdogLogFormat = "Watchdog Discord: время={0:HH:mm:ss}; повод={1}; результат={2}; причина={3}; действие={4}";
+        public const string DiscordWatchdogDueTimer = "таймер 7 мин";
+        public const string DiscordWatchdogDueNetwork = "смена сети";
+        public const string DiscordWatchdogResultOk = "ok";
+        public const string DiscordWatchdogResultProblem = "проблема";
+        public const string DiscordWatchdogActionNone = "не требуется";
+        public const string DiscordWatchdogActionAlert = "уведомление в трее: предложено вручную запустить автоподбор или перезапустить обход; автоматических действий нет";
+        public const string DiscordWatchdogActionAlertPinned = "уведомление в трее: предложено вручную проверить/перезапустить обход; закреплённый ALT не меняется; автоматических действий нет";
+        public const string DiscordWatchdogActionCooldown = "уведомление подавлено (повтор не чаще раза в 30 минут)";
+        public const string DiscordWatchdogActionBusy = "уведомление отложено: идёт другая операция";
+        public const string DiscordWatchdogAlertTitle = "Discord: возможны обрывы";
+        public const string DiscordWatchdogAlertTextFormat = "{0} (время {1:HH:mm}). Откройте Zapret Tray и нажмите «Подобрать автоматически» или «Запустить». Автоперезапуска нет.";
         public const string LaunchMigrationLog = "Настройки запуска: старый settings.json без полей — автозапуск и автоподключение включены по умолчанию.";
         public const string LaunchMigrationNotice = "Настройки запуска обновлены: автозапуск при входе в Windows и автоподключение при старте включены по умолчанию.";
         public const string LaunchDefaultsNotice = "Автозапуск при входе в Windows и автоподключение при старте включены по умолчанию.";
@@ -816,5 +849,57 @@ namespace ZapretTray
         public const string AccessibleDialogIconWarning = "Предупреждение";
         public const string AccessibleDialogIconInfo = "Сообщение";
         public const string AccessibleDialogIconQuestion = "Вопрос";
+
+        // ======================= 1.1.0: диагностика и починка hosts =======================
+        public const string MenuFixHosts = "Исправить hosts";
+        public const string MenuRestoreHosts = "Вернуть hosts из резервной копии";
+        public const string MenuUpdateHostsFlowseal = "Обновить hosts Flowseal";
+        public const string ButtonFixHosts = "Исправить hosts";
+        public const string ButtonRestoreHosts = "Вернуть hosts из резервной копии";
+        public const string ButtonUpdateHostsFlowseal = "Обновить hosts Flowseal";
+        public const string HostsReminderCheckBox = "Больше не напоминать о hosts";
+        public const string AccessibleHostsReminderCheck = "Больше не напоминать о записях hosts, которые мешают обновлению Flowseal и пинам Discord";
+        public const string HostsFixDialogTitle = "Записи в hosts";
+        public const string HostsFixDialogHeading = "Найдены записи в hosts, которые мешают обновлению Flowseal и Discord";
+        public const string HostsFixDialogMessageFormat = "Найдено: raw.githubusercontent.com — {0}, чужие/устаревшие пины ytimg/ggpht вне блока движка — {1}.\n\nИсправить? Резервная копия будет сохранена.";
+        public const string HostsProblemsShortFormat = "проблемные записи: raw.githubusercontent.com — {0}, пины ytimg/ggpht — {1} — можно исправить кнопкой „Исправить hosts“";
+        public const string HostsProblemsNoBlockFormat = "проблемные записи: raw.githubusercontent.com — {0}, пины ytimg/ggpht — {1} — можно исправить кнопкой „Исправить hosts“";
+        public const string HostsProblemsDetailFormat = "проблемные записи: raw.githubusercontent.com — {0}, пины ytimg/ggpht — {1}";
+        public const string HostsProblemsHint = "Записи raw.githubusercontent.com ломают обновление Flowseal, чужие/устаревшие пины ytimg.com/ggpht.com мешают пинам Discord. Исправление удалит только эти строки вне блока движка и сохранит резервную копию hosts.";
+        public const string HostsBlockAndProblemsFormat = "{0}; {1}";
+        public const string HostsFixDialogReminderHint = "Галочка «Больше не напоминать о hosts» отключает только это напоминание; предупреждение в окне и кнопка «Исправить hosts» остаются.";
+        public const string ReasonHostsNoProblems = "Проблемных записей в hosts не найдено.";
+        public const string ReasonHostsNoBackup = "Резервная копия hosts не найдена.";
+        public const string ReasonHostsNoBlockForBackup = "";
+        public const string OpFixHosts = "Исправление hosts";
+        public const string OperationFixHostsDisplay = "Исправление hosts";
+        public const string OpRestoreHosts = "Возврат hosts из резервной копии";
+        public const string OperationRestoreHostsDisplay = "Возврат hosts из резервной копии";
+        public const string OpUpdateHostsFlowseal = "Обновление hosts Flowseal";
+        public const string OperationUpdateHostsDisplay = "Обновление hosts Flowseal";
+        public const string HostsFixSuccessTitle = "hosts исправлен";
+        public const string HostsFixSuccessFormat = "Удалено проблемных строк: {0}. Резервная копия: {1}";
+        public const string HostsFixErrorTitle = "Не удалось исправить hosts";
+        public const string HostsFixErrorMessageFormat = "{0}";
+        public const string HostsFixLogFormat = "Hosts: удалено проблемных строк — {0} (raw.githubusercontent.com: {1}, пины ytimg/ggpht: {2}); резервная копия — {3}; удалённые строки: {4}";
+        public const string HostsFixErrorLogFormat = "Hosts: ошибка исправления — {0}";
+        public const string HostsRestoreSuccessTitle = "hosts восстановлен";
+        public const string HostsRestoreSuccessFormat = "hosts возвращён из резервной копии: {0}";
+        public const string HostsRestoreErrorTitle = "Не удалось вернуть hosts из резервной копии";
+        public const string HostsRestoreLogFormat = "Hosts: восстановлен из резервной копии — {0}";
+        public const string HostsRestoreErrorLogFormat = "Hosts: ошибка восстановления — {0}";
+        public const string HostsReminderToggleLogFormat = "Hosts: напоминания {0}";
+        public const string HostsPromptAnswerLogFormat = "Hosts: напоминание — выбран ответ «{0}»{1}; проблемные строки: {2}";
+        public const string HostsPromptFixYes = "Да";
+        public const string HostsPromptFixNo = "Нет";
+        public const string HostsPromptMutedSuffix = ", «больше не напоминать» включено";
+        public const string ConfirmRestoreHostsTitle = "Возврат hosts из резервной копии";
+        public const string ConfirmRestoreHostsQuestionFormat = "Вернуть hosts из последней резервной копии?\n\nКопия: {0}\nТекущий hosts будет заменён содержимым копии.";
+        public const string ConfirmUpdateHostsTitle = "Обновление hosts Flowseal";
+        public const string ConfirmUpdateHostsQuestion = "Обновить hosts штатным движком Flowseal?\n\nДвижок сам проверит пины Discord и при необходимости перепишет блок в hosts, сохранив резервную копию. Обход и Discord не перезапускаются.";
+        public const string HostsUpdateSuccessTitle = "hosts обновлён";
+        public const string HostsUpdateSuccessMessage = "Движок Flowseal обновил пины в hosts штатным механизмом. Резервную копию при изменении делает сам движок.";
+        public const string HostsUpdateLogFormat = "Hosts: обновление штатным движком Flowseal; результат={0}";
+        public const string DiscordWatchdogActionOffline = "уведомление не показано: сеть недоступна";
     }
 }

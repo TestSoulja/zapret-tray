@@ -19,9 +19,29 @@ namespace ZapretTray.Core
         public const string DiscordCdnIp = "162.159.131.233";
         public const string DiscordProbePath = "/attachments/0/0/probe.png";
         public const int DiscordMaxTimeSec = 6;
+        public const string YoutubeHost = "www.youtube.com";
         public const string YoutubeUrl = "https://www.youtube.com/";
         public const int YoutubeMaxTimeSec = 8;
+        // 1.1.0: расширенная YouTube-проба — сайт + превью + видео-хост (все обязательны).
+        public const string YoutubePreviewHost = "i.ytimg.com";
+        public const string YoutubePreviewUrl = "https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg";
+        public const int YoutubePreviewMaxTimeSec = 6;
+        public const string YoutubeWriteFormatHttpCode = "%{http_code}";
+        public const string YoutubePreviewWriteFormat = "%{http_code} %{size_download}";
+        // Корень redirector.googlevideo.com может отдавать TLS-ошибку (curl exit 35), а
+        // /generate_204 без подписи стабильно отвечает HTTP 204 — выбран как видео-хост.
+        public const string YoutubeVideoHost = "redirector.googlevideo.com";
+        public const string YoutubeVideoUrl = "https://redirector.googlevideo.com/generate_204";
+        public const int YoutubeVideoMaxTimeSec = 6;
         public const int OverallLimitMs = 30000;
+
+        // 1.1.0: диагностика голоса Discord (только DNS + TCP; UDP не проверяется).
+        public const string DiscordVoiceHost = "discord.media";
+        public static readonly int[] DiscordVoicePorts = new int[] { 2053, 2083, 2087, 2096, 8443 };
+        public const int DiscordVoiceMaxTimeMs = 5000;
+        public const int DiscordVoiceDnsTimeoutMs = 1500;
+        public const int DiscordVoicePortTimeoutMs = 1000;
+        public const int WatchdogProbeLimitMs = 20000;
 
         // Шаг 4: DoH-fallback для YouTube при отказе системного DNS (curl exit 6).
         public const string DohGoogleUrl = "https://dns.google/dns-query";
@@ -39,6 +59,10 @@ namespace ZapretTray.Core
         public const string StateLimited = "limited";
 
         public const string ReasonOk = "ok";
+        public const string ReasonPartial = "partial";
+        public const string ReasonEmptyBody = "empty_body";
+        public const string ReasonHttpNot200 = "http_not_200";
+        public const string ReasonDnsTimeout = "dns_timeout";
         public const string ReasonTimeout = "timeout";
         public const string ReasonTls = "tls";
         public const string ReasonDns = "dns";
@@ -77,6 +101,10 @@ namespace ZapretTray.Core
             switch (reason)
             {
                 case ProbeConstants.ReasonOk: return "ok";
+                case ProbeConstants.ReasonPartial: return "частично";
+                case ProbeConstants.ReasonEmptyBody: return "пустой ответ";
+                case ProbeConstants.ReasonHttpNot200: return "ответ не HTTP 200";
+                case ProbeConstants.ReasonDnsTimeout: return "таймаут DNS";
                 case ProbeConstants.ReasonTimeout: return "таймаут";
                 case ProbeConstants.ReasonTls: return "TLS-ошибка";
                 case ProbeConstants.ReasonDns: return "DNS не разрешился";
@@ -163,6 +191,8 @@ namespace ZapretTray.Core
     /// <summary>Одна попытка проверки YouTube: системный DNS или DoH (с --resolve или без).</summary>
     public sealed class YoutubeProbeAttempt
     {
+        /// <summary>1.1.0: к какой подпробе относится попытка: site / preview / video.</summary>
+        public string SubProbe { get; set; }
         public string Path { get; set; }
         public string Server { get; set; }
         public bool ResolveUsed { get; set; }
@@ -170,12 +200,15 @@ namespace ZapretTray.Core
         public string Arguments { get; set; }
         public int ExitCode { get; set; }
         public string HttpCode { get; set; }
+        public long BodyBytes { get; set; }
         public string State { get; set; }
         public string Reason { get; set; }
         public long ElapsedMs { get; set; }
 
         public YoutubeProbeAttempt()
         {
+            BodyBytes = -1;
+            SubProbe = "";
             Path = "";
             Server = "";
             ResolveIp = "";
@@ -184,6 +217,85 @@ namespace ZapretTray.Core
             HttpCode = "";
             State = "";
             Reason = "";
+        }
+    }
+
+    /// <summary>1.1.0: результат одной обязательной подпробы YouTube (сайт / превью / видео-хост).</summary>
+    public sealed class YoutubeSubProbeStatus
+    {
+        public string Key { get; set; }
+        public string Label { get; set; }
+        public string Host { get; set; }
+        public string Url { get; set; }
+        public string State { get; set; }
+        public string Reason { get; set; }
+        public string HttpCode { get; set; }
+        public int ExitCode { get; set; }
+        /// <summary>Размер тела ответа в байтах; -1 — не измерялся (нужен только превью).</summary>
+        public long BodyBytes { get; set; }
+        public long ElapsedMs { get; set; }
+        public bool ViaDoh { get; set; }
+        public string DohServer { get; set; }
+        public bool DohResolveUsed { get; set; }
+        public bool DnsBothFailed { get; set; }
+        public List<YoutubeProbeAttempt> Attempts { get; set; }
+
+        public YoutubeSubProbeStatus()
+        {
+            Key = "";
+            Label = "";
+            Host = "";
+            Url = "";
+            State = ProbeConstants.StateError;
+            Reason = ProbeConstants.ReasonInternal;
+            HttpCode = "";
+            ExitCode = -1;
+            BodyBytes = -1;
+            DohServer = "";
+            Attempts = new List<YoutubeProbeAttempt>();
+        }
+
+        public string PathLabel
+        {
+            get
+            {
+                if (ViaDoh) return "doh:" + (string.IsNullOrEmpty(DohServer) ? "?" : DohServer) + (DohResolveUsed ? "+resolve" : "");
+                if (DnsBothFailed) return "dns_system_and_doh";
+                if (YoutubeProbeStatus.HasDohAttempt(Attempts)) return "system+doh_failed";
+                return "system";
+            }
+        }
+
+        /// <summary>Короткая запись для лога: «сайт 200» или «превью: i.ytimg.com timeout (000)».</summary>
+        public string ShortText
+        {
+            get
+            {
+                if (State == ProbeConstants.StateOk)
+                {
+                    string code = string.IsNullOrEmpty(HttpCode) ? "ok" : HttpCode;
+                    return Label + " " + code;
+                }
+                string why = string.IsNullOrEmpty(Reason) ? (State ?? "") : Reason;
+                string suffix = string.IsNullOrEmpty(HttpCode) ? "" : " (" + HttpCode + ")";
+                return Label + ": " + Host + " " + why + suffix;
+            }
+        }
+
+        /// <summary>Запись для окна/замечаний: понятная причина вместо кода.</summary>
+        public string DisplayText
+        {
+            get
+            {
+                if (State == ProbeConstants.StateOk)
+                {
+                    string code = string.IsNullOrEmpty(HttpCode) ? "ok" : HttpCode;
+                    return Label + " " + code;
+                }
+                string why = ProbeText.DescribeReason(Reason);
+                string suffix = string.IsNullOrEmpty(HttpCode) ? "" : " (" + HttpCode + ")";
+                return Label + ": " + Host + " — " + why + suffix;
+            }
         }
     }
 
@@ -202,6 +314,8 @@ namespace ZapretTray.Core
         public bool DohResolveUsed { get; set; }
         /// <summary>И системный DNS, и все DoH-попытки завершились DNS-ошибкой.</summary>
         public bool DnsBothFailed { get; set; }
+        /// <summary>1.1.0: обязательные подпробы: site, preview, video (в этом порядке).</summary>
+        public List<YoutubeSubProbeStatus> SubProbes { get; set; }
         public List<YoutubeProbeAttempt> Attempts { get; set; }
 
         public YoutubeProbeStatus()
@@ -211,7 +325,65 @@ namespace ZapretTray.Core
             HttpCode = "";
             ExitCode = -1;
             DohServer = "";
+            SubProbes = new List<YoutubeSubProbeStatus>();
             Attempts = new List<YoutubeProbeAttempt>();
+        }
+
+        public YoutubeSubProbeStatus FindSubProbe(string key)
+        {
+            if (SubProbes == null) return null;
+            foreach (YoutubeSubProbeStatus sub in SubProbes)
+                if (sub != null && string.Equals(sub.Key, key, StringComparison.Ordinal)) return sub;
+            return null;
+        }
+
+        public YoutubeSubProbeStatus Site { get { return FindSubProbe("site"); } }
+        public YoutubeSubProbeStatus Preview { get { return FindSubProbe("preview"); } }
+        public YoutubeSubProbeStatus Video { get { return FindSubProbe("video"); } }
+
+        /// <summary>Короткое описание подпроб для лога: «сайт 200, превью 200, видео 204».</summary>
+        public string ShortText
+        {
+            get
+            {
+                if (SubProbes != null && SubProbes.Count > 0)
+                {
+                    List<string> parts = new List<string>();
+                    foreach (YoutubeSubProbeStatus sub in SubProbes)
+                        if (sub != null) parts.Add(sub.ShortText);
+                    return string.Join(", ", parts.ToArray());
+                }
+                if (!string.IsNullOrEmpty(HttpCode)) return HttpCode;
+                return State ?? "";
+            }
+        }
+
+        /// <summary>Понятное описание подпроб для окна/замечаний.</summary>
+        public string DetailText
+        {
+            get
+            {
+                if (SubProbes != null && SubProbes.Count > 0)
+                {
+                    List<string> parts = new List<string>();
+                    foreach (YoutubeSubProbeStatus sub in SubProbes)
+                        if (sub != null) parts.Add(sub.DisplayText);
+                    return string.Join(", ", parts.ToArray());
+                }
+                return ShortText;
+            }
+        }
+
+        /// <summary>Есть ли хотя бы одна не-OK подпроба (для partial/limited/failed).</summary>
+        public bool HasFailedSubProbe
+        {
+            get
+            {
+                if (SubProbes == null) return false;
+                foreach (YoutubeSubProbeStatus sub in SubProbes)
+                    if (sub != null && sub.State != ProbeConstants.StateOk) return true;
+                return false;
+            }
         }
 
         /// <summary>Короткое описание пути для лога: system / doh:сервер(+resolve) / dns_system_and_doh.</summary>
@@ -221,9 +393,19 @@ namespace ZapretTray.Core
             {
                 if (ViaDoh) return "doh:" + (string.IsNullOrEmpty(DohServer) ? "?" : DohServer) + (DohResolveUsed ? "+resolve" : "");
                 if (DnsBothFailed) return "dns_system_and_doh";
-                if (Attempts != null && Attempts.Count > 1) return "system+doh_failed";
+                if (HasDohAttempt(Attempts)) return "system+doh_failed";
                 return "system";
             }
+        }
+
+        internal static bool HasDohAttempt(List<YoutubeProbeAttempt> attempts)
+        {
+            if (attempts == null) return false;
+            foreach (YoutubeProbeAttempt a in attempts)
+            {
+                if (a != null && a.Path != null && a.Path.StartsWith("doh", StringComparison.Ordinal)) return true;
+            }
+            return false;
         }
     }
 
@@ -235,6 +417,8 @@ namespace ZapretTray.Core
         public DateTime CheckedAtUtc { get; set; }
         public DiscordProbeStatus Discord { get; set; }
         public YoutubeProbeStatus Youtube { get; set; }
+        /// <summary>1.1.0: диагностика голоса Discord (DNS + TCP; UDP не проверяется). Не влияет на вердикт/автоподбор.</summary>
+        public DiscordVoiceStatus Voice { get; set; }
         public long DurationMs { get; set; }
         public string OverallError { get; set; }
 
@@ -242,6 +426,7 @@ namespace ZapretTray.Core
         {
             Discord = new DiscordProbeStatus();
             Youtube = new YoutubeProbeStatus();
+            Voice = new DiscordVoiceStatus();
             OverallError = "";
         }
 
@@ -254,6 +439,8 @@ namespace ZapretTray.Core
             r.Discord.Reason = ProbeConstants.ReasonBusy;
             r.Youtube.State = ProbeConstants.StateError;
             r.Youtube.Reason = ProbeConstants.ReasonBusy;
+            r.Voice.State = ProbeConstants.StateError;
+            r.Voice.Reason = ProbeConstants.ReasonBusy;
             return r;
         }
 
@@ -266,6 +453,8 @@ namespace ZapretTray.Core
             r.Discord.Reason = ProbeConstants.ReasonInternal;
             r.Youtube.State = ProbeConstants.StateError;
             r.Youtube.Reason = ProbeConstants.ReasonInternal;
+            r.Voice.State = ProbeConstants.StateError;
+            r.Voice.Reason = ProbeConstants.ReasonInternal;
             return r;
         }
     }
@@ -400,6 +589,7 @@ namespace ZapretTray.Core
         private readonly string _curlPath;
         private readonly int _overallLimitMs;
         private readonly Func<DateTime> _utcNow;
+        private readonly IDiscordVoiceProbe _voiceProbe;
         private int _running;
 
         public string CurlPath { get { return _curlPath; } }
@@ -407,13 +597,14 @@ namespace ZapretTray.Core
         public bool IsRunning { get { return Volatile.Read(ref _running) != 0; } }
 
         public ProbeService(string logDirectory, IProbeProcessRunner runner = null, string curlPath = null,
-            int overallLimitMs = ProbeConstants.OverallLimitMs, Func<DateTime> utcNow = null)
+            int overallLimitMs = ProbeConstants.OverallLimitMs, Func<DateTime> utcNow = null, IDiscordVoiceProbe voiceProbe = null)
         {
             _logDirectory = logDirectory ?? "";
             _runner = runner ?? new CurlProcessRunner();
             _curlPath = string.IsNullOrEmpty(curlPath) ? DefaultCurlPath() : curlPath;
             _overallLimitMs = overallLimitMs > 0 ? overallLimitMs : ProbeConstants.OverallLimitMs;
             _utcNow = utcNow ?? (() => DateTime.UtcNow);
+            _voiceProbe = voiceProbe ?? new SystemDiscordVoiceProbe();
         }
 
         public static string DefaultCurlPath()
@@ -459,6 +650,32 @@ namespace ZapretTray.Core
             return BuildCurlArguments(ProbeConstants.YoutubeUrl, ProbeConstants.YoutubeMaxTimeSec, null, null);
         }
 
+        /// <summary>1.1.0: аргументы curl для подпробы YouTube с произвольным URL и форматом -w.</summary>
+        public static string BuildYoutubeArguments(string url, int maxTimeSec, string writeFormat)
+        {
+            string format = string.IsNullOrEmpty(writeFormat) ? "%{http_code}" : writeFormat;
+            StringBuilder sb = new StringBuilder();
+            sb.Append("-s -o NUL -m ");
+            sb.Append(maxTimeSec.ToString(CultureInfo.InvariantCulture));
+            sb.Append(" -w \"");
+            sb.Append(format);
+            sb.Append("\" ");
+            sb.Append(url);
+            return sb.ToString();
+        }
+
+        public static string YoutubePreviewArguments()
+        {
+            return BuildYoutubeArguments(ProbeConstants.YoutubePreviewUrl, ProbeConstants.YoutubePreviewMaxTimeSec,
+                ProbeConstants.YoutubePreviewWriteFormat);
+        }
+
+        public static string YoutubeVideoArguments()
+        {
+            return BuildYoutubeArguments(ProbeConstants.YoutubeVideoUrl, ProbeConstants.YoutubeVideoMaxTimeSec,
+                ProbeConstants.YoutubeWriteFormatHttpCode);
+        }
+
         public ProbeResults Run()
         {
             if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
@@ -478,6 +695,12 @@ namespace ZapretTray.Core
 
                 results.Discord = ProbeDiscord(overall, hasCurl);
                 results.Youtube = ProbeYoutube(overall, hasCurl);
+                // 1.1.0: голос Discord — отдельная диагностика, не влияет на Discord-медиа и вердикт.
+                // Свой бюджет не больше 5 с; при исчерпанном общем лимите даём минимум 0.5 с.
+                int remaining = _overallLimitMs - (int)overall.ElapsedMilliseconds;
+                if (remaining < 500) remaining = 500;
+                if (remaining > ProbeConstants.DiscordVoiceMaxTimeMs) remaining = ProbeConstants.DiscordVoiceMaxTimeMs;
+                results.Voice = ProbeVoiceSafe(remaining);
                 overall.Stop();
                 results.DurationMs = overall.ElapsedMilliseconds;
                 results.Completed = true;
@@ -486,6 +709,7 @@ namespace ZapretTray.Core
                 LogFiles.AppendAppLog(_logDirectory, string.Format(Strings.ProbeLogFormat,
                     results.Discord.State + "/" + results.Discord.Reason + " (" + results.Discord.HttpSummary + ")",
                     YoutubeLogSummary(results.Youtube),
+                    results.Voice == null ? "" : results.Voice.LogSummary,
                     results.DurationMs, results.OverallError));
                 return results;
             }
@@ -493,6 +717,50 @@ namespace ZapretTray.Core
             {
                 Interlocked.Exchange(ref _running, 0);
             }
+        }
+
+        /// <summary>
+        /// 1.1.0: лёгкая проверка только Discord-медиа и голоса (для watchdog).
+        /// YouTube, GitHub и остальные проверки не выполняются; лог «Проверки: …» не пишется.
+        /// </summary>
+        public DiscordWatchdogResult RunDiscordOnly()
+        {
+            Stopwatch overall = Stopwatch.StartNew();
+            bool hasCurl = false;
+            try { hasCurl = _runner.FileExists(_curlPath); }
+            catch (Exception) { hasCurl = false; }
+            DiscordProbeStatus discord = ProbeDiscord(overall, hasCurl);
+            int remaining = ProbeConstants.WatchdogProbeLimitMs - (int)overall.ElapsedMilliseconds;
+            if (remaining < 500) remaining = 500;
+            if (remaining > ProbeConstants.DiscordVoiceMaxTimeMs) remaining = ProbeConstants.DiscordVoiceMaxTimeMs;
+            DiscordVoiceStatus voice = ProbeVoiceSafe(remaining);
+            overall.Stop();
+            return DiscordWatchdogResult.Create(discord, voice);
+        }
+
+        private DiscordVoiceStatus ProbeVoiceSafe(int timeoutMs)
+        {
+            if (timeoutMs > ProbeConstants.DiscordVoiceMaxTimeMs) timeoutMs = ProbeConstants.DiscordVoiceMaxTimeMs;
+            if (timeoutMs < 1) timeoutMs = 1;
+            try
+            {
+                DiscordVoiceStatus status = _voiceProbe == null ? null : _voiceProbe.Probe(timeoutMs);
+                if (status != null) return status;
+                return InternalVoiceError();
+            }
+            catch (Exception)
+            {
+                return InternalVoiceError();
+            }
+        }
+
+        private static DiscordVoiceStatus InternalVoiceError()
+        {
+            DiscordVoiceStatus status = new DiscordVoiceStatus();
+            status.State = ProbeConstants.StateError;
+            status.Reason = ProbeConstants.ReasonInternal;
+            status.UdpChecked = false;
+            return status;
         }
 
         private DiscordProbeStatus ProbeDiscord(Stopwatch overall, bool hasCurl)
@@ -610,13 +878,24 @@ namespace ZapretTray.Core
             return r;
         }
 
-        /// <summary>Аргументы curl для YouTube через DoH; при DNS-отказе DoH-хоста добавляется --resolve.</summary>
+        /// <summary>Аргументы curl для сайта YouTube через DoH; при DNS-отказе DoH-хоста добавляется --resolve.</summary>
         public static string YoutubeDohArguments(string dohUrl, string resolveHost, string resolveIp)
         {
+            return YoutubeDohArguments(dohUrl, resolveHost, resolveIp, ProbeConstants.YoutubeUrl,
+                ProbeConstants.YoutubeWriteFormatHttpCode);
+        }
+
+        /// <summary>1.1.0: DoH-аргументы для произвольной подпробы (URL и формат -w).</summary>
+        public static string YoutubeDohArguments(string dohUrl, string resolveHost, string resolveIp, string url, string writeFormat)
+        {
+            string format = string.IsNullOrEmpty(writeFormat) ? ProbeConstants.YoutubeWriteFormatHttpCode : writeFormat;
+            string target = string.IsNullOrEmpty(url) ? ProbeConstants.YoutubeUrl : url;
             StringBuilder sb = new StringBuilder();
             sb.Append("-s -o NUL -m ");
             sb.Append(ProbeConstants.DohMaxTimeSec.ToString(CultureInfo.InvariantCulture));
-            sb.Append(" -w \"%{http_code}\" --doh-url ");
+            sb.Append(" -w \"");
+            sb.Append(format);
+            sb.Append("\" --doh-url ");
             sb.Append(dohUrl);
             if (!string.IsNullOrEmpty(resolveHost) && !string.IsNullOrEmpty(resolveIp))
             {
@@ -624,32 +903,127 @@ namespace ZapretTray.Core
                 sb.Append(resolveHost).Append(":443:").Append(resolveIp);
             }
             sb.Append(' ');
-            sb.Append(ProbeConstants.YoutubeUrl);
+            sb.Append(target);
             return sb.ToString();
         }
 
+        private sealed class YoutubeProbeSpec
+        {
+            public string Key;
+            public string Label;
+            public string Host;
+            public string Url;
+            public int MaxTimeSec;
+            public string WriteFormat;
+            public bool PreviewStrict;
+            public bool VideoAnyHttp;
+        }
+
+        private static YoutubeProbeSpec[] BuildYoutubeSpecs()
+        {
+            YoutubeProbeSpec site = new YoutubeProbeSpec();
+            site.Key = "site";
+            site.Label = "сайт";
+            site.Host = ProbeConstants.YoutubeHost;
+            site.Url = ProbeConstants.YoutubeUrl;
+            site.MaxTimeSec = ProbeConstants.YoutubeMaxTimeSec;
+            site.WriteFormat = ProbeConstants.YoutubeWriteFormatHttpCode;
+
+            YoutubeProbeSpec preview = new YoutubeProbeSpec();
+            preview.Key = "preview";
+            preview.Label = "превью";
+            preview.Host = ProbeConstants.YoutubePreviewHost;
+            preview.Url = ProbeConstants.YoutubePreviewUrl;
+            preview.MaxTimeSec = ProbeConstants.YoutubePreviewMaxTimeSec;
+            preview.WriteFormat = ProbeConstants.YoutubePreviewWriteFormat;
+            preview.PreviewStrict = true;
+
+            YoutubeProbeSpec video = new YoutubeProbeSpec();
+            video.Key = "video";
+            video.Label = "видео";
+            video.Host = ProbeConstants.YoutubeVideoHost;
+            video.Url = ProbeConstants.YoutubeVideoUrl;
+            video.MaxTimeSec = ProbeConstants.YoutubeVideoMaxTimeSec;
+            video.WriteFormat = ProbeConstants.YoutubeWriteFormatHttpCode;
+            video.VideoAnyHttp = true;
+
+            return new YoutubeProbeSpec[] { site, preview, video };
+        }
+
+        /// <summary>
+        /// 1.1.0: YouTube = три обязательные подпробы (сайт, превью, видео-хост).
+        /// Каждая подпроба при DNS-ошибке (curl exit 6) отдельно уходит в DoH-fallback.
+        /// </summary>
         private YoutubeProbeStatus ProbeYoutube(Stopwatch overall, bool hasCurl)
         {
             YoutubeProbeStatus status = new YoutubeProbeStatus();
+            YoutubeProbeSpec[] specs = BuildYoutubeSpecs();
             if (!hasCurl)
             {
                 status.State = ProbeConstants.StateError;
                 status.Reason = ProbeConstants.ReasonNoCurl;
+                foreach (YoutubeProbeSpec spec in specs)
+                {
+                    YoutubeSubProbeStatus sub = new YoutubeSubProbeStatus();
+                    sub.Key = spec.Key;
+                    sub.Label = spec.Label;
+                    sub.Host = spec.Host;
+                    sub.Url = spec.Url;
+                    sub.State = ProbeConstants.StateError;
+                    sub.Reason = ProbeConstants.ReasonNoCurl;
+                    status.SubProbes.Add(sub);
+                }
                 return status;
             }
 
-            // 1. Системный DNS — как раньше. DoH вызывается только при DNS-ошибке (curl exit 6).
+            foreach (YoutubeProbeSpec spec in specs)
+            {
+                YoutubeSubProbeStatus sub = ProbeYoutubeSub(overall, spec);
+                status.SubProbes.Add(sub);
+                if (sub.Attempts != null)
+                {
+                    foreach (YoutubeProbeAttempt a in sub.Attempts)
+                    {
+                        if (a != null) a.SubProbe = spec.Key;
+                        status.Attempts.Add(a);
+                    }
+                }
+                // Таймаут/ошибка запуска на подпробе: общий итог error, остальные подпробы не запускаем.
+                if (sub.State == ProbeConstants.StateError) break;
+            }
+            ApplyYoutubeAggregate(status);
+            return status;
+        }
+
+        private YoutubeSubProbeStatus ProbeYoutubeSub(Stopwatch overall, YoutubeProbeSpec spec)
+        {
+            YoutubeSubProbeStatus status = new YoutubeSubProbeStatus();
+            status.Key = spec.Key;
+            status.Label = spec.Label;
+            status.Host = spec.Host;
+            status.Url = spec.Url;
+            status.BodyBytes = -1;
+
+            // 1. Системный DNS. DoH вызывается только при DNS-ошибке (curl exit 6).
+            string systemArgs = BuildYoutubeArguments(spec.Url, spec.MaxTimeSec, spec.WriteFormat);
             YoutubeProbeAttempt system;
             string error;
-            if (!RunYoutubeAttempt(overall, YoutubeArguments(), "system", "", "", false, out system, out error))
+            if (!RunYoutubeAttempt(overall, systemArgs, "system", "", "", false, spec, out system, out error))
             {
+                system.State = ProbeConstants.StateError;
+                system.Reason = error;
+                status.Attempts.Add(system);
                 status.State = ProbeConstants.StateError;
                 status.Reason = error;
                 return status;
             }
             status.Attempts.Add(system);
-            ApplyYoutubeAttempt(status, system, false);
-            if (!(system.State == ProbeConstants.StateFailed && system.ExitCode == 6)) return status;
+            ApplySubAttempt(status, system, false);
+            if (!(system.State == ProbeConstants.StateFailed && system.ExitCode == 6))
+            {
+                status.BodyBytes = system.BodyBytes;
+                return status;
+            }
 
             // 2. DoH-fallback: dns.google, затем cloudflare-dns.com.
             //    Если сам DoH-хост не резолвится (exit 6 уже на DoH) — повтор с --resolve на IP.
@@ -659,18 +1033,22 @@ namespace ZapretTray.Core
             for (int i = 0; i < dohUrls.Length; i++)
             {
                 YoutubeProbeAttempt plain;
-                string plainArgs = YoutubeDohArguments(dohUrls[i], null, null);
-                if (!RunYoutubeAttempt(overall, plainArgs, "doh", dohHosts[i], "", false, out plain, out error))
+                string plainArgs = YoutubeDohArguments(dohUrls[i], null, null, spec.Url, spec.WriteFormat);
+                if (!RunYoutubeAttempt(overall, plainArgs, "doh", dohHosts[i], "", false, spec, out plain, out error))
                 {
+                    plain.State = ProbeConstants.StateError;
+                    plain.Reason = error;
                     status.Attempts.Add(plain);
                     status.State = ProbeConstants.StateError;
                     status.Reason = error;
                     return status;
                 }
                 status.Attempts.Add(plain);
-                if (plain.State != ProbeConstants.StateFailed)
+                // HTTP-уровневый отказ (exit 0: пустое тело, не 200) — окончательный итог подпробы,
+                // а не повод перебирать другие DoH-серверы. Транспортный отказ — следующая попытка.
+                if (plain.State != ProbeConstants.StateFailed || plain.ExitCode == 0)
                 {
-                    ApplyYoutubeAttempt(status, plain, true);
+                    ApplySubAttempt(status, plain, true);
                     status.DohServer = dohHosts[i];
                     status.DohResolveUsed = false;
                     return status;
@@ -678,18 +1056,20 @@ namespace ZapretTray.Core
                 if (plain.ExitCode != 6) continue;
 
                 YoutubeProbeAttempt resolved;
-                string resolveArgs = YoutubeDohArguments(dohUrls[i], dohHosts[i], dohIps[i]);
-                if (!RunYoutubeAttempt(overall, resolveArgs, "doh-resolve", dohHosts[i], dohIps[i], true, out resolved, out error))
+                string resolveArgs = YoutubeDohArguments(dohUrls[i], dohHosts[i], dohIps[i], spec.Url, spec.WriteFormat);
+                if (!RunYoutubeAttempt(overall, resolveArgs, "doh-resolve", dohHosts[i], dohIps[i], true, spec, out resolved, out error))
                 {
+                    resolved.State = ProbeConstants.StateError;
+                    resolved.Reason = error;
                     status.Attempts.Add(resolved);
                     status.State = ProbeConstants.StateError;
                     status.Reason = error;
                     return status;
                 }
                 status.Attempts.Add(resolved);
-                if (resolved.State != ProbeConstants.StateFailed)
+                if (resolved.State != ProbeConstants.StateFailed || resolved.ExitCode == 0)
                 {
-                    ApplyYoutubeAttempt(status, resolved, true);
+                    ApplySubAttempt(status, resolved, true);
                     status.DohServer = dohHosts[i];
                     status.DohResolveUsed = true;
                     return status;
@@ -707,8 +1087,138 @@ namespace ZapretTray.Core
             return status;
         }
 
+        private static void ApplySubAttempt(YoutubeSubProbeStatus status, YoutubeProbeAttempt attempt, bool viaDoh)
+        {
+            status.State = attempt.State;
+            status.Reason = attempt.Reason;
+            status.HttpCode = attempt.HttpCode;
+            status.ExitCode = attempt.ExitCode;
+            status.ElapsedMs = attempt.ElapsedMs;
+            status.BodyBytes = attempt.BodyBytes;
+            status.ViaDoh = viaDoh && attempt.State != ProbeConstants.StateError;
+        }
+
+        private static void ApplyYoutubeAggregate(YoutubeProbeStatus status)
+        {
+            List<YoutubeSubProbeStatus> subs = status.SubProbes;
+            if (subs == null || subs.Count == 0) return;
+            int okCount = 0;
+            int limitedCount = 0;
+            int failedCount = 0;
+            bool allDnsBoth = true;
+            bool anyViaDoh = false;
+            string dohServer = "";
+            bool dohResolveUsed = false;
+            long elapsed = 0;
+            YoutubeSubProbeStatus firstOk = null;
+            YoutubeSubProbeStatus firstLimited = null;
+            YoutubeSubProbeStatus firstFailed = null;
+            YoutubeSubProbeStatus firstError = null;
+            YoutubeSubProbeStatus firstNonOk = null;
+            foreach (YoutubeSubProbeStatus sub in subs)
+            {
+                if (sub == null) continue;
+                elapsed += sub.ElapsedMs;
+                if (sub.State == ProbeConstants.StateOk)
+                {
+                    okCount++;
+                    if (firstOk == null) firstOk = sub;
+                }
+                else
+                {
+                    if (firstNonOk == null) firstNonOk = sub;
+                    if (sub.State == ProbeConstants.StateLimited)
+                    {
+                        limitedCount++;
+                        if (firstLimited == null) firstLimited = sub;
+                    }
+                    else if (sub.State == ProbeConstants.StateFailed)
+                    {
+                        failedCount++;
+                        if (firstFailed == null) firstFailed = sub;
+                    }
+                    else
+                    {
+                        if (firstError == null) firstError = sub;
+                    }
+                }
+                if (sub.ViaDoh && !anyViaDoh)
+                {
+                    anyViaDoh = true;
+                    dohServer = sub.DohServer;
+                    dohResolveUsed = sub.DohResolveUsed;
+                }
+                if (!sub.DnsBothFailed) allDnsBoth = false;
+            }
+            status.ElapsedMs = elapsed;
+            status.ViaDoh = anyViaDoh;
+            if (anyViaDoh)
+            {
+                status.DohServer = dohServer;
+                status.DohResolveUsed = dohResolveUsed;
+            }
+            status.DnsBothFailed = allDnsBoth && subs.Count > 0;
+
+            // Ошибка выполнения подпробы (нет curl, не запустился curl, общий лимит) важнее
+            // частичного успеха: проверка не завершена, поэтому итог — error.
+            if (firstError != null)
+            {
+                status.State = ProbeConstants.StateError;
+                status.Reason = string.IsNullOrEmpty(firstError.Reason) ? ProbeConstants.ReasonInternal : firstError.Reason;
+                status.HttpCode = "";
+                status.ExitCode = firstError.ExitCode;
+                return;
+            }
+            if (okCount == subs.Count)
+            {
+                status.State = ProbeConstants.StateOk;
+                status.Reason = ProbeConstants.ReasonOk;
+                status.HttpCode = firstOk == null ? "" : firstOk.HttpCode;
+                status.ExitCode = firstOk == null ? 0 : firstOk.ExitCode;
+                return;
+            }
+            if (okCount > 0)
+            {
+                status.State = ProbeConstants.StatePartial;
+                status.Reason = firstNonOk == null ? ProbeConstants.ReasonPartial : firstNonOk.Reason;
+                status.HttpCode = firstNonOk == null ? "" : firstNonOk.HttpCode;
+                status.ExitCode = firstNonOk == null ? 0 : firstNonOk.ExitCode;
+                return;
+            }
+            if (limitedCount > 0)
+            {
+                status.State = ProbeConstants.StateLimited;
+                status.Reason = firstLimited == null ? ProbeConstants.ReasonHttp4xx : firstLimited.Reason;
+                status.HttpCode = firstLimited == null ? "" : firstLimited.HttpCode;
+                status.ExitCode = firstLimited == null ? 0 : firstLimited.ExitCode;
+                return;
+            }
+            if (failedCount > 0)
+            {
+                status.State = ProbeConstants.StateFailed;
+                if (allDnsBoth)
+                {
+                    status.Reason = ProbeConstants.ReasonDnsBoth;
+                    status.HttpCode = "";
+                    YoutubeSubProbeStatus last = subs[subs.Count - 1];
+                    status.ExitCode = last == null ? -1 : last.ExitCode;
+                }
+                else
+                {
+                    status.Reason = firstFailed == null ? ProbeConstants.ReasonDns : firstFailed.Reason;
+                    status.HttpCode = firstFailed == null ? "" : firstFailed.HttpCode;
+                    status.ExitCode = firstFailed == null ? -1 : firstFailed.ExitCode;
+                }
+                return;
+            }
+            status.State = ProbeConstants.StateError;
+            status.Reason = ProbeConstants.ReasonInternal;
+            status.HttpCode = "";
+            status.ExitCode = -1;
+        }
+
         private bool RunYoutubeAttempt(Stopwatch overall, string arguments, string path, string server, string resolveIp,
-            bool resolveUsed, out YoutubeProbeAttempt attempt, out string errorReason)
+            bool resolveUsed, YoutubeProbeSpec spec, out YoutubeProbeAttempt attempt, out string errorReason)
         {
             attempt = new YoutubeProbeAttempt();
             attempt.Path = path;
@@ -716,6 +1226,7 @@ namespace ZapretTray.Core
             attempt.ResolveIp = resolveIp ?? "";
             attempt.ResolveUsed = resolveUsed;
             attempt.Arguments = arguments ?? "";
+            attempt.BodyBytes = -1;
             errorReason = "";
 
             int remaining = _overallLimitMs - (int)overall.ElapsedMilliseconds;
@@ -753,7 +1264,11 @@ namespace ZapretTray.Core
                 return false;
             }
 
-            attempt.HttpCode = ExtractHttpCode(pr.StandardOutput);
+            string httpCode;
+            long bodyBytes;
+            ParseHttpCodeAndSize(pr.StandardOutput, out httpCode, out bodyBytes);
+            attempt.HttpCode = httpCode;
+            attempt.BodyBytes = bodyBytes;
             if (pr.ExitCode == 0)
             {
                 int code;
@@ -763,10 +1278,19 @@ namespace ZapretTray.Core
                     attempt.Reason = ProbeConstants.ReasonNoHttpCode;
                     return true;
                 }
-                if (code >= 200 && code <= 399)
+                if (spec != null && spec.VideoAnyHttp)
                 {
-                    attempt.State = ProbeConstants.StateOk;
-                    attempt.Reason = ProbeConstants.ReasonOk;
+                    // Видео-хост: годится любой HTTP-ответ (не таймаут/не TLS).
+                    if (code >= 100 && code <= 599)
+                    {
+                        attempt.State = ProbeConstants.StateOk;
+                        attempt.Reason = ProbeConstants.ReasonOk;
+                    }
+                    else
+                    {
+                        attempt.State = ProbeConstants.StateFailed;
+                        attempt.Reason = ProbeConstants.ReasonNoHttpCode;
+                    }
                     return true;
                 }
                 if (code == 429)
@@ -787,6 +1311,37 @@ namespace ZapretTray.Core
                     attempt.Reason = ProbeConstants.ReasonHttp5xx;
                     return true;
                 }
+                if (spec != null && spec.PreviewStrict)
+                {
+                    // Превью обязательно HTTP 200 и непустое тело.
+                    if (code == 200)
+                    {
+                        if (bodyBytes <= 0)
+                        {
+                            attempt.State = ProbeConstants.StateFailed;
+                            attempt.Reason = ProbeConstants.ReasonEmptyBody;
+                            return true;
+                        }
+                        attempt.State = ProbeConstants.StateOk;
+                        attempt.Reason = ProbeConstants.ReasonOk;
+                        return true;
+                    }
+                    if (code >= 100 && code <= 399)
+                    {
+                        attempt.State = ProbeConstants.StateFailed;
+                        attempt.Reason = ProbeConstants.ReasonHttpNot200;
+                        return true;
+                    }
+                    attempt.State = ProbeConstants.StateFailed;
+                    attempt.Reason = ProbeConstants.ReasonNoHttpCode;
+                    return true;
+                }
+                if (code >= 200 && code <= 399)
+                {
+                    attempt.State = ProbeConstants.StateOk;
+                    attempt.Reason = ProbeConstants.ReasonOk;
+                    return true;
+                }
                 // 1xx и прочее — не считаем успехом.
                 attempt.State = ProbeConstants.StateFailed;
                 attempt.Reason = ProbeConstants.ReasonNoHttpCode;
@@ -798,22 +1353,12 @@ namespace ZapretTray.Core
             return true;
         }
 
-        private static void ApplyYoutubeAttempt(YoutubeProbeStatus status, YoutubeProbeAttempt attempt, bool viaDoh)
-        {
-            status.State = attempt.State;
-            status.Reason = attempt.Reason;
-            status.HttpCode = attempt.HttpCode;
-            status.ExitCode = attempt.ExitCode;
-            status.ElapsedMs = attempt.ElapsedMs;
-            status.ViaDoh = viaDoh && attempt.State != ProbeConstants.StateError;
-        }
-
-        /// <summary>Строка YouTube для лога проверок: путь (system/DoH) и число попыток.</summary>
+        /// <summary>Строка YouTube для лога проверок: подпробы, путь (system/DoH) и число попыток.</summary>
         public static string YoutubeLogSummary(YoutubeProbeStatus y)
         {
             if (y == null) return "";
             string s = (y.State ?? "") + "/" + (y.Reason ?? "") +
-                (string.IsNullOrEmpty(y.HttpCode) ? "" : " (" + y.HttpCode + ")") +
+                " (" + (y.ShortText ?? "") + ")" +
                 " [путь=" + y.PathLabel + ", попыток=" + (y.Attempts == null ? 0 : y.Attempts.Count) + "]";
             return s;
         }
@@ -839,6 +1384,32 @@ namespace ZapretTray.Core
                 return HttpCodeRegex.IsMatch(line) ? line : "";
             }
             return "";
+        }
+
+        /// <summary>
+        /// 1.1.0: разбор stdout curl для -w "%{http_code} %{size_download}".
+        /// Последняя непустая строка: код (3 цифры) и, если есть, размер тела в байтах (-1 — не указан).
+        /// </summary>
+        public static void ParseHttpCodeAndSize(string stdout, out string httpCode, out long bodyBytes)
+        {
+            httpCode = "";
+            bodyBytes = -1;
+            if (string.IsNullOrEmpty(stdout)) return;
+            string[] lines = stdout.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            for (int i = lines.Length - 1; i >= 0; i--)
+            {
+                string line = lines[i].Trim();
+                if (line.Length == 0) continue;
+                string[] parts = line.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 0 || !HttpCodeRegex.IsMatch(parts[0])) return;
+                httpCode = parts[0];
+                if (parts.Length > 1)
+                {
+                    long parsed;
+                    if (long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out parsed)) bodyBytes = parsed;
+                }
+                return;
+            }
         }
     }
 }

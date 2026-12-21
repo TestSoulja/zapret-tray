@@ -114,8 +114,8 @@ namespace ZapretTray.Tests
             Check("066 readme logo image removed 068", !logoImg.Success && readme.Contains("docs/zapret-tray-overview.svg"), logoImg.Value);
             Check("065 readme mentions green ascii raccoon", readme.Contains("ASCII-енот") && readme.Contains("зелёный ASCII-енот"));
             Check("065 readme overview kept", readme.Contains("docs/zapret-tray-overview.svg"));
-            Check("066 readme version 100", readme.Contains("**Статус:** 1.0.0") && readme.Contains("Ручной чек-лист 1.0.0") &&
-                readme.Contains("версия 1.0.0"));
+            Check("066 readme version 100", readme.Contains("**Статус:** 1.1.0") && readme.Contains("Ручной чек-лист 1.1.0") &&
+                readme.Contains("версия 1.1.0"));
             Check("065 readme old shield text removed", !readme.Contains("щит с молнией") && !readme.Contains("точка-индикатор иконки трея") &&
                 !readme.Contains("сам щит-логотип") && !readme.Contains("прежняя иконка") && !readme.Contains("старая иконка"));
             Check("065 readme tray section ascii raccoon", readme.Contains("Иконки трея") &&

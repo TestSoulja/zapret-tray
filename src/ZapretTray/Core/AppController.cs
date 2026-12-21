@@ -44,7 +44,11 @@ namespace ZapretTray.Core
         // Шаг 3: изменение автозапуска (schtasks в фоне).
         Autostart,
         // 0.5.0: автозапуск проверки/автоподбора при старте трея.
-        StartupAutoFlow
+        StartupAutoFlow,
+        // 1.1.0: hosts — починка проблемных строк, откат из копии, штатное обновление движком.
+        FixHosts,
+        RestoreHosts,
+        UpdateHostsFlowseal
     }
 
     public sealed class LastEngineInfo
@@ -148,6 +152,22 @@ namespace ZapretTray.Core
         // 0.6.0: настройки запуска, уведомление о миграции/автосоздании задачи и ошибка schtasks.
         public bool AutostartWithWindows { get; set; }
         public bool AutoConnectOnStart { get; set; }
+        // 1.1.0: opt-in watchdog обрывов Discord (по умолчанию выключен).
+        public bool DiscordWatchdogEnabled { get; set; }
+        public bool CanToggleDiscordWatchdog { get; set; }
+        public string DiscordWatchdogBlockedReason { get; set; }
+        // 1.1.0: настройка «не напоминать о hosts» и действия с hosts.
+        public bool HostsReminderDisabled { get; set; }
+        public bool CanToggleHostsReminder { get; set; }
+        public string HostsReminderBlockedReason { get; set; }
+        public bool CanFixHosts { get; set; }
+        public string FixHostsBlockedReason { get; set; }
+        public bool CanRestoreHosts { get; set; }
+        public string RestoreHostsBlockedReason { get; set; }
+        public string HostsBackupName { get; set; }
+        public bool CanUpdateHostsFlowseal { get; set; }
+        public string UpdateHostsFlowsealBlockedReason { get; set; }
+        public string HostsProblemsText { get; set; }
         public string LaunchNotice { get; set; }
         public string AutostartErrorText { get; set; }
         public bool CanCheckFlowseal { get; set; }
@@ -194,6 +214,12 @@ namespace ZapretTray.Core
             ExitBlockedReason = "";
             ChooseFolderBlockedReason = "";
             AutoSelectBlockedReason = "";
+            HostsReminderBlockedReason = "";
+            FixHostsBlockedReason = "";
+            RestoreHostsBlockedReason = "";
+            HostsBackupName = "";
+            UpdateHostsFlowsealBlockedReason = "";
+            HostsProblemsText = "";
             AutoSelectProgressText = "";
             CancelAutoSelectBlockedReason = "";
             ProbeBlockedReason = "";
@@ -203,6 +229,9 @@ namespace ZapretTray.Core
             AutostartBlockedReason = "";
             AutostartWithWindows = true;
             AutoConnectOnStart = true;
+            DiscordWatchdogEnabled = false;
+            CanToggleDiscordWatchdog = false;
+            DiscordWatchdogBlockedReason = "";
             LaunchNotice = "";
             AutostartErrorText = "";
             CheckFlowsealBlockedReason = "";
@@ -383,6 +412,54 @@ namespace ZapretTray.Core
                     o.Title = Strings.RemoveStillPinnedTitle;
                     o.Message = string.Format(Strings.RemoveStillPinnedMessage, log);
                 }
+                return o;
+            }
+            if (result.ExitCode == 1)
+            {
+                o.IsError = true;
+                o.Title = Strings.LaunchCode1Title;
+                o.Message = string.Format(Strings.LaunchCode1Message, log);
+                return o;
+            }
+            if (result.ExitCode == 2)
+            {
+                o.IsError = true;
+                o.Title = Strings.LaunchCode2Title;
+                o.Message = string.Format(Strings.RemoveCode2MessageFormat, log);
+                return o;
+            }
+            o.IsError = true;
+            o.Title = string.Format(Strings.LaunchOtherCodeTitleFormat, result.ExitCode);
+            o.Message = string.Format(Strings.LaunchOtherCodeMessageFormat, result.ExitCode, "", log);
+            return o;
+        }
+
+        /// <summary>1.1.0: штатное обновление hosts движком Flowseal (-NoLaunch, без перезапуска Discord).</summary>
+        public static OperationOutcome BuildHostsUpdate(EngineRunResult result)
+        {
+            OperationOutcome o = new OperationOutcome();
+            o.Kind = OperationKind.UpdateHostsFlowseal;
+            string log = result == null ? "" : (result.LogPath ?? "");
+            o.LogPath = log;
+            if (result == null || !result.Started)
+            {
+                o.IsError = true;
+                o.Title = Strings.LaunchStartFailedTitle;
+                string err = result == null ? "неизвестная ошибка" : (result.LaunchError ?? "");
+                o.Message = string.Format(Strings.LaunchStartFailedMessageFormat, err, log);
+                return o;
+            }
+            if (result.ExitCode == 3)
+            {
+                o.IsError = true;
+                o.Title = Strings.LaunchCode3Title;
+                o.Message = string.Format(Strings.Code3VpnMessage, log);
+                return o;
+            }
+            if (result.ExitCode == 0)
+            {
+                o.Title = Strings.HostsUpdateSuccessTitle;
+                o.Message = Strings.HostsUpdateSuccessMessage;
                 return o;
             }
             if (result.ExitCode == 1)
@@ -644,6 +721,10 @@ namespace ZapretTray.Core
         private readonly ChainStateStore _chainStore;
         // 0.6.2: скрытие консольного окна только своего ручного обхода (winws/winws2).
         private readonly IConsoleWindowHider _consoleHider;
+        // 1.1.0: opt-in watchdog обрывов Discord. Проверка идёт в фоне и не занимает _busyKind.
+        private readonly IDiscordWatchdogProbe _watchdogProbe;
+        private readonly DiscordWatchdog _watchdog;
+        private volatile bool _watchdogChecking;
         private AutostartStatus _autostartStatus;
         private volatile bool _chainCancelRequested;
         private volatile int _chainStep;
@@ -665,6 +746,9 @@ namespace ZapretTray.Core
         private BypassSnapshot _snapshot;
         private NetworkStatus _network;
         private HostsBlockStatus _hosts;
+        // 1.1.0: последняя резервная копия hosts.bak-* рядом с hosts и флаг «напоминание уже показано/отвечено».
+        private string _hostsBackupPath;
+        private bool _hostsPromptDismissed;
         private ActiveRun _active;
         private BypassProcessInfo _ownedBypass;
         private DateTime _lastHostsReadUtc;
@@ -689,6 +773,8 @@ namespace ZapretTray.Core
 
         public event EventHandler StateChanged;
         public event EventHandler<OperationOutcomeEventArgs> OperationCompleted;
+        /// <summary>1.1.0: watchdog обнаружил проблему Discord-медиа/голоса при живом обходе (только уведомление).</summary>
+        public event EventHandler<DiscordWatchdogAlertEventArgs> DiscordWatchdogAlert;
 
         /// <summary>Self-update передал управление новому процессу: текущий трей должен завершиться.</summary>
         public event EventHandler HandoffRequested;
@@ -712,6 +798,8 @@ namespace ZapretTray.Core
         public string LogDirectory { get { return _engineHost.LogDirectory; } }
         public bool SettingsWereCorrupt { get { return _settingsWereCorrupt; } }
         public AppState State { get { return _state; } }
+        public DiscordWatchdog Watchdog { get { return _watchdog; } }
+        public bool IsDiscordWatchdogChecking { get { return _watchdogChecking; } }
 
         public AppController(SettingsStore settingsStore, ActiveRunStore activeStore, IEngineHost engineHost,
             BypassMonitor monitor, BypassStopper stopper, HostsInspector hostsInspector, IDiscordController discord,
@@ -719,7 +807,7 @@ namespace ZapretTray.Core
             IProbeService probeService = null, IUpdateCheckService updateCheckService = null,
             IFlowsealUpdateService flowsealUpdateService = null, ISelfUpdateService selfUpdateService = null,
             IAutostartManager autostartManager = null, ChainCoordinator chainCoordinator = null,
-            IConsoleWindowHider consoleWindowHider = null)
+            IConsoleWindowHider consoleWindowHider = null, IDiscordWatchdogProbe watchdogProbe = null)
         {
             if (settingsStore == null) throw new ArgumentNullException("settingsStore");
             if (activeStore == null) throw new ArgumentNullException("activeStore");
@@ -752,6 +840,9 @@ namespace ZapretTray.Core
                     localAppData, engineHost.LogDirectory, _utcNow)
                 : null);
             _consoleHider = consoleWindowHider ?? new ConsoleWindowHider();
+            _watchdog = new DiscordWatchdog();
+            _watchdogProbe = watchdogProbe ?? new SystemDiscordWatchdogProbe(engineHost.LogDirectory, null, null, null, _utcNow);
+            _watchdogChecking = false;
             _chainCancelRequested = false;
             _chainStep = 0;
             _chainStepText = "";
@@ -765,6 +856,8 @@ namespace ZapretTray.Core
             _lastEngineLine = "";
             _state = new AppState();
             _hosts = new HostsBlockStatus();
+            _hostsBackupPath = null;
+            _hostsPromptDismissed = true;
             _network = new NetworkStatus();
             _snapshot = new BypassSnapshot();
             _lastHostsReadUtc = DateTime.MinValue;
@@ -831,6 +924,9 @@ namespace ZapretTray.Core
             }
             RefreshRaw(true, true, true);
             RefreshActiveMatching();
+            // 1.1.0: при старте напоминание о проблемных записях hosts показывается один раз (если не отключено).
+            _hostsPromptDismissed = false;
+            _watchdog.Configure(_settings != null && _settings.DiscordWatchdogEnabled, _utcNow(), DiscordNetworkSignature());
             RebuildState();
         }
 
@@ -949,6 +1045,8 @@ namespace ZapretTray.Core
                 // 0.6.0: настройки запуска переносятся при смене папки.
                 next.AutostartWithWindows = _settings.AutostartWithWindows;
                 next.AutoConnectOnStart = _settings.AutoConnectOnStart;
+                next.DiscordWatchdogEnabled = _settings.DiscordWatchdogEnabled;
+                next.HostsReminderDisabled = _settings.HostsReminderDisabled;
                 if (_settings.ExtraFields != null) next.ExtraFields = new Dictionary<string, object>(_settings.ExtraFields);
             }
             try { _settingsStore.Save(next); }
@@ -1022,6 +1120,8 @@ namespace ZapretTray.Core
             {
                 _hosts = _hostsInspector.Inspect();
                 _lastHostsReadUtc = now;
+                // 1.1.0: копии hosts.bak-* читаются тем же TTL, что и hosts (не каждые 2 с).
+                _hostsBackupPath = HostsRepair.LatestBackupPath(_hostsInspector.HostsPath);
             }
         }
 
@@ -1059,6 +1159,18 @@ namespace ZapretTray.Core
                     .Append(hosts.HasBlock ? '1' : '0').Append('|').Append(hosts.BlockCount).Append('|').Append(hosts.HostLineCount);
                 if (hosts.Addresses != null) sb.Append('|').Append(string.Join(",", hosts.Addresses.ToArray()));
                 if (hosts.HostNames != null) sb.Append('|').Append(string.Join(",", hosts.HostNames.ToArray()));
+                // 1.1.0: проблемы hosts и наличие резервной копии влияют на состояние.
+                sb.Append("|hp:").Append(hosts.RawGithubCount).Append(':').Append(hosts.YtimgPinCount);
+                if (hosts.Problems != null)
+                {
+                    for (int i = 0; i < hosts.Problems.Count; i++)
+                    {
+                        HostsProblemLine p = hosts.Problems[i];
+                        sb.Append(';').Append(p == null ? "" : p.LineNumber + ":" + (p.Kind ?? ""));
+                    }
+                }
+                sb.Append("|hb:").Append(_hostsBackupPath ?? "");
+                sb.Append("|hr:").Append(_hostsPromptDismissed ? '1' : '0');
             }
             ActiveRun active = _active;
             sb.Append("|a:").Append(active == null ? "" : (active.Config ?? "") + ":" + (active.Source ?? ""));
@@ -1340,6 +1452,27 @@ namespace ZapretTray.Core
             else { s.CanToggleAutostart = true; s.AutostartBlockedReason = ""; }
             s.AutostartWithWindows = _settings == null ? true : _settings.AutostartWithWindows;
             s.AutoConnectOnStart = _settings == null ? true : _settings.AutoConnectOnStart;
+            s.DiscordWatchdogEnabled = _settings != null && _settings.DiscordWatchdogEnabled;
+            if (busy) { s.CanToggleDiscordWatchdog = false; s.DiscordWatchdogBlockedReason = Strings.ReasonDiscordWatchdogBusy; }
+            else { s.CanToggleDiscordWatchdog = true; s.DiscordWatchdogBlockedReason = ""; }
+            // 1.1.0: настройка «не напоминать о hosts» и доступность действий с hosts.
+            s.HostsReminderDisabled = _settings != null && _settings.HostsReminderDisabled;
+            if (busy) { s.CanToggleHostsReminder = false; s.HostsReminderBlockedReason = Strings.ReasonBusy; }
+            else { s.CanToggleHostsReminder = true; s.HostsReminderBlockedReason = ""; }
+            HostsBlockStatus hostsState = s.Hosts ?? new HostsBlockStatus();
+            s.HostsProblemsText = hostsState.HasProblems
+                ? string.Format(Strings.HostsProblemsDetailFormat, hostsState.RawGithubCount, hostsState.YtimgPinCount) : "";
+            if (busy) { s.CanFixHosts = false; s.FixHostsBlockedReason = Strings.ReasonBusy; }
+            else if (!hostsState.Available) { s.CanFixHosts = false; s.FixHostsBlockedReason = Strings.ReasonHostsUnavailable; }
+            else if (!hostsState.HasProblems) { s.CanFixHosts = false; s.FixHostsBlockedReason = Strings.ReasonHostsNoProblems; }
+            else { s.CanFixHosts = true; s.FixHostsBlockedReason = ""; }
+            s.HostsBackupName = string.IsNullOrEmpty(_hostsBackupPath) ? "" : Path.GetFileName(_hostsBackupPath);
+            if (busy) { s.CanRestoreHosts = false; s.RestoreHostsBlockedReason = Strings.ReasonBusy; }
+            else if (string.IsNullOrEmpty(_hostsBackupPath)) { s.CanRestoreHosts = false; s.RestoreHostsBlockedReason = Strings.ReasonHostsNoBackup; }
+            else { s.CanRestoreHosts = true; s.RestoreHostsBlockedReason = ""; }
+            if (busy) { s.CanUpdateHostsFlowseal = false; s.UpdateHostsFlowsealBlockedReason = Strings.ReasonBusy; }
+            else if (!hostsState.Available) { s.CanUpdateHostsFlowseal = false; s.UpdateHostsFlowsealBlockedReason = Strings.ReasonHostsUnavailable; }
+            else { s.CanUpdateHostsFlowseal = true; s.UpdateHostsFlowsealBlockedReason = ""; }
             s.LaunchNotice = _launchNotice ?? "";
             s.AutostartErrorText = _autostartError ?? "";
 
@@ -1482,6 +1615,8 @@ namespace ZapretTray.Core
             RefreshAutostartCore();
             RefreshRaw(true, true, true);
             RefreshActiveMatching();
+            // 1.1.0: ручное «Обновить» — это проверка; напоминание о hosts снова уместно.
+            _hostsPromptDismissed = false;
             RebuildState();
         }
 
@@ -1914,14 +2049,222 @@ namespace ZapretTray.Core
             RaiseCompleted(outcome);
         }
 
+        // ======================= 1.1.0: диагностика и починка hosts =======================
+
+        /// <summary>Пора ли UI показать диалог «Найдены записи в hosts… Исправить?» (один раз до следующей проверки).</summary>
+        public bool IsHostsPromptPending
+        {
+            get
+            {
+                if (_settings == null || _settings.HostsReminderDisabled || _hostsPromptDismissed) return false;
+                if (_busyKind != OperationKind.None) return false;
+                return _hosts != null && _hosts.Available && _hosts.HasProblems;
+            }
+        }
+
+        /// <summary>Ответ пользователя на напоминание о hosts: «Да»/«Нет» и галочка «больше не напоминать».</summary>
+        public void AnswerHostsPrompt(bool fix, bool disableReminders)
+        {
+            _hostsPromptDismissed = true;
+            bool muted = _settings != null && _settings.HostsReminderDisabled;
+            if (disableReminders && _settings != null && !_settings.HostsReminderDisabled)
+            {
+                _settings.HostsReminderDisabled = true;
+                TrySaveSettings();
+                muted = true;
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.HostsReminderToggleLogFormat, "отключены"));
+            }
+            HostsBlockStatus h = _hosts ?? new HostsBlockStatus();
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.HostsPromptAnswerLogFormat,
+                fix ? Strings.HostsPromptFixYes : Strings.HostsPromptFixNo,
+                muted ? Strings.HostsPromptMutedSuffix : "",
+                string.Format(Strings.HostsProblemsDetailFormat, h.RawGithubCount, h.YtimgPinCount)));
+            RebuildState();
+        }
+
+        /// <summary>1.1.0: настройка «Больше не напоминать о hosts» (settings.json, schema 1).</summary>
+        public bool TrySetHostsReminderDisabled(bool disabled)
+        {
+            if (_busyKind != OperationKind.None) return false;
+            if (_settings == null) return false;
+            if (_settings.HostsReminderDisabled == disabled)
+            {
+                _hostsPromptDismissed = true;
+                RebuildState();
+                return true;
+            }
+            _settings.HostsReminderDisabled = disabled;
+            TrySaveSettings();
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.HostsReminderToggleLogFormat,
+                disabled ? "отключены" : "включены"));
+            // Переключение в настройках не вызывает немедленный диалог; напомним при следующем запуске/проверке.
+            _hostsPromptDismissed = true;
+            RebuildState();
+            return true;
+        }
+
+        /// <summary>
+        /// 1.1.0: починка hosts только после «Да»: удаляет найденные проблемные строки вне блока движка
+        /// и строго до изменения сохраняет резервную копию hosts.bak-YYYYMMDD-HHMMSS рядом с hosts.
+        /// </summary>
+        public bool TryFixHosts()
+        {
+            if (_busyKind != OperationKind.None) return false;
+            RefreshRaw(true, true, false);
+            RebuildState();
+            if (!_state.CanFixHosts) return false;
+
+            HostsBlockStatus before = _hosts ?? new HostsBlockStatus();
+            int rawCount = before.RawGithubCount;
+            int pinCount = before.YtimgPinCount;
+            BeginBusy(OperationKind.FixHosts, Strings.OpFixHosts);
+            HostsFixResult result;
+            try { result = HostsRepair.Fix(_hostsInspector.HostsPath, _utcNow().ToLocalTime()); }
+            catch (Exception ex)
+            {
+                result = new HostsFixResult();
+                result.Error = ex.Message ?? "";
+            }
+
+            OperationOutcome outcome = new OperationOutcome();
+            outcome.Kind = OperationKind.FixHosts;
+            if (result.Ok)
+            {
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.HostsFixLogFormat,
+                    result.RemovedCount, rawCount, pinCount, result.BackupPath ?? "",
+                    string.Join(" | ", result.RemovedLines.ToArray())));
+                outcome.Title = Strings.HostsFixSuccessTitle;
+                outcome.Message = string.Format(Strings.HostsFixSuccessFormat, result.RemovedCount, result.BackupPath ?? "");
+            }
+            else
+            {
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.HostsFixErrorLogFormat, result.Error ?? ""));
+                outcome.IsError = true;
+                outcome.Title = Strings.HostsFixErrorTitle;
+                outcome.Message = string.Format(Strings.HostsFixErrorMessageFormat, result.Error ?? "");
+            }
+
+            RefreshRaw(true, true, false);
+            EndBusy();
+            RebuildState();
+            RaiseCompleted(outcome);
+            return true;
+        }
+
+        /// <summary>1.1.0: ручной откат — вернуть hosts из последней резервной копии hosts.bak-*.</summary>
+        public bool TryRestoreHostsBackup()
+        {
+            if (_busyKind != OperationKind.None) return false;
+            RefreshRaw(true, true, false);
+            RebuildState();
+            if (!_state.CanRestoreHosts) return false;
+
+            BeginBusy(OperationKind.RestoreHosts, Strings.OpRestoreHosts);
+            HostsFixResult result;
+            try { result = HostsRepair.RestoreLatest(_hostsInspector.HostsPath); }
+            catch (Exception ex)
+            {
+                result = new HostsFixResult();
+                result.Error = ex.Message ?? "";
+            }
+
+            OperationOutcome outcome = new OperationOutcome();
+            outcome.Kind = OperationKind.RestoreHosts;
+            if (result.Ok)
+            {
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.HostsRestoreLogFormat, result.RestoredFrom ?? ""));
+                outcome.Title = Strings.HostsRestoreSuccessTitle;
+                outcome.Message = string.Format(Strings.HostsRestoreSuccessFormat, result.RestoredFrom ?? "");
+            }
+            else
+            {
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.HostsRestoreErrorLogFormat, result.Error ?? ""));
+                outcome.IsError = true;
+                outcome.Title = Strings.HostsRestoreErrorTitle;
+                outcome.Message = string.Format(Strings.HostsFixErrorMessageFormat, result.Error ?? "");
+            }
+
+            RefreshRaw(true, true, false);
+            EndBusy();
+            RebuildState();
+            RaiseCompleted(outcome);
+            return true;
+        }
+
+        /// <summary>
+        /// 1.1.0: «Обновить hosts Flowseal» — штатный движок в режиме «только hosts»
+        /// (-NoLaunch -NoRestartDiscord -NoPrompt): без запуска обхода и без перезапуска Discord.
+        /// </summary>
+        public bool TryRefreshFlowsealHosts()
+        {
+            if (_busyKind != OperationKind.None) return false;
+            RefreshRaw(true, true, false);
+            RebuildState();
+            if (!_state.CanUpdateHostsFlowseal) return false;
+
+            BeginBusy(OperationKind.UpdateHostsFlowseal, Strings.OpUpdateHostsFlowseal);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                EngineRunResult result;
+                try
+                {
+                    result = _engineHost.Run(EngineCommands.UpdateHosts(),
+                        delegate (string line) { _lastEngineLine = line ?? ""; });
+                }
+                catch (Exception ex)
+                {
+                    result = new EngineRunResult();
+                    result.Started = false;
+                    result.ExitCode = -1;
+                    result.LaunchError = ex.Message;
+                    result.LogPath = "";
+                    result.FinishedAtUtc = _utcNow();
+                }
+                PostToUi(delegate { CompleteRefreshFlowsealHosts(result); });
+            });
+            return true;
+        }
+
+        private void CompleteRefreshFlowsealHosts(EngineRunResult result)
+        {
+            if (result == null)
+            {
+                result = new EngineRunResult();
+                result.Started = false;
+                result.ExitCode = -1;
+                result.LaunchError = "нет результата";
+            }
+
+            LastEngineInfo info = new LastEngineInfo();
+            info.Kind = OperationKind.UpdateHostsFlowseal;
+            info.DisplayName = Strings.OperationUpdateHostsDisplay;
+            info.AtLocal = _utcNow().ToLocalTime();
+            info.Started = result.Started;
+            info.ExitCode = result.Started ? (int?)result.ExitCode : null;
+            info.LogPath = result.LogPath ?? "";
+            info.LaunchError = result.LaunchError ?? "";
+            _lastEngine = info;
+
+            RefreshRaw(true, true, false);
+            RefreshActiveMatching();
+            EndBusy();
+            RebuildState();
+
+            OperationOutcome outcome = OutcomeBuilder.BuildHostsUpdate(result);
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.HostsUpdateLogFormat,
+                FormatEngineResultLog("обновление hosts", result, _snapshot.Processes.Count)));
+            RaiseCompleted(outcome);
+        }
+
         // ======================= Шаг 2: проверки, автоподбор, проверка обновлений =======================
 
         /// <summary>Проверка Discord-медиа и YouTube по кнопке. Во время другой операции недоступна.</summary>
         public bool TryProbe()
         {
             if (_busyKind != OperationKind.None) return false;
-            RefreshRaw(true, false, false);
+            RefreshRaw(true, true, false);
             RefreshActiveMatching();
+            _hostsPromptDismissed = false;
             RebuildState();
             if (!_state.CanProbe) return false;
             StartProbe();
@@ -1933,8 +2276,9 @@ namespace ZapretTray.Core
         {
             if (_busyKind != OperationKind.None) return false;
             if (!_configured) return false;
-            RefreshRaw(true, false, false);
+            RefreshRaw(true, true, false);
             RefreshActiveMatching();
+            _hostsPromptDismissed = false;
             RebuildState();
             if (!_state.CanProbe) return false;
             StartProbe();
@@ -3674,6 +4018,146 @@ namespace ZapretTray.Core
                 : ("пересоздан; state=" + AutostartStateName(_autostartStatus) + "; аргументы=" + (autoConnect ? "--chain" : "нет"));
             LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.AutostartLogFormat, logDetail));
             RaiseCompleted(outcome);
+        }
+
+        // ======================= 1.1.0: opt-in watchdog обрывов Discord =======================
+
+        private string DiscordNetworkSignature()
+        {
+            NetworkStatus net = _network;
+            if (net == null) return "";
+            return ((int)net.Kind).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + (net.AdapterNames ?? "");
+        }
+
+        /// <summary>
+        /// 1.1.0: включение/выключение watchdog обрывов Discord. По умолчанию выключен;
+        /// значение сразу сохраняется в settings.json, фоновых запросов GitHub нет.
+        /// </summary>
+        public bool TrySetDiscordWatchdog(bool enabled)
+        {
+            if (_busyKind != OperationKind.None) return false;
+            if (_settings == null) return false;
+            bool previous = _settings.DiscordWatchdogEnabled;
+            if (previous == enabled)
+            {
+                RebuildState();
+                return true;
+            }
+            _settings.DiscordWatchdogEnabled = enabled;
+            TrySaveSettings();
+            _watchdog.Configure(enabled, _utcNow(), DiscordNetworkSignature());
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.DiscordWatchdogToggleLogFormat,
+                enabled
+                    ? "включён (проверка раз в 7 минут и при смене сети; только уведомление в трее, автоперезапуска нет)"
+                    : "выключен"));
+            RebuildState();
+            return true;
+        }
+
+        /// <summary>
+        /// 1.1.0: тик watchdog (вызывается таймером опроса трея). Пока watchdog выключен или идёт
+        /// операция/цепочка/ручной автоподбор, ничего не делает. При срабатывании запускает лёгкую
+        /// фоновую проверку Discord-медиа и голоса (без YouTube и GitHub) и уведомляет о проблеме.
+        /// Закреплённый ALT и настройки watchdog не меняет.
+        /// </summary>
+        public DiscordWatchdogDue TickDiscordWatchdog()
+        {
+            if (_settings == null) return DiscordWatchdogDue.None;
+            bool enabled = _settings.DiscordWatchdogEnabled;
+            string signature = DiscordNetworkSignature();
+            DateTime now = _utcNow();
+            if (!enabled)
+            {
+                _watchdog.Configure(false, now, signature);
+                return DiscordWatchdogDue.None;
+            }
+            // 1.1.0: без сети (WMI Unknown или нет маршрута по умолчанию) пробу не запускаем,
+            // баллун не показываем и таймер не расходуем — LastCheck/LastNetworkSignature не трогаем.
+            NetworkStatus watchdogNetwork = _network;
+            if (watchdogNetwork == null || watchdogNetwork.Kind == NetworkStatusKind.Unknown || !watchdogNetwork.HasNetwork)
+                return DiscordWatchdogDue.None;
+            _watchdog.Configure(enabled, now, signature);
+            if (_busyKind != OperationKind.None) return DiscordWatchdogDue.None;
+            if (_watchdogChecking) return DiscordWatchdogDue.None;
+            // Watchdog работает только при одном живом ручном winws/winws2; служба и конфликт пропускаются.
+            bool bypassLive = _configured && _snapshot != null && _snapshot.Processes != null
+                && _snapshot.Processes.Count == 1
+                && _snapshot.Kind == BypassKind.RunningManual;
+            DiscordWatchdogDue due = _watchdog.Decide(now, signature, bypassLive);
+            if (due == DiscordWatchdogDue.None) return DiscordWatchdogDue.None;
+
+            _watchdog.RecordCheck(now, signature);
+            _watchdogChecking = true;
+            string dueReason = due == DiscordWatchdogDue.NetworkChanged ? Strings.DiscordWatchdogDueNetwork : Strings.DiscordWatchdogDueTimer;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                DiscordWatchdogResult result;
+                try
+                {
+                    result = _watchdogProbe.Check();
+                }
+                catch (Exception ex)
+                {
+                    result = new DiscordWatchdogResult();
+                    result.IsHealthy = false;
+                    result.ReasonSummary = ProbeText.DescribeReason(ProbeConstants.ReasonInternal) + ": " + (ex.Message ?? "");
+                }
+                if (result == null)
+                {
+                    result = new DiscordWatchdogResult();
+                    result.IsHealthy = false;
+                    result.ReasonSummary = ProbeText.DescribeReason(ProbeConstants.ReasonInternal);
+                }
+                PostToUi(delegate { CompleteDiscordWatchdog(result, dueReason); });
+            });
+            return due;
+        }
+
+        private void CompleteDiscordWatchdog(DiscordWatchdogResult result, string dueReason)
+        {
+            DateTime now = _utcNow();
+            string reason = result.IsHealthy ? Strings.DiscordWatchdogResultOk : (result.ReasonSummary ?? "");
+            string action;
+            bool alert = false;
+            if (result.IsHealthy)
+            {
+                action = Strings.DiscordWatchdogActionNone;
+            }
+            else if (_busyKind != OperationKind.None)
+            {
+                action = Strings.DiscordWatchdogActionBusy;
+            }
+            else if (_network == null || _network.Kind == NetworkStatusKind.Unknown || !_network.HasNetwork)
+            {
+                // 1.1.0: сеть пропала, пока шла проверка — баллун не показываем и cooldown не расходуем.
+                action = Strings.DiscordWatchdogActionOffline;
+            }
+            else if (!_watchdog.ShouldNotify(now))
+            {
+                action = Strings.DiscordWatchdogActionCooldown;
+            }
+            else
+            {
+                _watchdog.RecordAlert(now);
+                bool pinned = FindPinnedValid().Length > 0;
+                action = pinned ? Strings.DiscordWatchdogActionAlertPinned : Strings.DiscordWatchdogActionAlert;
+                alert = true;
+            }
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.DiscordWatchdogLogFormat,
+                now.ToLocalTime(), dueReason ?? "",
+                result.IsHealthy ? Strings.DiscordWatchdogResultOk : Strings.DiscordWatchdogResultProblem,
+                reason, action));
+            if (alert)
+            {
+                DiscordWatchdogAlertEventArgs args = new DiscordWatchdogAlertEventArgs(reason, now.ToLocalTime(), action, dueReason ?? "");
+                EventHandler<DiscordWatchdogAlertEventArgs> handler = DiscordWatchdogAlert;
+                try
+                {
+                    if (handler != null) handler(this, args);
+                }
+                catch (Exception) { }
+            }
+            _watchdogChecking = false;
         }
     }
 }

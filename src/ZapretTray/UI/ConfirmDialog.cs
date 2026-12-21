@@ -210,15 +210,18 @@ namespace ZapretTray.UI
         private readonly Label _messageLabel;
         private readonly DialogGlyph _glyph;
         private readonly Icon _dialogIcon;
+        // 1.1.0: необязательная галочка в диалоге (например, «Больше не напоминать о hosts»).
+        private readonly FlatCheckBox _optionCheck;
 
         public Label HeadingLabel { get { return _headingLabel; } }
         public Label MessageLabel { get { return _messageLabel; } }
         public DialogGlyph Glyph { get { return _glyph; } }
+        public FlatCheckBox OptionCheckBox { get { return _optionCheck; } }
         public string HeadingText { get { return _headingLabel.Text; } }
         public string MessageText { get { return _messageLabel.Text; } }
 
         protected DarkDialogBase(string title, string heading, string message, MessageDialogKind kind,
-            float scaleOverride, string hintText)
+            float scaleOverride, string hintText, string checkBoxText = null)
         {
             _scale = scaleOverride > 0f ? scaleOverride : DetectScale();
             _fontSim = scaleOverride > 0f ? scaleOverride : 1f;
@@ -257,8 +260,9 @@ namespace ZapretTray.UI
             Size messageSize = TextRenderer.MeasureText(string.IsNullOrEmpty(messageTextSafe) ? " " : messageTextSafe,
                 messageFont, new Size(textWidth, 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             int hintHeight = string.IsNullOrEmpty(hintText) ? 0 : Px(24);
+            int checkHeight = string.IsNullOrEmpty(checkBoxText) ? 0 : Px(56);
             int bodyHeight = Math.Max(glyphSize, headingSize.Height + Px(8) + messageSize.Height) + hintHeight;
-            int height = cardPad * 2 + innerPadV * 2 + bodyHeight + Px(16) + Px(Theme.ButtonHeight);
+            int height = cardPad * 2 + innerPadV * 2 + bodyHeight + checkHeight + Px(16) + Px(Theme.ButtonHeight);
             ClientSize = new Size(Px(540), Math.Max(Px(192), height));
 
             CardPanel card = new CardPanel();
@@ -359,6 +363,20 @@ namespace ZapretTray.UI
                 hint.MaximumSize = new Size(Px(470), 0);
                 hint.Margin = new Padding(0, Px(8), 0, 0);
                 root.Controls.Add(hint, 0, 1);
+            }
+
+            if (!string.IsNullOrEmpty(checkBoxText))
+            {
+                _optionCheck = new FlatCheckBox();
+                _optionCheck.Text = checkBoxText;
+                _optionCheck.Font = Theme.Font(10f * _fontSim, FontStyle.Regular);
+                _optionCheck.ForeColor = Theme.TextPrimary;
+                _optionCheck.BackColor = Theme.CardBackground;
+                _optionCheck.AccessibleName = checkBoxText;
+                _optionCheck.WrapText = true;
+                _optionCheck.Dock = DockStyle.Top;
+                _optionCheck.Margin = new Padding(0, Px(12), 0, 0);
+                root.Controls.Add(_optionCheck, 0, 1);
             }
 
             FlowLayoutPanel buttons = new FlowLayoutPanel();
@@ -464,6 +482,69 @@ namespace ZapretTray.UI
         public ConfirmDialog(string title, string heading, string message, float scaleOverride = 0f)
             : base(title, heading, message, MessageDialogKind.Question, scaleOverride, Strings.DialogDefaultNoConfirmHint)
         {
+            FlowLayoutPanel buttons = FindButtonsPanel();
+            _noButton = CreateButton(Strings.DialogButtonNo, FlatButtonStyle.Primary, DialogResult.No, 1, new Padding(0));
+            _yesButton = CreateButton(Strings.DialogButtonYes, FlatButtonStyle.Secondary, DialogResult.Yes, 0, new Padding(0, 0, Px(8), 0));
+            if (buttons != null)
+            {
+                buttons.Controls.Add(_noButton);
+                buttons.Controls.Add(_yesButton);
+            }
+            AcceptButton = _noButton;
+            CancelButton = _noButton;
+            DialogResult = DialogResult.No;
+            FormClosing += delegate (object sender, FormClosingEventArgs e)
+            {
+                if (e.CloseReason == CloseReason.UserClosing) DialogResult = DialogResult.No;
+            };
+            Shown += delegate { try { _noButton.Focus(); } catch (Exception) { } };
+        }
+
+        private FlowLayoutPanel FindButtonsPanel()
+        {
+            foreach (Control c in Controls)
+            {
+                FlowLayoutPanel found = FindButtons(c);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private static FlowLayoutPanel FindButtons(Control root)
+        {
+            foreach (Control c in root.Controls)
+            {
+                FlowLayoutPanel flow = c as FlowLayoutPanel;
+                if (flow != null) return flow;
+                FlowLayoutPanel nested = FindButtons(c);
+                if (nested != null) return nested;
+            }
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 1.1.0: Да/Нет с галочкой «Больше не напоминать о hosts». По умолчанию «Нет»; TopMost на время показа.
+    /// </summary>
+    public sealed class HostsFixDialog : DarkDialogBase
+    {
+        private readonly FlatButton _yesButton;
+        private readonly FlatButton _noButton;
+
+        public FlatButton YesButton { get { return _yesButton; } }
+        public FlatButton NoButton { get { return _noButton; } }
+        public FlatCheckBox ReminderCheck { get { return OptionCheckBox; } }
+        public bool DisableReminders { get { return OptionCheckBox != null && OptionCheckBox.Checked; } }
+
+        public HostsFixDialog(string heading, string message, bool reminderAlreadyDisabled, float scaleOverride = 0f)
+            : base(Strings.HostsFixDialogTitle, heading, message, MessageDialogKind.Warning, scaleOverride,
+                null, Strings.HostsReminderCheckBox)
+        {
+            if (OptionCheckBox != null)
+            {
+                OptionCheckBox.Checked = reminderAlreadyDisabled;
+                OptionCheckBox.Enabled = !reminderAlreadyDisabled;
+            }
             FlowLayoutPanel buttons = FindButtonsPanel();
             _noButton = CreateButton(Strings.DialogButtonNo, FlatButtonStyle.Primary, DialogResult.No, 1, new Padding(0));
             _yesButton = CreateButton(Strings.DialogButtonYes, FlatButtonStyle.Secondary, DialogResult.Yes, 0, new Padding(0, 0, Px(8), 0));

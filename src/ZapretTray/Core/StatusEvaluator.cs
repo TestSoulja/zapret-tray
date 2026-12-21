@@ -199,10 +199,11 @@ namespace ZapretTray.Core
             bool discordError = discordState == ProbeConstants.StateError;
             bool discordRecognized = discordOk || discordPartial || discordFailed || discordError;
             bool youtubeOk = youtubeState == ProbeConstants.StateOk;
+            bool youtubePartial = youtubeState == ProbeConstants.StatePartial;
             bool youtubeLimited = youtubeState == ProbeConstants.StateLimited;
             bool youtubeFailed = youtubeState == ProbeConstants.StateFailed;
             bool youtubeError = youtubeState == ProbeConstants.StateError;
-            bool youtubeRecognized = youtubeOk || youtubeLimited || youtubeFailed || youtubeError;
+            bool youtubeRecognized = youtubeOk || youtubePartial || youtubeLimited || youtubeFailed || youtubeError;
 
             LastEngineInfo launch = s.LastLaunch;
             bool launchKind = launch != null && (launch.Kind == OperationKind.LaunchAlt || launch.Kind == OperationKind.AutoSelect);
@@ -227,6 +228,8 @@ namespace ZapretTray.Core
             v.Checks.Add(BuildHostsCheck(s, localNow));
             v.Checks.Add(BuildDiscordCheck(probe, probeHasResult, probeStale, discord, localNow));
             v.Checks.Add(BuildYoutubeCheck(probe, probeHasResult, probeStale, youtube, localNow));
+            // 1.1.0: голос Discord — только диагностическая строка, на вердикт не влияет.
+            v.Checks.Add(BuildDiscordVoiceCheck(probe, probeHasResult, probeStale));
 
             // --- 1. Выполняется операция ---
             if (s.IsBusy)
@@ -305,11 +308,18 @@ namespace ZapretTray.Core
                 remarks.Add(string.Format(Strings.RemarkDiscordPartialFormat, partialHost, partialWhy));
             }
 
-            bool youtubeAttention = probeFresh && (youtubeLimited || youtubeFailed || youtubeError || !youtubeRecognized);
+            bool youtubeAttention = probeFresh && !youtubeOk &&
+                (youtubePartial || youtubeLimited || youtubeFailed || youtubeError || !youtubeRecognized);
             if (youtubeAttention)
             {
-                string why = youtube == null ? "" : ProbeText.DescribeReason(youtube.Reason);
-                if (youtubeLimited) remarks.Add(string.Format(Strings.RemarkYoutubeLimitedFormat, why));
+                string why = "";
+                if (youtube != null)
+                {
+                    bool hasSubs = youtube.SubProbes != null && youtube.SubProbes.Count > 0;
+                    why = hasSubs ? youtube.DetailText : ProbeText.DescribeReason(youtube.Reason);
+                }
+                if (youtubePartial) remarks.Add(string.Format(Strings.RemarkYoutubePartialFormat, why));
+                else if (youtubeLimited) remarks.Add(string.Format(Strings.RemarkYoutubeLimitedFormat, why));
                 else if (youtubeFailed) remarks.Add(string.Format(Strings.RemarkYoutubeFailedFormat, why));
                 else remarks.Add(string.Format(Strings.RemarkYoutubeErrorFormat, why));
             }
@@ -590,6 +600,27 @@ namespace ZapretTray.Core
             HostsBlockStatus h = s.Hosts ?? new HostsBlockStatus();
             if (!h.Available)
                 return MakeRow("hosts", Strings.CheckHosts, CheckMark.Fail, string.Format(Strings.CheckHostsUnavailableFormat, h.Error ?? ""), time);
+            // 1.1.0: проблемные записи вне блока движка (raw.githubusercontent.com, чужие пины ytimg/ggpht) — предупреждение.
+            if (h.HasProblems)
+            {
+                string problems = string.Format(Strings.HostsProblemsShortFormat, h.RawGithubCount, h.YtimgPinCount);
+                string text;
+                if (!h.HasBlock)
+                {
+                    text = problems;
+                }
+                else
+                {
+                    int addressesWithProblems = h.Addresses == null ? 0 : h.Addresses.Count;
+                    string block = h.BlockCount > 1
+                        ? string.Format(Strings.CheckHostsFoundMultipleFormat, h.BlockCount, h.HostLineCount, addressesWithProblems)
+                        : string.Format(Strings.CheckHostsFoundFormat, h.HostLineCount, addressesWithProblems);
+                    text = string.Format(Strings.HostsBlockAndProblemsFormat, block, problems);
+                }
+                CheckRow problemRow = MakeRow("hosts", Strings.CheckHosts, CheckMark.Warn, text, time);
+                problemRow.Hint = Strings.HostsProblemsHint;
+                return problemRow;
+            }
             if (!h.HasBlock)
                 return MakeRow("hosts", Strings.CheckHosts, CheckMark.Ok, Strings.CheckHostsNotFound, time);
             int addresses = h.Addresses == null ? 0 : h.Addresses.Count;
@@ -645,20 +676,93 @@ namespace ZapretTray.Core
             string reason = ProbeText.DescribeReason(y.Reason);
             string secs = SecondsText(y.ElapsedMs);
             string code = string.IsNullOrEmpty(y.HttpCode) ? Strings.MarkNone : y.HttpCode;
+            bool hasSubs = y.SubProbes != null && y.SubProbes.Count > 0;
+            string detail = hasSubs ? y.DetailText : "";
+            string why = hasSubs ? detail : reason;
             switch (state)
             {
                 case ProbeConstants.StateOk:
+                    if (hasSubs)
+                        return MakeRow("youtube", Strings.CheckYoutube, CheckMark.Ok,
+                            string.Format(y.ViaDoh ? Strings.CheckYoutubeDetailOkDohFormat : Strings.CheckYoutubeDetailOkFormat, detail, secs), time);
                     return MakeRow("youtube", Strings.CheckYoutube, CheckMark.Ok, string.Format(y.ViaDoh ? Strings.CheckYoutubeOkDohFormat : Strings.CheckYoutubeOkFormat, code, secs), time);
+                case ProbeConstants.StatePartial:
+                    return MakeRow("youtube", Strings.CheckYoutube, CheckMark.Warn,
+                        string.Format(y.ViaDoh ? Strings.CheckYoutubePartialDohFormat : Strings.CheckYoutubePartialFormat, why, secs), time);
                 case ProbeConstants.StateLimited:
+                    if (hasSubs)
+                        return MakeRow("youtube", Strings.CheckYoutube, CheckMark.Warn,
+                            string.Format(y.ViaDoh ? Strings.CheckYoutubeDetailLimitedDohFormat : Strings.CheckYoutubeDetailLimitedFormat, detail, secs), time);
                     return MakeRow("youtube", Strings.CheckYoutube, CheckMark.Warn, string.Format(y.ViaDoh ? Strings.CheckYoutubeLimitedDohFormat : Strings.CheckYoutubeLimitedFormat, code, secs), time);
                 case ProbeConstants.StateFailed:
-                    return MakeRow("youtube", Strings.CheckYoutube, CheckMark.Fail, string.Format(Strings.CheckYoutubeFailedFormat, reason, secs), time);
+                    return MakeRow("youtube", Strings.CheckYoutube, CheckMark.Fail, string.Format(Strings.CheckYoutubeFailedFormat, why, secs), time);
                 default:
-                    return MakeRow("youtube", Strings.CheckYoutube, CheckMark.Fail, string.Format(Strings.CheckProbeErrorFormat, reason), time);
+                    return MakeRow("youtube", Strings.CheckYoutube, CheckMark.Fail, string.Format(Strings.CheckProbeErrorFormat, why), time);
             }
         }
 
+        private static CheckRow BuildDiscordVoiceCheck(ProbeResults probe, bool hasResult, bool stale)
+        {
+            string hint = Strings.CheckDiscordVoiceHint;
+            if (!hasResult)
+            {
+                CheckRow row = MakeRow("discordVoice", Strings.CheckDiscordVoice, CheckMark.None, Strings.CheckNotRun, Strings.CheckTimeNever);
+                row.Hint = hint;
+                return row;
+            }
+            if (stale)
+            {
+                DiscordVoiceStatus old = probe.Voice ?? new DiscordVoiceStatus();
+                CheckRow row = MakeRow("discordVoice", Strings.CheckDiscordVoice, CheckMark.None,
+                    string.Format(Strings.CheckStaleFormat, VoiceShortState(old.State)),
+                    string.Format(Strings.CheckTimeStaleFormat, probe.CheckedAtUtc.ToLocalTime()));
+                row.Hint = hint;
+                return row;
+            }
+            DiscordVoiceStatus voice = probe.Voice ?? new DiscordVoiceStatus();
+            string time = string.Format(Strings.CheckTimeCheckedFormat, probe.CheckedAtUtc.ToLocalTime());
+            string state = voice.State ?? "";
+            string secs = SecondsText(voice.ElapsedMs);
+            CheckRow result;
+            switch (state)
+            {
+                case ProbeConstants.StateOk:
+                    result = MakeRow("discordVoice", Strings.CheckDiscordVoice, CheckMark.Ok,
+                        string.Format(Strings.CheckDiscordVoiceOkFormat, voice.DnsSummary, voice.TcpSummary, secs), time);
+                    break;
+                case ProbeConstants.StatePartial:
+                    result = MakeRow("discordVoice", Strings.CheckDiscordVoice, CheckMark.Warn,
+                        string.Format(Strings.CheckDiscordVoicePartialFormat, voice.TcpSummary, voice.FailedPortsText, secs), time);
+                    break;
+                case ProbeConstants.StateFailed:
+                    if (!voice.DnsResolved)
+                        result = MakeRow("discordVoice", Strings.CheckDiscordVoice, CheckMark.Fail,
+                            string.Format(Strings.CheckDiscordVoiceFailedDnsFormat, voice.Host, ProbeText.DescribeReason(string.IsNullOrEmpty(voice.Reason) ? voice.DnsError : voice.Reason), secs), time);
+                    else
+                        result = MakeRow("discordVoice", Strings.CheckDiscordVoice, CheckMark.Fail,
+                            string.Format(Strings.CheckDiscordVoiceFailedTcpFormat, voice.TcpSummary, voice.FailedPortsText, secs), time);
+                    break;
+                default:
+                    result = MakeRow("discordVoice", Strings.CheckDiscordVoice, CheckMark.Fail,
+                        string.Format(Strings.CheckDiscordVoiceErrorFormat, ProbeText.DescribeReason(voice.Reason)), time);
+                    break;
+            }
+            result.Hint = hint;
+            return result;
+        }
+
         public static string DiscordShortState(string state)
+        {
+            switch (state)
+            {
+                case ProbeConstants.StateOk: return Strings.CheckProbeShortOk;
+                case ProbeConstants.StatePartial: return Strings.CheckProbeShortPartial;
+                case ProbeConstants.StateFailed: return Strings.CheckProbeShortFailed;
+                default: return Strings.CheckProbeShortError;
+            }
+        }
+
+        public static string VoiceShortState(string state)
         {
             switch (state)
             {
@@ -674,6 +778,7 @@ namespace ZapretTray.Core
             switch (state)
             {
                 case ProbeConstants.StateOk: return Strings.CheckProbeShortOk;
+                case ProbeConstants.StatePartial: return Strings.CheckProbeShortPartial;
                 case ProbeConstants.StateLimited: return Strings.CheckProbeShortLimited;
                 case ProbeConstants.StateFailed: return Strings.CheckProbeShortFailed;
                 default: return Strings.CheckProbeShortError;

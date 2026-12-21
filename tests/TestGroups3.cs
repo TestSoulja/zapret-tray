@@ -28,8 +28,13 @@ namespace ZapretTray.Tests
             Files.Add(fileName);
             Arguments.Add(arguments);
             Timeouts.Add(timeoutMs);
-            if (Handler != null) return Handler(arguments, timeoutMs);
-            return FakeProbeRunner.Result(0, "200");
+            ProbeProcessResult r = Handler != null ? Handler(arguments, timeoutMs) : FakeProbeRunner.Result(0, "200");
+            // 1.1.0: превью YouTube измеряет размер тела (-w "%{http_code} %{size_download}").
+            // Фейковый «200» без размера считаем нормальным непустым ответом; пустой ответ — явный "200 0".
+            if (r != null && arguments != null && arguments.Contains("size_download") &&
+                r.StandardOutput != null && r.StandardOutput.Trim() == "200")
+                r.StandardOutput = "200 2888";
+            return r;
         }
 
         public static ProbeProcessResult Result(int exitCode, string stdout, bool started = true, bool timedOut = false, long elapsed = 40)
@@ -74,6 +79,11 @@ namespace ZapretTray.Tests
     {
         // ================================================================ probe
 
+        private static bool IsYoutubeProbe(string args)
+        {
+            return args != null && (args.Contains("youtube.com") || args.Contains("i.ytimg.com") || args.Contains("redirector.googlevideo.com"));
+        }
+
         private static ProbeResults RunProbeCase(string tmp, string name, Func<string, ProbeProcessResult> handler,
             int overallLimitMs = 30000, bool curlExists = true, bool runnerExists = true)
         {
@@ -81,7 +91,8 @@ namespace ZapretTray.Tests
             FakeProbeRunner runner = new FakeProbeRunner();
             runner.Exists = runnerExists;
             if (handler != null) runner.Handler = delegate (string a, int t) { return handler(a); };
-            ProbeService svc = new ProbeService(logDir, runner, "C:\\fake\\curl.exe", overallLimitMs, delegate { return ProbeFixtures.CheckedAt; });
+            FakeDiscordVoiceProbe voice = new FakeDiscordVoiceProbe();
+            ProbeService svc = new ProbeService(logDir, runner, "C:\\fake\\curl.exe", overallLimitMs, delegate { return ProbeFixtures.CheckedAt; }, voice);
             return svc.Run();
         }
 
@@ -142,7 +153,8 @@ namespace ZapretTray.Tests
                     if (a.Contains("cdn.discordapp.com")) return FakeProbeRunner.Result(0, "302", true, false, 110);
                     return FakeProbeRunner.Result(0, "200", true, false, 210);
                 };
-                ProbeService svc = new ProbeService(logDir, runner, "C:\\fake\\curl.exe", 30000, delegate { return ProbeFixtures.CheckedAt; });
+                FakeDiscordVoiceProbe voice = new FakeDiscordVoiceProbe();
+                ProbeService svc = new ProbeService(logDir, runner, "C:\\fake\\curl.exe", 30000, delegate { return ProbeFixtures.CheckedAt; }, voice);
                 ProbeResults r = svc.Run();
                 Check("probe ok completed", r.Completed && !r.SkippedBusy && !r.Stale);
                 Check("probe ok checked at", r.CheckedAtUtc == ProbeFixtures.CheckedAt, r.CheckedAtUtc.ToString("o"));
@@ -154,14 +166,31 @@ namespace ZapretTray.Tests
                 Eq("probe ok discord elapsed", "230", r.Discord.ElapsedMs.ToString());
                 Eq("probe ok youtube state", "ok", r.Youtube.State);
                 Eq("probe ok youtube code", "200", r.Youtube.HttpCode);
-                Eq("probe ok youtube elapsed", "210", r.Youtube.ElapsedMs.ToString());
-                EqInt("probe ok calls", 3, runner.Arguments.Count);
+                Eq("probe ok youtube elapsed", "630", r.Youtube.ElapsedMs.ToString());
+                Check("probe ok youtube subprobes", r.Youtube.SubProbes.Count == 3 &&
+                    r.Youtube.Site != null && r.Youtube.Site.State == "ok" && r.Youtube.Site.HttpCode == "200" &&
+                    r.Youtube.Preview != null && r.Youtube.Preview.State == "ok" && r.Youtube.Preview.HttpCode == "200" && r.Youtube.Preview.BodyBytes == 2888 &&
+                    r.Youtube.Video != null && r.Youtube.Video.State == "ok" && r.Youtube.Video.HttpCode == "200",
+                    r.Youtube.ShortText);
+                EqInt("probe ok calls", 5, runner.Arguments.Count);
                 Check("probe ok call order", runner.Arguments[0].Contains("media.discordapp.net") &&
-                    runner.Arguments[1].Contains("cdn.discordapp.com") && runner.Arguments[2].Contains("youtube.com"));
+                    runner.Arguments[1].Contains("cdn.discordapp.com") &&
+                    runner.Arguments[2].Contains("https://www.youtube.com/") &&
+                    runner.Arguments[3].Contains("https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg") &&
+                    runner.Arguments[4].Contains("https://redirector.googlevideo.com/generate_204"),
+                    string.Join(" | ", runner.Arguments.ToArray()));
+                Check("probe ok youtube preview args", runner.Arguments[3].Contains("-m 6") && runner.Arguments[3].Contains("-w \"%{http_code} %{size_download}\"") &&
+                    runner.Arguments[4].Contains("-m 6") && runner.Arguments[4].Contains("-w \"%{http_code}\""), runner.Arguments[3] + " | " + runner.Arguments[4]);
                 Check("probe ok uses curl path", runner.Files.All(f => f == "C:\\fake\\curl.exe"));
-                Check("probe ok overall timeout passed", runner.Timeouts.Count == 3 && runner.Timeouts[0] > 0 && runner.Timeouts[0] <= 30000);
+                Check("probe ok overall timeout passed", runner.Timeouts.Count == 5 && runner.Timeouts.All(t => t > 0 && t <= 30000));
+                Check("probe ok voice", r.Voice != null && r.Voice.State == "ok" && r.Voice.OkCount == 5 && r.Voice.TotalCount == 5 &&
+                    r.Voice.Addresses.Count == 1 && !r.Voice.UdpChecked && voice.Calls == 1 &&
+                    voice.Timeouts.Count == 1 && voice.Timeouts[0] > 0 && voice.Timeouts[0] <= 5000,
+                    r.Voice == null ? "null" : r.Voice.LogSummary);
                 string log = File.ReadAllText(Path.Combine(logDir, "app.log"), Encoding.UTF8);
-                Check("probe ok log", log.Contains("Проверки: Discord=ok/ok (200/302)") && log.Contains("YouTube=ok/ok (200)") && log.Contains("Discord="), log);
+                Check("probe ok log", log.Contains("Проверки: Discord=ok/ok (200/302)") &&
+                    log.Contains("YouTube=ok/ok (сайт 200, превью 200, видео 200) [путь=system, попыток=3]") &&
+                    log.Contains("голос=ok/ok (DNS discord.media OK (1), TCP 5/5, UDP не проверяется)"), log);
                 Check("probe ok log duration", log.Contains("длительность=") && log.Contains(" мс"));
             }
 
@@ -255,11 +284,12 @@ namespace ZapretTray.Tests
                 Eq("probe discord curl code", "curl_22", r.Discord.Reason);
             }
 
-            // YouTube classification.
+            // YouTube classification: три обязательные подпробы (сайт, превью, видео-хост).
             {
                 ProbeResults r = RunProbeCase(tmp, "yt404", delegate (string a)
                 {
-                    if (a.Contains("youtube.com")) return FakeProbeRunner.Result(0, "404");
+                    if (a.Contains("redirector.googlevideo.com")) return FakeProbeRunner.Result(28, "000");
+                    if (a.Contains("youtube.com") || a.Contains("i.ytimg.com")) return FakeProbeRunner.Result(0, "404");
                     return FakeProbeRunner.Result(0, "200");
                 });
                 Check("probe youtube 404 limited", r.Youtube.State == "limited" && r.Youtube.Reason == "http_4xx" && r.Youtube.HttpCode == "404", r.Youtube.State + "/" + r.Youtube.Reason);
@@ -267,7 +297,8 @@ namespace ZapretTray.Tests
             {
                 ProbeResults r = RunProbeCase(tmp, "yt429", delegate (string a)
                 {
-                    if (a.Contains("youtube.com")) return FakeProbeRunner.Result(0, "429");
+                    if (a.Contains("redirector.googlevideo.com")) return FakeProbeRunner.Result(28, "000");
+                    if (a.Contains("youtube.com") || a.Contains("i.ytimg.com")) return FakeProbeRunner.Result(0, "429");
                     return FakeProbeRunner.Result(0, "200");
                 });
                 Check("probe youtube 429 limited", r.Youtube.State == "limited" && r.Youtube.Reason == "http_429", r.Youtube.State + "/" + r.Youtube.Reason);
@@ -275,7 +306,8 @@ namespace ZapretTray.Tests
             {
                 ProbeResults r = RunProbeCase(tmp, "yt503", delegate (string a)
                 {
-                    if (a.Contains("youtube.com")) return FakeProbeRunner.Result(0, "503");
+                    if (a.Contains("redirector.googlevideo.com")) return FakeProbeRunner.Result(28, "000");
+                    if (a.Contains("youtube.com") || a.Contains("i.ytimg.com")) return FakeProbeRunner.Result(0, "503");
                     return FakeProbeRunner.Result(0, "200");
                 });
                 Check("probe youtube 503 limited", r.Youtube.State == "limited" && r.Youtube.Reason == "http_5xx", r.Youtube.State + "/" + r.Youtube.Reason);
@@ -283,7 +315,7 @@ namespace ZapretTray.Tests
             {
                 ProbeResults r = RunProbeCase(tmp, "yt301", delegate (string a)
                 {
-                    if (a.Contains("youtube.com")) return FakeProbeRunner.Result(0, "301");
+                    if (a.Contains("youtube.com") || a.Contains("redirector.googlevideo.com")) return FakeProbeRunner.Result(0, "301");
                     return FakeProbeRunner.Result(0, "200");
                 });
                 Check("probe youtube 301 ok", r.Youtube.State == "ok" && r.Youtube.HttpCode == "301", r.Youtube.State + "/" + r.Youtube.Reason);
@@ -291,7 +323,7 @@ namespace ZapretTray.Tests
             {
                 ProbeResults r = RunProbeCase(tmp, "yttimeout", delegate (string a)
                 {
-                    if (a.Contains("youtube.com")) return FakeProbeRunner.Result(28, "000");
+                    if (IsYoutubeProbe(a)) return FakeProbeRunner.Result(28, "000");
                     return FakeProbeRunner.Result(0, "200");
                 });
                 Check("probe youtube timeout failed", r.Youtube.State == "failed" && r.Youtube.Reason == "timeout", r.Youtube.State + "/" + r.Youtube.Reason);
@@ -299,7 +331,7 @@ namespace ZapretTray.Tests
             {
                 ProbeResults r = RunProbeCase(tmp, "ytdns", delegate (string a)
                 {
-                    if (a.Contains("youtube.com")) return FakeProbeRunner.Result(5, "000");
+                    if (IsYoutubeProbe(a)) return FakeProbeRunner.Result(5, "000");
                     return FakeProbeRunner.Result(0, "200");
                 });
                 Check("probe youtube dns failed", r.Youtube.State == "failed" && r.Youtube.Reason == "dns", r.Youtube.State + "/" + r.Youtube.Reason);
@@ -307,7 +339,7 @@ namespace ZapretTray.Tests
             {
                 ProbeResults r = RunProbeCase(tmp, "ytnocode", delegate (string a)
                 {
-                    if (a.Contains("youtube.com")) return FakeProbeRunner.Result(0, "nope");
+                    if (IsYoutubeProbe(a)) return FakeProbeRunner.Result(0, "nope");
                     return FakeProbeRunner.Result(0, "200");
                 });
                 Check("probe youtube no code failed", r.Youtube.State == "failed" && r.Youtube.Reason == "no_http_code", r.Youtube.State + "/" + r.Youtube.Reason);
@@ -315,10 +347,71 @@ namespace ZapretTray.Tests
             {
                 ProbeResults r = RunProbeCase(tmp, "yt1xx", delegate (string a)
                 {
-                    if (a.Contains("youtube.com")) return FakeProbeRunner.Result(0, "101");
+                    if (a.Contains("redirector.googlevideo.com")) return FakeProbeRunner.Result(28, "000");
+                    if (a.Contains("youtube.com") || a.Contains("i.ytimg.com")) return FakeProbeRunner.Result(0, "101");
                     return FakeProbeRunner.Result(0, "200");
                 });
                 Check("probe youtube 1xx failed", r.Youtube.State == "failed" && r.Youtube.Reason == "no_http_code", r.Youtube.State + "/" + r.Youtube.Reason);
+            }
+            // 1.1.0: сайт OK + превью FAIL (пустое тело / не 200) -> не OK, честный partial с хостом и причиной.
+            {
+                ProbeResults r = RunProbeCase(tmp, "ytpreviewempty", delegate (string a)
+                {
+                    if (a.Contains("i.ytimg.com")) return FakeProbeRunner.Result(0, "200 0");
+                    return FakeProbeRunner.Result(0, "200");
+                });
+                Check("probe youtube preview empty partial", r.Youtube.State == "partial" && r.Youtube.Reason == "empty_body" &&
+                    r.Youtube.Site.State == "ok" && r.Youtube.Preview.State == "failed" && r.Youtube.Preview.BodyBytes == 0 && r.Youtube.Video.State == "ok",
+                    r.Youtube.State + "/" + r.Youtube.Reason + " " + r.Youtube.ShortText);
+                Check("probe youtube preview empty text", r.Youtube.ShortText == "сайт 200, превью: i.ytimg.com empty_body (200), видео 200", r.Youtube.ShortText);
+            }
+            {
+                ProbeResults r = RunProbeCase(tmp, "ytpreview302", delegate (string a)
+                {
+                    if (a.Contains("i.ytimg.com")) return FakeProbeRunner.Result(0, "302 0");
+                    return FakeProbeRunner.Result(0, "200");
+                });
+                Check("probe youtube preview 302 partial", r.Youtube.State == "partial" && r.Youtube.Reason == "http_not_200" &&
+                    r.Youtube.Preview.HttpCode == "302" && r.Youtube.Preview.State == "failed",
+                    r.Youtube.State + "/" + r.Youtube.Reason + " " + r.Youtube.ShortText);
+            }
+            {
+                ProbeResults r = RunProbeCase(tmp, "ytpreview404", delegate (string a)
+                {
+                    if (a.Contains("i.ytimg.com")) return FakeProbeRunner.Result(0, "404 0");
+                    return FakeProbeRunner.Result(0, "200");
+                });
+                Check("probe youtube preview 404 partial", r.Youtube.State == "partial" && r.Youtube.Reason == "http_4xx" &&
+                    r.Youtube.Preview.State == "limited" && r.Youtube.Preview.HttpCode == "404",
+                    r.Youtube.State + "/" + r.Youtube.Reason + " " + r.Youtube.ShortText);
+            }
+            {
+                ProbeResults r = RunProbeCase(tmp, "ytvideofail", delegate (string a)
+                {
+                    if (a.Contains("redirector.googlevideo.com")) return FakeProbeRunner.Result(0, "500");
+                    return FakeProbeRunner.Result(0, "200");
+                });
+                Check("probe youtube video any http ok", r.Youtube.State == "ok" && r.Youtube.Video.State == "ok" &&
+                    r.Youtube.Video.HttpCode == "500", r.Youtube.State + "/" + r.Youtube.Video.HttpCode);
+            }
+            {
+                ProbeResults r = RunProbeCase(tmp, "ytvideotimeout", delegate (string a)
+                {
+                    if (a.Contains("redirector.googlevideo.com")) return FakeProbeRunner.Result(28, "000");
+                    return FakeProbeRunner.Result(0, "200");
+                });
+                Check("probe youtube video timeout partial", r.Youtube.State == "partial" && r.Youtube.Reason == "timeout" &&
+                    r.Youtube.Video.State == "failed", r.Youtube.State + "/" + r.Youtube.Reason + " " + r.Youtube.ShortText);
+            }
+            {
+                ProbeResults r = RunProbeCase(tmp, "ytsitefail", delegate (string a)
+                {
+                    if (a.Contains("https://www.youtube.com/")) return FakeProbeRunner.Result(35, "000");
+                    return FakeProbeRunner.Result(0, "200");
+                });
+                Check("probe youtube site tls partial", r.Youtube.State == "partial" && r.Youtube.Reason == "tls" &&
+                    r.Youtube.Site.State == "failed" && r.Youtube.Preview.State == "ok" && r.Youtube.Video.State == "ok",
+                    r.Youtube.State + "/" + r.Youtube.Reason + " " + r.Youtube.ShortText);
             }
 
             // Error states: missing curl, not started, runner throw, killed by overall limit.
@@ -326,7 +419,7 @@ namespace ZapretTray.Tests
                 string logDir = Path.Combine(tmp, "logs-nocurl");
                 FakeProbeRunner runner = new FakeProbeRunner();
                 runner.Exists = false;
-                ProbeService svc = new ProbeService(logDir, runner, "C:\\fake\\curl.exe", 30000, delegate { return ProbeFixtures.CheckedAt; });
+                ProbeService svc = new ProbeService(logDir, runner, "C:\\fake\\curl.exe", 30000, delegate { return ProbeFixtures.CheckedAt; }, new FakeDiscordVoiceProbe());
                 ProbeResults r = svc.Run();
                 Check("probe nocurl discord error", r.Discord.State == "error" && r.Discord.Reason == "nocurl" && r.Discord.Media.ErrorResult, r.Discord.State + "/" + r.Discord.Reason);
                 Check("probe nocurl youtube error", r.Youtube.State == "error" && r.Youtube.Reason == "nocurl", r.Youtube.State + "/" + r.Youtube.Reason);
@@ -383,7 +476,7 @@ namespace ZapretTray.Tests
                     Thread.Sleep(40);
                     return FakeProbeRunner.Result(0, "200");
                 };
-                ProbeService svc = new ProbeService(logDir, runner, "C:\\fake\\curl.exe", 5, delegate { return ProbeFixtures.CheckedAt; });
+                ProbeService svc = new ProbeService(logDir, runner, "C:\\fake\\curl.exe", 5, delegate { return ProbeFixtures.CheckedAt; }, new FakeDiscordVoiceProbe());
                 ProbeResults r = svc.Run();
                 EqInt("probe overall spawns only first", 1, runner.Arguments.Count);
                 Check("probe overall discord error", r.Discord.State == "error" && r.Discord.Reason == "overall_timeout", r.Discord.State + "/" + r.Discord.Reason);
@@ -404,7 +497,7 @@ namespace ZapretTray.Tests
                     release.Wait(5000);
                     return FakeProbeRunner.Result(0, "200");
                 };
-                ProbeService svc = new ProbeService(logDir, runner, "C:\\fake\\curl.exe", 30000, delegate { return ProbeFixtures.CheckedAt; });
+                ProbeService svc = new ProbeService(logDir, runner, "C:\\fake\\curl.exe", 30000, delegate { return ProbeFixtures.CheckedAt; }, new FakeDiscordVoiceProbe());
                 ProbeResults first = null;
                 Thread thread = new Thread(delegate () { first = svc.Run(); });
                 thread.Start();
@@ -801,14 +894,14 @@ namespace ZapretTray.Tests
                 StatusVerdict v = VerdictOf(s);
                 Check("verdict green color", v.Color == StatusColor.Green && s.IconKind == TrayIconKind.Running, v.Color + "/" + s.IconKind);
                 Eq("verdict green title", "Всё работает", v.Title);
-                Eq("verdict green description", "Bypass запущен из трея · ALT 2 · Discord-медиа OK · YouTube (сайт) OK", v.Description);
+                Eq("verdict green description", "Bypass запущен из трея · ALT 2 · Discord-медиа OK · YouTube OK", v.Description);
                 Eq("verdict green tooltip", "Zapret: работает · ALT 2 · Discord OK · YouTube OK", v.Tooltip);
                 Eq("verdict green state mirror", "Всё работает", s.StatusTitle);
                 Check("verdict green mirror desctiption", s.StatusDescription == v.Description && s.Tooltip == v.Tooltip);
-                EqInt("verdict checks count", 7, v.Checks.Count);
-                string[] titles = new string[] { "Обход", "Конфиг", "VPN/TUN", "Служба zapret", "Пины hosts", "Discord-медиа", "YouTube (сайт)" };
-                string[] ids = new string[] { "bypass", "config", "vpn", "service", "hosts", "discord", "youtube" };
-                for (int i = 0; i < 7; i++)
+                EqInt("verdict checks count", 8, v.Checks.Count);
+                string[] titles = new string[] { "Обход", "Конфиг", "VPN/TUN", "Служба zapret", "Пины hosts", "Discord-медиа", "YouTube (сайт, превью, видео)", "Discord-голос" };
+                string[] ids = new string[] { "bypass", "config", "vpn", "service", "hosts", "discord", "youtube", "discordVoice" };
+                for (int i = 0; i < 8; i++)
                 {
                     Check("verdict check title " + ids[i], v.Checks[i].Id == ids[i] && v.Checks[i].Title == titles[i], v.Checks[i].Id + "|" + v.Checks[i].Title);
                     Check("verdict check ok " + ids[i], v.Checks[i].Mark == CheckMark.Ok && v.Checks[i].MarkText == "✓", v.Checks[i].Mark + "|" + v.Checks[i].MarkText);
@@ -821,6 +914,8 @@ namespace ZapretTray.Tests
                 Eq("verdict check hosts", "блок не найден", v.Checks[4].Status);
                 Eq("verdict check discord", "OK · HTTP 200/200 · 0.2 с", v.Checks[5].Status);
                 Eq("verdict check youtube", "OK · HTTP 200 · 0.2 с", v.Checks[6].Status);
+                Eq("verdict check discord voice", "OK · DNS discord.media OK (1) · TCP 5/5 · UDP не проверяется · 0.1 с", v.Checks[7].Status);
+                Check("verdict check discord voice hint", v.Checks[7].Hint.Contains("UDP не проверяется") && v.Checks[7].Hint.Contains("не влияет"), v.Checks[7].Hint);
                 Eq("verdict checks local time", "12:34:56", v.Checks[0].Time);
                 string probeTime = "проверено " + ProbeFixtures.CheckedAt.ToLocalTime().ToString("HH:mm:ss");
                 Eq("verdict checks probe time", probeTime, v.Checks[5].Time);
@@ -838,7 +933,7 @@ namespace ZapretTray.Tests
                 Eq("verdict busy title", "Выполняется… 00:42", v.Title);
                 Check("verdict busy description", v.Description.Contains("Запуск: general.bat") && v.Description.Contains("заблокированы"), v.Description);
                 Eq("verdict busy tooltip", "Zapret: выполняется… 00:42", v.Tooltip);
-                EqInt("verdict busy checks still 7", 7, v.Checks.Count);
+                EqInt("verdict busy checks still 8", 8, v.Checks.Count);
                 s.Configured = false;
                 Eq("verdict busy beats gray", "Blue", VerdictOf(s).Color.ToString());
                 s.BusyElapsed = TimeSpan.FromSeconds(-3);
@@ -936,7 +1031,7 @@ namespace ZapretTray.Tests
                 Check("verdict vpn ok stays green", v.Color == StatusColor.Green && s.IconKind == TrayIconKind.Running,
                     v.Color + "/" + s.IconKind);
                 Eq("verdict vpn ok title", "Всё работает", v.Title);
-                Eq("verdict vpn ok description", "Bypass запущен из трея · ALT 2 · Discord-медиа OK · YouTube (сайт) OK", v.Description);
+                Eq("verdict vpn ok description", "Bypass запущен из трея · ALT 2 · Discord-медиа OK · YouTube OK", v.Description);
                 Eq("verdict vpn ok tooltip", "Zapret: работает · ALT 2 · Discord OK · YouTube OK", v.Tooltip);
                 Eq("verdict vpn row", "VPN/TUN|!|TUN — несёт маршрут по умолчанию|12:34:56", CheckById(v, "vpn"));
                 CheckRow vpnRow = CheckRowById(v, "vpn");
@@ -1033,7 +1128,7 @@ namespace ZapretTray.Tests
                 Eq("verdict discord failed tooltip", "Zapret: Discord медиа не отвечает", v.Tooltip);
                 Eq("verdict discord failed row", "Discord-медиа|✕|не отвечает (таймаут) · HTTP —/— · 12.0 с", "Discord-медиа|✕|" + CheckRowById(v, "discord").Status);
                 Check("verdict discord failed remark", v.Remarks.Contains("Discord-медиа не отвечает: таймаут"));
-                Eq("verdict discord failed youtube row", "YouTube (сайт)|✓|OK · HTTP 200 · 0.2 с|проверено " + ProbeFixtures.CheckedAt.ToLocalTime().ToString("HH:mm:ss"), CheckById(v, "youtube"));
+                Eq("verdict discord failed youtube row", "YouTube (сайт, превью, видео)|✓|OK · HTTP 200 · 0.2 с|проверено " + ProbeFixtures.CheckedAt.ToLocalTime().ToString("HH:mm:ss"), CheckById(v, "youtube"));
             }
             {
                 AppState s = VerdictBase();
@@ -1094,7 +1189,7 @@ namespace ZapretTray.Tests
                 Eq("verdict noprobe description", "проверки не выполнялись", v.Description);
                 Eq("verdict noprobe tooltip", "Zapret: работает, не проверено", v.Tooltip);
                 Eq("verdict noprobe discord row", "Discord-медиа|—|не проверялось|—", CheckById(v, "discord"));
-                Eq("verdict noprobe youtube row", "YouTube (сайт)|—|не проверялось|—", CheckById(v, "youtube"));
+                Eq("verdict noprobe youtube row", "YouTube (сайт, превью, видео)|—|не проверялось|—", CheckById(v, "youtube"));
                 s.Probe = ProbeResults.BusySkipped();
                 Eq("verdict busy skipped not probe", TrayIconKind.NotChecked, VerdictOf(s).IconKind);
                 s.Probe = new ProbeResults { Completed = true, Discord = ProbeFixtures.Ok().Discord, Youtube = ProbeFixtures.Ok().Youtube };
@@ -1112,7 +1207,7 @@ namespace ZapretTray.Tests
                 Eq("verdict stale tooltip", "Zapret: работает, не проверено", v.Tooltip);
                 string t = "устарело · " + ProbeFixtures.CheckedAt.ToLocalTime().ToString("HH:mm:ss");
                 Eq("verdict stale discord row", "Discord-медиа|—|устарело · было: OK|" + t, CheckById(v, "discord"));
-                Eq("verdict stale youtube row", "YouTube (сайт)|—|устарело · было: OK|" + t, CheckById(v, "youtube"));
+                Eq("verdict stale youtube row", "YouTube (сайт, превью, видео)|—|устарело · было: OK|" + t, CheckById(v, "youtube"));
                 // Stale hides previous failures: it is just "stale", not "discord failed".
                 s.Probe = ProbeFixtures.DiscordFailed();
                 s.ProbeStale = true;
@@ -1134,7 +1229,7 @@ namespace ZapretTray.Tests
                 s.Probe = ProbeFixtures.YoutubeError();
                 StatusVerdict v = VerdictOf(s);
                 Check("verdict youtube error yellow", v.Color == StatusColor.Yellow && s.IconKind == TrayIconKind.YoutubeWarning, v.Color + "/" + s.IconKind);
-                Eq("verdict youtube error description", "YouTube (сайт): проверка не удалась — не найден curl.exe", v.Description);
+                Eq("verdict youtube error description", "YouTube: проверка не удалась — не найден curl.exe", v.Description);
                 Eq("verdict youtube error tooltip", "Zapret: Discord OK, YouTube требует внимания", v.Tooltip);
             }
             {
@@ -1161,15 +1256,15 @@ namespace ZapretTray.Tests
                 Eq("verdict youtube limited title", "Работает, но не всё", v.Title);
                 Eq("verdict youtube limited description", "YouTube: ограничен — HTTP 429", v.Description);
                 Eq("verdict youtube limited tooltip", "Zapret: Discord OK, YouTube требует внимания", v.Tooltip);
-                Eq("verdict youtube limited row", "YouTube (сайт)|!|ограничен · HTTP 429 · 0.3 с|проверено " + ProbeFixtures.CheckedAt.ToLocalTime().ToString("HH:mm:ss"), CheckById(v, "youtube"));
+                Eq("verdict youtube limited row", "YouTube (сайт, превью, видео)|!|ограничен · HTTP 429 · 0.3 с|проверено " + ProbeFixtures.CheckedAt.ToLocalTime().ToString("HH:mm:ss"), CheckById(v, "youtube"));
             }
             {
                 AppState s = VerdictBase();
                 s.Probe = ProbeFixtures.YoutubeFailed();
                 StatusVerdict v = VerdictOf(s);
                 Check("verdict youtube failed yellow", v.Color == StatusColor.Yellow && s.IconKind == TrayIconKind.YoutubeWarning);
-                Eq("verdict youtube failed description", "YouTube (сайт): не отвечает — таймаут", v.Description);
-                Eq("verdict youtube failed row", "YouTube (сайт)|✕|не отвечает (таймаут) · 8.0 с|проверено " + ProbeFixtures.CheckedAt.ToLocalTime().ToString("HH:mm:ss"), CheckById(v, "youtube"));
+                Eq("verdict youtube failed description", "YouTube: не отвечает — таймаут", v.Description);
+                Eq("verdict youtube failed row", "YouTube (сайт, превью, видео)|✕|не отвечает (таймаут) · 8.0 с|проверено " + ProbeFixtures.CheckedAt.ToLocalTime().ToString("HH:mm:ss"), CheckById(v, "youtube"));
             }
             {
                 AppState s = VerdictBase();
@@ -1273,7 +1368,7 @@ namespace ZapretTray.Tests
                 s.ClaimedSource = "auto";
                 s.ClaimedConfig = "general (ALT 10).bat";
                 StatusVerdict v = VerdictOf(s);
-                Eq("verdict auto description", "Bypass подобран автоматически · ALT 10 · Discord-медиа OK · YouTube (сайт) OK", v.Description);
+                Eq("verdict auto description", "Bypass подобран автоматически · ALT 10 · Discord-медиа OK · YouTube OK", v.Description);
                 Eq("verdict auto config row", "Конфиг|✓|ALT 10 · подобран автоматически|12:34:56", CheckById(v, "config"));
                 Eq("verdict auto tooltip", "Zapret: работает · ALT 10 · Discord OK · YouTube OK", v.Tooltip);
             }

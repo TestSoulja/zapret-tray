@@ -86,8 +86,17 @@ namespace ZapretTray.Tests
 
     internal sealed class FakeNetworkProvider : INetworkSnapshotProvider
     {
-        public NetworkSnapshot Snapshot = new NetworkSnapshot();
+        // 1.1.0: по умолчанию сеть доступна (адаптер up + маршрут по умолчанию), как на стенде.
+        public NetworkSnapshot Snapshot = MakeNormalSnapshot();
         public int Calls;
+
+        public static NetworkSnapshot MakeNormalSnapshot()
+        {
+            NetworkSnapshot snap = new NetworkSnapshot();
+            snap.Adapters.Add(new AdapterSnapshot { Name = "Ethernet", InterfaceIndex = 1, IsUp = true });
+            snap.Routes.Add(new RouteSnapshot { Destination = "0.0.0.0", Mask = "0.0.0.0", InterfaceIndex = 1, Metric1 = 25 });
+            return snap;
+        }
 
         public NetworkSnapshot GetSnapshot()
         {
@@ -270,6 +279,38 @@ namespace ZapretTray.Tests
             return d;
         }
 
+        public static DiscordVoiceStatus VoiceOk()
+        {
+            List<DiscordVoicePortResult> ports = new List<DiscordVoicePortResult>();
+            foreach (int port in ProbeConstants.DiscordVoicePorts)
+                ports.Add(new DiscordVoicePortResult { Port = port, Ok = true, State = "ok", Reason = ProbeConstants.ReasonOk, ElapsedMs = 20 });
+            return DiscordVoiceClassifier.Classify(true, "", new List<string> { "162.159.128.235" }, ports, 120, "");
+        }
+
+        public static DiscordVoiceStatus VoicePartial()
+        {
+            List<DiscordVoicePortResult> ports = new List<DiscordVoicePortResult>();
+            foreach (int port in ProbeConstants.DiscordVoicePorts)
+            {
+                bool ok = port != 2083;
+                ports.Add(new DiscordVoicePortResult { Port = port, Ok = ok, State = ok ? "ok" : "timeout", Reason = ok ? ProbeConstants.ReasonOk : ProbeConstants.ReasonTimeout, ElapsedMs = ok ? 20 : 1000 });
+            }
+            return DiscordVoiceClassifier.Classify(true, "", new List<string> { "162.159.128.235" }, ports, 1080, "");
+        }
+
+        public static DiscordVoiceStatus VoiceFailed(string reason = ProbeConstants.ReasonTimeout)
+        {
+            List<DiscordVoicePortResult> ports = new List<DiscordVoicePortResult>();
+            foreach (int port in ProbeConstants.DiscordVoicePorts)
+                ports.Add(new DiscordVoicePortResult { Port = port, Ok = false, State = "timeout", Reason = reason, ElapsedMs = 1000 });
+            return DiscordVoiceClassifier.Classify(true, "", new List<string> { "162.159.128.235" }, ports, 5000, "");
+        }
+
+        public static DiscordVoiceStatus VoiceFailedDns(string reason = ProbeConstants.ReasonDns)
+        {
+            return DiscordVoiceClassifier.Classify(false, reason, new List<string>(), new List<DiscordVoicePortResult>(), 30, "");
+        }
+
         public static ProbeResults Ok()
         {
             ProbeResults r = new ProbeResults();
@@ -278,6 +319,7 @@ namespace ZapretTray.Tests
             r.DurationMs = 456;
             r.Discord = Discord("200", "200");
             r.Youtube = new YoutubeProbeStatus { State = ProbeConstants.StateOk, Reason = ProbeConstants.ReasonOk, HttpCode = "200", ExitCode = 0, ElapsedMs = 210 };
+            r.Voice = VoiceOk();
             return r;
         }
 
@@ -341,6 +383,21 @@ namespace ZapretTray.Tests
         }
     }
 
+    internal sealed class FakeDiscordVoiceProbe : IDiscordVoiceProbe
+    {
+        public int Calls;
+        public List<int> Timeouts = new List<int>();
+        public Func<int, DiscordVoiceStatus> Handler;
+
+        public DiscordVoiceStatus Probe(int timeoutMs)
+        {
+            Calls++;
+            Timeouts.Add(timeoutMs);
+            if (Handler != null) return Handler(timeoutMs);
+            return ProbeFixtures.VoiceOk();
+        }
+    }
+
     internal sealed class FakeProbeService : IProbeService
     {
         public int Calls;
@@ -356,6 +413,40 @@ namespace ZapretTray.Tests
             if (Block) Gate.Wait(7000);
             if (Handler != null) return Handler();
             return ProbeFixtures.Ok();
+        }
+    }
+
+    internal sealed class FakeDiscordWatchdogProbe : IDiscordWatchdogProbe
+    {
+        public int Calls;
+        public Func<DiscordWatchdogResult> Handler;
+        public ManualResetEventSlim Entered = new ManualResetEventSlim(false);
+        public ManualResetEventSlim Gate = new ManualResetEventSlim(true);
+        public bool Block;
+
+        public DiscordWatchdogResult Check()
+        {
+            Calls++;
+            Entered.Set();
+            if (Block) Gate.Wait(7000);
+            if (Handler != null) return Handler();
+            return DiscordWatchdogResult.Create(ProbeFixtures.Discord("200", "200"), ProbeFixtures.VoiceOk());
+        }
+
+        public static DiscordWatchdogResult Healthy()
+        {
+            return DiscordWatchdogResult.Create(ProbeFixtures.Discord("200", "200"), ProbeFixtures.VoiceOk());
+        }
+
+        public static DiscordWatchdogResult MediaDown(string reason = ProbeConstants.ReasonTimeout)
+        {
+            ProbeResults p = ProbeFixtures.DiscordFailed(reason);
+            return DiscordWatchdogResult.Create(p.Discord, ProbeFixtures.VoiceOk());
+        }
+
+        public static DiscordWatchdogResult VoiceDown()
+        {
+            return DiscordWatchdogResult.Create(ProbeFixtures.Discord("200", "200"), ProbeFixtures.VoiceFailed());
         }
     }
 
@@ -419,6 +510,7 @@ namespace ZapretTray.Tests
         public FakeEngineHost Engine = new FakeEngineHost();
         public FakeDiscordController Discord = new FakeDiscordController();
         public FakeProbeService Probe = new FakeProbeService();
+        public FakeDiscordWatchdogProbe Watchdog = new FakeDiscordWatchdogProbe();
         public FakeUpdateCheckService Updates = new FakeUpdateCheckService();
         public IFlowsealUpdateService Flowseal;
         public ISelfUpdateService SelfUpdate;
@@ -471,7 +563,7 @@ namespace ZapretTray.Tests
             BypassMonitor monitor = new BypassMonitor(Processes, Services, Network, clock, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30));
             Stopper = new BypassStopper(Processes, Services, TimeSpan.FromMilliseconds(200), 5, delegate (int ms) { });
             Controller = new AppController(Settings, Active, Engine, monitor, Stopper, Hosts, Discord, LocalAppData, clock, null, Probe, Updates,
-                Flowseal, SelfUpdate, Autostart, Chain, ConsoleHider);
+                Flowseal, SelfUpdate, Autostart, Chain, ConsoleHider, Watchdog);
             Controller.OperationCompleted += delegate (object s, OperationOutcomeEventArgs e)
             {
                 LastOutcome = e.Outcome;
@@ -599,6 +691,8 @@ namespace ZapretTray.Tests
             RunGroup("bugfix-067", TestBugfix067);
             RunGroup("bugfix-068", TestBugfix068);
             RunGroup("release-100", TestRelease100);
+            RunGroup("release-110", TestRelease110);
+                RunGroup("scenarios", TestScenarios);
             }
             catch (Exception ex)
             {

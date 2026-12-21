@@ -1621,10 +1621,12 @@ namespace ZapretTray.Tests
                         Check("bugfix wheel scrolls page over " + wheelNames[i], form.ScrollY > 0, "scrollY=" + form.ScrollY + " max=" + form.MaxScrollY);
                     }
                     // Колесо вверх возвращает страницу обратно; над ComboBox индекс тоже не меняется.
+                    // 1.1.0: сначала фокус (он может долистать до чекбокса), затем исходная позиция прокрутки.
+                    form.PinCheck.Focus();
+                    Application.DoEvents();
                     form.ScrollY = Math.Min(120, form.MaxScrollY);
                     if (form.ScrollY < 10) form.ScrollY = Math.Max(0, form.MaxScrollY);
                     int beforeUp = form.ScrollY;
-                    form.PinCheck.Focus();
                     BugfixSendMessage(form.PinCheck.Handle, Theme.WM_MOUSEWHEEL, wheelUp, IntPtr.Zero);
                     Application.DoEvents();
                     Check("bugfix wheel up over pin check", form.ScrollY < beforeUp, beforeUp + " -> " + form.ScrollY);

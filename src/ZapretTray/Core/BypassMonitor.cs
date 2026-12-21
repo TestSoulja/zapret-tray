@@ -252,12 +252,15 @@ namespace ZapretTray.Core
         public NetworkStatusKind Kind { get; set; }
         public string AdapterNames { get; set; }
         public string Error { get; set; }
+        // 1.1.0: есть рабочий маршрут по умолчанию (сеть доступна). Unknown/без маршрута watchdog не проверяет.
+        public bool HasNetwork { get; set; }
 
         public NetworkStatus()
         {
             Kind = NetworkStatusKind.Unknown;
             AdapterNames = "";
             Error = "";
+            HasNetwork = false;
         }
     }
 
@@ -297,23 +300,28 @@ namespace ZapretTray.Core
 
             List<RouteSnapshot> defaults = routes.Where(IsDefaultRoute)
                 .OrderBy(r => r.Metric1).ThenBy(r => r.InterfaceIndex).ToList();
+            bool hasNetwork = false;
             foreach (RouteSnapshot route in defaults)
             {
                 AdapterSnapshot adapter = adapters.FirstOrDefault(a => a.InterfaceIndex == route.InterfaceIndex);
                 if (adapter == null) continue;
+                hasNetwork = true;
                 if (IsVpnAdapter(adapter))
                 {
                     status.Kind = NetworkStatusKind.VpnDefault;
                     status.AdapterNames = DisplayName(adapter);
+                    status.HasNetwork = hasNetwork;
                     return status;
                 }
             }
+            status.HasNetwork = hasNetwork;
 
             List<AdapterSnapshot> activeVpn = adapters.Where(a => a.IsUp && IsVpnAdapter(a)).ToList();
             if (activeVpn.Count > 0)
             {
                 status.Kind = NetworkStatusKind.VpnIdle;
                 status.AdapterNames = string.Join(", ", activeVpn.Select(DisplayName).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+                status.HasNetwork = hasNetwork;
                 return status;
             }
 

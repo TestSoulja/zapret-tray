@@ -20,27 +20,53 @@ namespace ZapretTray.Tests
         private static ProbeResults DohOkProbe()
         {
             ProbeResults r = ProbeFixtures.Ok();
-            r.Youtube.ViaDoh = true;
-            r.Youtube.DohServer = ProbeConstants.DohGoogleHost;
+            r.Youtube = new YoutubeProbeStatus();
+            r.Youtube.State = ProbeConstants.StateOk;
+            r.Youtube.Reason = ProbeConstants.ReasonOk;
             r.Youtube.HttpCode = "200";
             r.Youtube.ExitCode = 0;
+            r.Youtube.ViaDoh = true;
+            r.Youtube.DohServer = ProbeConstants.DohGoogleHost;
+            string[] keys = new string[] { "site", "preview", "video" };
+            string[] labels = new string[] { "сайт", "превью", "видео" };
+            string[] hosts = new string[] { ProbeConstants.YoutubeHost, ProbeConstants.YoutubePreviewHost, ProbeConstants.YoutubeVideoHost };
+            for (int i = 0; i < keys.Length; i++)
+            {
+                YoutubeProbeAttempt system = new YoutubeProbeAttempt();
+                system.SubProbe = keys[i];
+                system.Path = "system";
+                system.ExitCode = 6;
+                system.State = ProbeConstants.StateFailed;
+                system.Reason = ProbeConstants.ReasonDns;
+                system.ElapsedMs = 20;
+                r.Youtube.Attempts.Add(system);
+                YoutubeProbeAttempt doh = new YoutubeProbeAttempt();
+                doh.SubProbe = keys[i];
+                doh.Path = "doh";
+                doh.Server = ProbeConstants.DohGoogleHost;
+                doh.ExitCode = 0;
+                doh.HttpCode = "200";
+                doh.State = ProbeConstants.StateOk;
+                doh.Reason = ProbeConstants.ReasonOk;
+                doh.ElapsedMs = 1400;
+                r.Youtube.Attempts.Add(doh);
+                YoutubeSubProbeStatus sub = new YoutubeSubProbeStatus();
+                sub.Key = keys[i];
+                sub.Label = labels[i];
+                sub.Host = hosts[i];
+                sub.State = ProbeConstants.StateOk;
+                sub.Reason = ProbeConstants.ReasonOk;
+                sub.HttpCode = "200";
+                sub.ExitCode = 0;
+                sub.BodyBytes = i == 1 ? 2888 : -1;
+                sub.ElapsedMs = 466;
+                sub.ViaDoh = true;
+                sub.DohServer = ProbeConstants.DohGoogleHost;
+                sub.Attempts.Add(system);
+                sub.Attempts.Add(doh);
+                r.Youtube.SubProbes.Add(sub);
+            }
             r.Youtube.ElapsedMs = 1400;
-            YoutubeProbeAttempt system = new YoutubeProbeAttempt();
-            system.Path = "system";
-            system.ExitCode = 6;
-            system.State = ProbeConstants.StateFailed;
-            system.Reason = ProbeConstants.ReasonDns;
-            system.ElapsedMs = 20;
-            r.Youtube.Attempts.Add(system);
-            YoutubeProbeAttempt doh = new YoutubeProbeAttempt();
-            doh.Path = "doh";
-            doh.Server = ProbeConstants.DohGoogleHost;
-            doh.ExitCode = 0;
-            doh.HttpCode = "200";
-            doh.State = ProbeConstants.StateOk;
-            doh.Reason = ProbeConstants.ReasonOk;
-            doh.ElapsedMs = 1400;
-            r.Youtube.Attempts.Add(doh);
             return r;
         }
 
@@ -49,7 +75,9 @@ namespace ZapretTray.Tests
             List<string> list = new List<string>();
             foreach (string a in runner.Arguments)
             {
-                if (a.IndexOf("youtube.com", StringComparison.OrdinalIgnoreCase) >= 0) list.Add(a);
+                if (a.IndexOf("youtube.com", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    a.IndexOf("i.ytimg.com", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    a.IndexOf("redirector.googlevideo.com", StringComparison.OrdinalIgnoreCase) >= 0) list.Add(a);
             }
             return list;
         }
@@ -67,7 +95,7 @@ namespace ZapretTray.Tests
             };
             runner = r;
             ProbeService svc = new ProbeService(logDir, r, "C:\\fake\\curl.exe", overallLimitMs,
-                delegate { return ProbeFixtures.CheckedAt; });
+                delegate { return ProbeFixtures.CheckedAt; }, new FakeDiscordVoiceProbe());
             return svc.Run();
         }
 
@@ -79,7 +107,7 @@ namespace ZapretTray.Tests
 
         private static void TestDoh(string tmp)
         {
-            // --- Константы и аргументы curl для DoH.
+            // --- Константы и аргументы curl для подпроб YouTube и DoH.
             Eq("doh google url", "https://dns.google/dns-query", ProbeConstants.DohGoogleUrl);
             Eq("doh google host", "dns.google", ProbeConstants.DohGoogleHost);
             Eq("doh google ip", "8.8.8.8", ProbeConstants.DohGoogleIp);
@@ -88,6 +116,14 @@ namespace ZapretTray.Tests
             Eq("doh cloudflare ip", "1.1.1.1", ProbeConstants.DohCloudflareIp);
             EqInt("doh max time", 8, ProbeConstants.DohMaxTimeSec);
             Eq("doh reason text", Strings.ProbeDnsBothFailed, ProbeText.DescribeReason(ProbeConstants.ReasonDnsBoth));
+            Eq("doh youtube hosts", "www.youtube.com|i.ytimg.com|redirector.googlevideo.com",
+                ProbeConstants.YoutubeHost + "|" + ProbeConstants.YoutubePreviewHost + "|" + ProbeConstants.YoutubeVideoHost);
+            Eq("doh youtube urls", "https://www.youtube.com/|https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg|https://redirector.googlevideo.com/generate_204",
+                ProbeConstants.YoutubeUrl + "|" + ProbeConstants.YoutubePreviewUrl + "|" + ProbeConstants.YoutubeVideoUrl);
+            Eq("doh preview args", "-s -o NUL -m 6 -w \"%{http_code} %{size_download}\" https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg",
+                ProbeService.YoutubePreviewArguments());
+            Eq("doh video args", "-s -o NUL -m 6 -w \"%{http_code}\" https://redirector.googlevideo.com/generate_204",
+                ProbeService.YoutubeVideoArguments());
             Eq("doh google args",
                 "-s -o NUL -m 8 -w \"%{http_code}\" --doh-url https://dns.google/dns-query https://www.youtube.com/",
                 ProbeService.YoutubeDohArguments(ProbeConstants.DohGoogleUrl, null, null));
@@ -97,11 +133,19 @@ namespace ZapretTray.Tests
             Eq("doh cloudflare resolve args",
                 "-s -o NUL -m 8 -w \"%{http_code}\" --doh-url https://cloudflare-dns.com/dns-query --resolve cloudflare-dns.com:443:1.1.1.1 https://www.youtube.com/",
                 ProbeService.YoutubeDohArguments(ProbeConstants.DohCloudflareUrl, ProbeConstants.DohCloudflareHost, ProbeConstants.DohCloudflareIp));
+            Eq("doh preview google resolve args",
+                "-s -o NUL -m 8 -w \"%{http_code} %{size_download}\" --doh-url https://dns.google/dns-query --resolve dns.google:443:8.8.8.8 https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg",
+                ProbeService.YoutubeDohArguments(ProbeConstants.DohGoogleUrl, ProbeConstants.DohGoogleHost, ProbeConstants.DohGoogleIp,
+                    ProbeConstants.YoutubePreviewUrl, ProbeConstants.YoutubePreviewWriteFormat));
+            Eq("doh video cloudflare args",
+                "-s -o NUL -m 8 -w \"%{http_code}\" --doh-url https://cloudflare-dns.com/dns-query https://redirector.googlevideo.com/generate_204",
+                ProbeService.YoutubeDohArguments(ProbeConstants.DohCloudflareUrl, null, null,
+                    ProbeConstants.YoutubeVideoUrl, ProbeConstants.YoutubeWriteFormatHttpCode));
             string dohArgs = ProbeService.YoutubeDohArguments(ProbeConstants.DohGoogleUrl, ProbeConstants.DohGoogleHost, ProbeConstants.DohGoogleIp);
             Check("doh args no redirect or insecure", dohArgs.IndexOf(" -L", StringComparison.Ordinal) < 0 &&
                 dohArgs.IndexOf(" -k", StringComparison.Ordinal) < 0);
 
-            // --- Системный DNS OK: DoH не вызывается, путь system.
+            // --- Системный DNS OK: DoH не вызывается, путь system, все три подпробы.
             {
                 FakeProbeRunner runner;
                 string logDir;
@@ -109,19 +153,27 @@ namespace ZapretTray.Tests
                 {
                     return FakeProbeRunner.Result(0, "200", true, false, 210);
                 }, out runner, out logDir);
-                Check("doh sys ok state", r.Youtube.State == "ok" && r.Youtube.Reason == "ok" && r.Youtube.HttpCode == "200");
+                Check("doh sys ok state", r.Youtube.State == "ok" && r.Youtube.Reason == "ok" && r.Youtube.HttpCode == "200",
+                    r.Youtube.State + "/" + r.Youtube.Reason + "/" + r.Youtube.HttpCode);
                 Check("doh sys ok flags", !r.Youtube.ViaDoh && r.Youtube.DohServer == "" && !r.Youtube.DohResolveUsed && !r.Youtube.DnsBothFailed,
                     r.Youtube.ViaDoh + "|" + r.Youtube.DohServer + "|" + r.Youtube.DohResolveUsed + "|" + r.Youtube.DnsBothFailed);
-                EqInt("doh sys ok attempts", 1, r.Youtube.Attempts.Count);
-                Eq("doh sys ok attempt path", "system", r.Youtube.Attempts[0].Path);
+                Check("doh sys ok subprobes", r.Youtube.SubProbes.Count == 3 &&
+                    r.Youtube.Site.State == "ok" && r.Youtube.Preview.State == "ok" && r.Youtube.Preview.BodyBytes == 2888 &&
+                    r.Youtube.Video.State == "ok" && !r.Youtube.Preview.ViaDoh,
+                    r.Youtube.ShortText);
+                EqInt("doh sys ok attempts", 3, r.Youtube.Attempts.Count);
+                Eq("doh sys ok attempt paths", "system|system|system",
+                    r.Youtube.Attempts[0].Path + "|" + r.Youtube.Attempts[1].Path + "|" + r.Youtube.Attempts[2].Path);
                 Eq("doh sys ok path label", "system", r.Youtube.PathLabel);
                 List<string> calls = YoutubeCallsOf(runner);
-                EqInt("doh sys ok calls", 1, calls.Count);
-                Eq("doh sys ok args", ProbeService.YoutubeArguments(), calls[0]);
-                Check("doh sys ok log", ReadAppLog(logDir).Contains("YouTube=ok/ok (200) [путь=system, попыток=1]"), ReadAppLog(logDir));
+                EqInt("doh sys ok calls", 3, calls.Count);
+                Eq("doh sys ok args 0", ProbeService.YoutubeArguments(), calls[0]);
+                Eq("doh sys ok args 1", ProbeService.YoutubePreviewArguments(), calls[1]);
+                Eq("doh sys ok args 2", ProbeService.YoutubeVideoArguments(), calls[2]);
+                Check("doh sys ok log", ReadAppLog(logDir).Contains("YouTube=ok/ok (сайт 200, превью 200, видео 200) [путь=system, попыток=3]"), ReadAppLog(logDir));
             }
 
-            // --- Системный DNS exit 6 -> DoH dns.google 200: ok + ViaDoh.
+            // --- Системный DNS exit 6 -> DoH dns.google 200: ok + ViaDoh у каждой подпробы.
             {
                 FakeProbeRunner runner;
                 string logDir;
@@ -136,23 +188,34 @@ namespace ZapretTray.Tests
                 Check("doh google ok flags", r.Youtube.ViaDoh && r.Youtube.DohServer == "dns.google" &&
                     !r.Youtube.DohResolveUsed && !r.Youtube.DnsBothFailed,
                     r.Youtube.ViaDoh + "|" + r.Youtube.DohServer + "|" + r.Youtube.DohResolveUsed + "|" + r.Youtube.DnsBothFailed);
-                Eq("doh google ok elapsed", "1400", r.Youtube.ElapsedMs.ToString());
-                EqInt("doh google ok attempts", 2, r.Youtube.Attempts.Count);
+                Eq("doh google ok elapsed", "4200", r.Youtube.ElapsedMs.ToString());
+                EqInt("doh google ok attempts", 6, r.Youtube.Attempts.Count);
+                Eq("doh google ok attempt subprobes", "site|site|preview|preview|video|video",
+                    string.Join("|", r.Youtube.Attempts.ConvertAll(a => a.SubProbe).ToArray()));
                 Eq("doh google ok path 0", "system", r.Youtube.Attempts[0].Path);
                 Eq("doh google ok path 1", "doh", r.Youtube.Attempts[1].Path);
                 Eq("doh google ok server 1", "dns.google", r.Youtube.Attempts[1].Server);
                 Check("doh google ok attempt 0 dns", r.Youtube.Attempts[0].ExitCode == 6 &&
                     r.Youtube.Attempts[0].State == "failed" && r.Youtube.Attempts[0].Reason == "dns");
+                Check("doh google ok subprobes via doh", r.Youtube.Site.ViaDoh && r.Youtube.Preview.ViaDoh && r.Youtube.Video.ViaDoh &&
+                    r.Youtube.Site.DohServer == "dns.google" && r.Youtube.Preview.BodyBytes == 2888);
                 Eq("doh google ok label", "doh:dns.google", r.Youtube.PathLabel);
                 List<string> calls = YoutubeCallsOf(runner);
-                EqInt("doh google ok calls", 2, calls.Count);
+                EqInt("doh google ok calls", 6, calls.Count);
                 Eq("doh google ok args 0", ProbeService.YoutubeArguments(), calls[0]);
                 Eq("doh google ok args 1", ProbeService.YoutubeDohArguments(ProbeConstants.DohGoogleUrl, null, null), calls[1]);
-                Check("doh google ok timeouts bounded", runner.Timeouts.Count == 4 && runner.Timeouts.All(t => t > 0 && t <= 30000));
-                Check("doh google ok log", ReadAppLog(logDir).Contains("YouTube=ok/ok (200) [путь=doh:dns.google, попыток=2]"), ReadAppLog(logDir));
+                Eq("doh google ok args 3",
+                    ProbeService.YoutubeDohArguments(ProbeConstants.DohGoogleUrl, null, null, ProbeConstants.YoutubePreviewUrl, ProbeConstants.YoutubePreviewWriteFormat),
+                    calls[3]);
+                Eq("doh google ok args 5",
+                    ProbeService.YoutubeDohArguments(ProbeConstants.DohGoogleUrl, null, null, ProbeConstants.YoutubeVideoUrl, ProbeConstants.YoutubeWriteFormatHttpCode),
+                    calls[5]);
+                Check("doh google ok timeouts bounded", runner.Timeouts.Count == 8 && runner.Timeouts.All(t => t > 0 && t <= 30000),
+                    "timeouts=" + runner.Timeouts.Count);
+                Check("doh google ok log", ReadAppLog(logDir).Contains("YouTube=ok/ok (сайт 200, превью 200, видео 200) [путь=doh:dns.google, попыток=6]"), ReadAppLog(logDir));
             }
 
-            // --- Exit 6 уже на DoH-хосте -> --resolve dns.google:443:8.8.8.8 -> 200.
+            // --- Exit 6 уже на DoH-хосте -> --resolve dns.google:443:8.8.8.8 -> 200 (все три подпробы).
             {
                 FakeProbeRunner runner;
                 string logDir;
@@ -165,16 +228,21 @@ namespace ZapretTray.Tests
                 Check("doh resolve ok state", r.Youtube.State == "ok" && r.Youtube.ViaDoh && r.Youtube.DohServer == "dns.google" &&
                     r.Youtube.DohResolveUsed && !r.Youtube.DnsBothFailed,
                     r.Youtube.State + "|" + r.Youtube.DohServer + "|" + r.Youtube.DohResolveUsed);
-                EqInt("doh resolve ok attempts", 3, r.Youtube.Attempts.Count);
+                EqInt("doh resolve ok attempts", 9, r.Youtube.Attempts.Count);
                 Eq("doh resolve ok path 2", "doh-resolve", r.Youtube.Attempts[2].Path);
                 Eq("doh resolve ok ip", "8.8.8.8", r.Youtube.Attempts[2].ResolveIp);
+                Eq("doh resolve ok path 8", "doh-resolve", r.Youtube.Attempts[8].Path);
                 Eq("doh resolve ok label", "doh:dns.google+resolve", r.Youtube.PathLabel);
                 List<string> calls = YoutubeCallsOf(runner);
-                EqInt("doh resolve ok calls", 3, calls.Count);
+                EqInt("doh resolve ok calls", 9, calls.Count);
                 Eq("doh resolve ok args 2",
                     ProbeService.YoutubeDohArguments(ProbeConstants.DohGoogleUrl, ProbeConstants.DohGoogleHost, ProbeConstants.DohGoogleIp),
                     calls[2]);
-                Check("doh resolve ok log", ReadAppLog(logDir).Contains("YouTube=ok/ok (200) [путь=doh:dns.google+resolve, попыток=3]"),
+                Eq("doh resolve ok preview args 5",
+                    ProbeService.YoutubeDohArguments(ProbeConstants.DohGoogleUrl, ProbeConstants.DohGoogleHost, ProbeConstants.DohGoogleIp,
+                        ProbeConstants.YoutubePreviewUrl, ProbeConstants.YoutubePreviewWriteFormat),
+                    calls[5]);
+                Check("doh resolve ok log", ReadAppLog(logDir).Contains("YouTube=ok/ok (сайт 200, превью 200, видео 200) [путь=doh:dns.google+resolve, попыток=9]"),
                     ReadAppLog(logDir));
             }
 
@@ -191,13 +259,16 @@ namespace ZapretTray.Tests
                 Check("doh cloudflare ok state", r.Youtube.State == "ok" && r.Youtube.ViaDoh &&
                     r.Youtube.DohServer == "cloudflare-dns.com" && !r.Youtube.DohResolveUsed,
                     r.Youtube.State + "|" + r.Youtube.DohServer + "|" + r.Youtube.DohResolveUsed);
-                EqInt("doh cloudflare ok attempts", 3, r.Youtube.Attempts.Count);
+                EqInt("doh cloudflare ok attempts", 9, r.Youtube.Attempts.Count);
                 Eq("doh cloudflare ok google timeout", "timeout", r.Youtube.Attempts[1].Reason);
                 Check("doh cloudflare ok no resolve after timeout", !r.Youtube.Attempts[1].ResolveUsed && r.Youtube.Attempts[2].Server == "cloudflare-dns.com");
                 Eq("doh cloudflare ok label", "doh:cloudflare-dns.com", r.Youtube.PathLabel);
                 List<string> calls = YoutubeCallsOf(runner);
-                EqInt("doh cloudflare ok calls", 3, calls.Count);
+                EqInt("doh cloudflare ok calls", 9, calls.Count);
                 Eq("doh cloudflare ok args 2", ProbeService.YoutubeDohArguments(ProbeConstants.DohCloudflareUrl, null, null), calls[2]);
+                Eq("doh cloudflare ok video args 8",
+                    ProbeService.YoutubeDohArguments(ProbeConstants.DohCloudflareUrl, null, null, ProbeConstants.YoutubeVideoUrl, ProbeConstants.YoutubeWriteFormatHttpCode),
+                    calls[8]);
             }
 
             // --- Оба DoH-хоста не резолвятся без --resolve -> cloudflare с --resolve 1.1.1.1 -> 200.
@@ -212,22 +283,24 @@ namespace ZapretTray.Tests
                 Check("doh cf resolve ok state", r.Youtube.State == "ok" && r.Youtube.ViaDoh &&
                     r.Youtube.DohServer == "cloudflare-dns.com" && r.Youtube.DohResolveUsed,
                     r.Youtube.State + "|" + r.Youtube.DohServer + "|" + r.Youtube.DohResolveUsed);
-                EqInt("doh cf resolve ok attempts", 5, r.Youtube.Attempts.Count);
+                EqInt("doh cf resolve ok attempts", 15, r.Youtube.Attempts.Count);
                 Check("doh cf resolve ok paths", r.Youtube.Attempts[2].Path == "doh-resolve" && r.Youtube.Attempts[2].Server == "dns.google" &&
                     r.Youtube.Attempts[4].Path == "doh-resolve" && r.Youtube.Attempts[4].ResolveIp == "1.1.1.1" &&
+                    r.Youtube.Attempts[14].Path == "doh-resolve" && r.Youtube.Attempts[14].ResolveIp == "1.1.1.1" &&
+                    r.Youtube.Site.Attempts.Count == 5 && r.Youtube.Preview.Attempts.Count == 5 && r.Youtube.Video.Attempts.Count == 5 &&
                     r.Youtube.PathLabel == "doh:cloudflare-dns.com+resolve", r.Youtube.PathLabel);
                 List<string> calls = YoutubeCallsOf(runner);
-                EqInt("doh cf resolve ok calls", 5, calls.Count);
+                EqInt("doh cf resolve ok calls", 15, calls.Count);
                 Eq("doh cf resolve ok args 2",
                     ProbeService.YoutubeDohArguments(ProbeConstants.DohGoogleUrl, ProbeConstants.DohGoogleHost, ProbeConstants.DohGoogleIp),
                     calls[2]);
                 Eq("doh cf resolve ok args 4",
                     ProbeService.YoutubeDohArguments(ProbeConstants.DohCloudflareUrl, ProbeConstants.DohCloudflareHost, ProbeConstants.DohCloudflareIp),
                     calls[4]);
-                Check("doh cf resolve ok log", ReadAppLog(logDir).Contains("путь=doh:cloudflare-dns.com+resolve, попыток=5"), ReadAppLog(logDir));
+                Check("doh cf resolve ok log", ReadAppLog(logDir).Contains("путь=doh:cloudflare-dns.com+resolve, попыток=15"), ReadAppLog(logDir));
             }
 
-            // --- Все попытки DNS (exit 6) -> failed/dns_system_and_doh, честная причина.
+            // --- Все попытки DNS (exit 6) -> failed/dns_system_and_doh, честная причина и хосты.
             {
                 FakeProbeRunner runner;
                 string logDir;
@@ -238,15 +311,19 @@ namespace ZapretTray.Tests
                 Check("doh all dns fail state", r.Youtube.State == "failed" && r.Youtube.Reason == ProbeConstants.ReasonDnsBoth &&
                     r.Youtube.DnsBothFailed && !r.Youtube.ViaDoh && r.Youtube.DohServer == "" && !r.Youtube.DohResolveUsed,
                     r.Youtube.State + "|" + r.Youtube.Reason + "|" + r.Youtube.DnsBothFailed);
-                EqInt("doh all dns fail attempts", 5, r.Youtube.Attempts.Count);
+                EqInt("doh all dns fail attempts", 15, r.Youtube.Attempts.Count);
                 Eq("doh all dns fail label", "dns_system_and_doh", r.Youtube.PathLabel);
                 Eq("doh all dns fail reason text", Strings.ProbeDnsBothFailed, ProbeText.DescribeReason(r.Youtube.Reason));
-                EqInt("doh all dns fail calls", 5, YoutubeCallsOf(runner).Count);
-                Check("doh all dns fail log", ReadAppLog(logDir).Contains("YouTube=failed/dns_system_and_doh [путь=dns_system_and_doh, попыток=5]"),
+                EqInt("doh all dns fail calls", 15, YoutubeCallsOf(runner).Count);
+                Check("doh all dns fail subprobe hosts", r.Youtube.Site.DnsBothFailed && r.Youtube.Preview.DnsBothFailed && r.Youtube.Video.DnsBothFailed &&
+                    r.Youtube.ShortText == "сайт: www.youtube.com dns_system_and_doh, превью: i.ytimg.com dns_system_and_doh, видео: redirector.googlevideo.com dns_system_and_doh",
+                    r.Youtube.ShortText);
+                Check("doh all dns fail log", ReadAppLog(logDir).Contains(
+                    "YouTube=failed/dns_system_and_doh (сайт: www.youtube.com dns_system_and_doh, превью: i.ytimg.com dns_system_and_doh, видео: redirector.googlevideo.com dns_system_and_doh) [путь=dns_system_and_doh, попыток=15]"),
                     ReadAppLog(logDir));
             }
 
-            // --- Классификация прежняя: exit 5 (и 28/35) — без DoH; 28/35/6 -> failed.
+            // --- Классификация прежняя: exit 5 (и 28/35) — без DoH; 28/35 -> failed.
             {
                 FakeProbeRunner runner;
                 string logDir;
@@ -255,11 +332,14 @@ namespace ZapretTray.Tests
                     return FakeProbeRunner.Result(5, "000");
                 }, out runner, out logDir);
                 Check("doh exit5 failed dns", r.Youtube.State == "failed" && r.Youtube.Reason == "dns" &&
-                    !r.Youtube.ViaDoh && !r.Youtube.DnsBothFailed && r.Youtube.Attempts.Count == 1,
+                    !r.Youtube.ViaDoh && !r.Youtube.DnsBothFailed && r.Youtube.Attempts.Count == 3 &&
+                    r.Youtube.Site.State == "failed" && r.Youtube.Preview.State == "failed" && r.Youtube.Video.State == "failed",
                     r.Youtube.State + "/" + r.Youtube.Reason + "/" + r.Youtube.Attempts.Count);
-                EqInt("doh exit5 no doh calls", 1, YoutubeCallsOf(runner).Count);
+                EqInt("doh exit5 no doh calls", 3, YoutubeCallsOf(runner).Count);
                 Eq("doh exit5 args", ProbeService.YoutubeArguments(), YoutubeCallsOf(runner)[0]);
-                Check("doh exit5 log", ReadAppLog(logDir).Contains("YouTube=failed/dns [путь=system, попыток=1]"), ReadAppLog(logDir));
+                Check("doh exit5 log", ReadAppLog(logDir).Contains(
+                    "YouTube=failed/dns (сайт: www.youtube.com dns, превью: i.ytimg.com dns, видео: redirector.googlevideo.com dns) [путь=system, попыток=3]"),
+                    ReadAppLog(logDir));
             }
             {
                 FakeProbeRunner runner;
@@ -269,7 +349,7 @@ namespace ZapretTray.Tests
                     return FakeProbeRunner.Result(28, "000");
                 }, out runner, out logDir);
                 Check("doh exit28 no fallback", r.Youtube.State == "failed" && r.Youtube.Reason == "timeout" &&
-                    r.Youtube.Attempts.Count == 1 && YoutubeCallsOf(runner).Count == 1,
+                    r.Youtube.Attempts.Count == 3 && YoutubeCallsOf(runner).Count == 3,
                     r.Youtube.State + "/" + r.Youtube.Reason + "/" + YoutubeCallsOf(runner).Count);
             }
             {
@@ -280,7 +360,7 @@ namespace ZapretTray.Tests
                     return FakeProbeRunner.Result(35, "000");
                 }, out runner, out logDir);
                 Check("doh exit35 no fallback", r.Youtube.State == "failed" && r.Youtube.Reason == "tls" &&
-                    r.Youtube.Attempts.Count == 1 && YoutubeCallsOf(runner).Count == 1,
+                    r.Youtube.Attempts.Count == 3 && YoutubeCallsOf(runner).Count == 3,
                     r.Youtube.State + "/" + r.Youtube.Reason + "/" + YoutubeCallsOf(runner).Count);
             }
 
@@ -293,14 +373,15 @@ namespace ZapretTray.Tests
                     if (a.Contains("--doh-url https://dns.google/dns-query")) return FakeProbeRunner.Result(0, "429", true, false, 1200);
                     return FakeProbeRunner.Result(6, "000");
                 }, out runner, out logDir);
-                Check("doh limited state", r.Youtube.State == "limited" && r.Youtube.Reason == "http_429" &&
+                Check("doh limited state", r.Youtube.State == "partial" && r.Youtube.Reason == "http_429" &&
                     r.Youtube.HttpCode == "429" && r.Youtube.ViaDoh && r.Youtube.DohServer == "dns.google" &&
                     !r.Youtube.DohResolveUsed && !r.Youtube.DnsBothFailed,
                     r.Youtube.State + "|" + r.Youtube.Reason + "|" + r.Youtube.ViaDoh + "|" + r.Youtube.DohServer);
-                EqInt("doh limited attempts", 2, r.Youtube.Attempts.Count);
+                EqInt("doh limited attempts", 6, r.Youtube.Attempts.Count);
                 Eq("doh limited label", "doh:dns.google", r.Youtube.PathLabel);
-                EqInt("doh limited calls", 2, YoutubeCallsOf(runner).Count);
-                Check("doh limited log", ReadAppLog(logDir).Contains("YouTube=limited/http_429 (429) [путь=doh:dns.google, попыток=2]"),
+                EqInt("doh limited calls", 6, YoutubeCallsOf(runner).Count);
+                Check("doh limited log", ReadAppLog(logDir).Contains(
+                    "YouTube=partial/http_429 (сайт: www.youtube.com http_429 (429), превью: i.ytimg.com http_429 (429), видео 429) [путь=doh:dns.google, попыток=6]"),
                     ReadAppLog(logDir));
             }
             {
@@ -312,13 +393,56 @@ namespace ZapretTray.Tests
                     if (a.Contains("--doh-url https://dns.google/dns-query")) return FakeProbeRunner.Result(6, "000");
                     return FakeProbeRunner.Result(6, "000");
                 }, out runner, out logDir);
-                Check("doh resolve limited state", r.Youtube.State == "limited" && r.Youtube.ViaDoh && r.Youtube.DohResolveUsed &&
+                Check("doh resolve limited state", r.Youtube.State == "partial" && r.Youtube.ViaDoh && r.Youtube.DohResolveUsed &&
                     r.Youtube.DohServer == "dns.google" && r.Youtube.PathLabel == "doh:dns.google+resolve",
                     r.Youtube.State + "|" + r.Youtube.DohResolveUsed + "|" + r.Youtube.PathLabel);
-                EqInt("doh resolve limited attempts", 3, r.Youtube.Attempts.Count);
+                EqInt("doh resolve limited attempts", 9, r.Youtube.Attempts.Count);
             }
 
-            // --- Общий лимит: таймаут на DoH-попытке -> error/overall_timeout, дальше не идём.
+            // --- DoH-fallback только для сбойной подпробы: сайт system exit 6 -> DoH, превью и видео — system OK.
+            {
+                FakeProbeRunner runner;
+                string logDir;
+                ProbeResults r = RunDohProbe(tmp, "doh-only-site", delegate (string a, int t)
+                {
+                    if (a.Contains("--doh-url https://dns.google/dns-query")) return FakeProbeRunner.Result(0, "200", true, false, 900);
+                    if (a.Contains("https://www.youtube.com/")) return FakeProbeRunner.Result(6, "000", true, false, 30);
+                    return FakeProbeRunner.Result(0, "200", true, false, 100);
+                }, out runner, out logDir);
+                Check("doh only site state", r.Youtube.State == "ok" && r.Youtube.ViaDoh && r.Youtube.DohServer == "dns.google" &&
+                    r.Youtube.Site.ViaDoh && r.Youtube.Site.Attempts.Count == 2 &&
+                    !r.Youtube.Preview.ViaDoh && r.Youtube.Preview.Attempts.Count == 1 &&
+                    !r.Youtube.Video.ViaDoh && r.Youtube.Video.Attempts.Count == 1 &&
+                    r.Youtube.Attempts.Count == 4,
+                    r.Youtube.ShortText + " attempts=" + r.Youtube.Attempts.Count);
+                EqInt("doh only site calls", 4, YoutubeCallsOf(runner).Count);
+                Check("doh only site log", ReadAppLog(logDir).Contains(
+                    "YouTube=ok/ok (сайт 200, превью 200, видео 200) [путь=doh:dns.google, попыток=4]"), ReadAppLog(logDir));
+            }
+
+            // --- Превью через DoH вернуло 200 с пустым телом -> partial/empty_body (не OK).
+            {
+                FakeProbeRunner runner;
+                string logDir;
+                ProbeResults r = RunDohProbe(tmp, "doh-preview-empty", delegate (string a, int t)
+                {
+                    if (a.Contains("--doh-url https://dns.google/dns-query"))
+                    {
+                        if (a.Contains("i.ytimg.com")) return FakeProbeRunner.Result(0, "200 0", true, false, 500);
+                        return FakeProbeRunner.Result(0, "200", true, false, 500);
+                    }
+                    return FakeProbeRunner.Result(6, "000", true, false, 30);
+                }, out runner, out logDir);
+                Check("doh preview empty partial", r.Youtube.State == "partial" && r.Youtube.Reason == "empty_body" &&
+                    r.Youtube.Preview.ViaDoh && r.Youtube.Preview.State == "failed" && r.Youtube.Preview.BodyBytes == 0 &&
+                    r.Youtube.Site.State == "ok" && r.Youtube.Video.State == "ok" && r.Youtube.Attempts.Count == 6,
+                    r.Youtube.State + "/" + r.Youtube.Reason + " " + r.Youtube.ShortText);
+                Check("doh preview empty log", ReadAppLog(logDir).Contains(
+                    "YouTube=partial/empty_body (сайт 200, превью: i.ytimg.com empty_body (200), видео 200) [путь=doh:dns.google, попыток=6]"),
+                    ReadAppLog(logDir));
+            }
+
+            // --- Общий лимит: таймаут на DoH-попытке -> error/overall_timeout, дальше подпробы не идём.
             {
                 FakeProbeRunner runner;
                 string logDir;
@@ -329,9 +453,13 @@ namespace ZapretTray.Tests
                 }, out runner, out logDir, 30000);
                 Check("doh overall timeout state", r.Youtube.State == "error" && r.Youtube.Reason == "overall_timeout" &&
                     !r.Youtube.ViaDoh && !r.Youtube.DnsBothFailed, r.Youtube.State + "/" + r.Youtube.Reason);
+                Check("doh overall timeout stops subprobes", r.Youtube.SubProbes.Count == 1 && r.Youtube.Attempts.Count == 2 &&
+                    r.Youtube.Site.State == "error" && r.Youtube.Preview == null && r.Youtube.Video == null,
+                    "subs=" + r.Youtube.SubProbes.Count + " attempts=" + r.Youtube.Attempts.Count);
                 EqInt("doh overall timeout yt calls", 2, YoutubeCallsOf(runner).Count);
                 Check("doh overall timeout timeouts bounded", runner.Timeouts.All(t => t > 0 && t <= 30000));
-                Check("doh overall timeout log", ReadAppLog(logDir).Contains("YouTube=error/overall_timeout [путь=system+doh_failed, попыток=2]"),
+                Check("doh overall timeout log", ReadAppLog(logDir).Contains(
+                    "YouTube=error/overall_timeout (сайт: www.youtube.com overall_timeout) [путь=system+doh_failed, попыток=2]"),
                     ReadAppLog(logDir));
             }
 
@@ -343,8 +471,8 @@ namespace ZapretTray.Tests
                 StatusVerdict v = VerdictOf(s);
                 Check("doh verdict green", v.Color == StatusColor.Green && s.IconKind == TrayIconKind.Running, v.Color + "/" + s.IconKind);
                 Eq("doh verdict green description",
-                    "Bypass подобран автоматически · ALT 2 · Discord-медиа OK · YouTube (сайт, через DoH): OK", v.Description);
-                Eq("doh verdict youtube row", "OK (через DoH) · HTTP 200 · 1.4 с", CheckRowById(v, "youtube").Status);
+                    "Bypass подобран автоматически · ALT 2 · Discord-медиа OK · YouTube (через DoH): OK", v.Description);
+                Eq("doh verdict youtube row", "OK (через DoH) · сайт 200, превью 200, видео 200 · 1.4 с", CheckRowById(v, "youtube").Status);
                 Check("doh verdict youtube row ok", CheckRowById(v, "youtube").Mark == CheckMark.Ok);
                 Eq("doh verdict tooltip", "Zapret: работает · ALT 2 · Discord OK · YouTube OK", v.Tooltip);
                 Eq("doh chain youtube summary", Strings.ChainYoutubeOkDoh, ChainCoordinator.YoutubeSummary(s.Probe));
@@ -379,7 +507,7 @@ namespace ZapretTray.Tests
                 StatusVerdict v = VerdictOf(s);
                 Check("doh both fail verdict yellow", v.Color == StatusColor.Yellow && s.IconKind == TrayIconKind.YoutubeWarning,
                     v.Color + "/" + s.IconKind);
-                Check("doh both fail description", v.Description.Contains("YouTube (сайт): не отвечает — DNS не разрешился (системный DNS и DoH)"),
+                Check("doh both fail description", v.Description.Contains("YouTube: не отвечает — DNS не разрешился (системный DNS и DoH)"),
                     v.Description);
                 Eq("doh both fail youtube row", "не отвечает (DNS не разрешился (системный DNS и DoH)) · 8.0 с", CheckRowById(v, "youtube").Status);
                 Check("doh both fail youtube row fail", CheckRowById(v, "youtube").Mark == CheckMark.Fail);
@@ -462,10 +590,10 @@ namespace ZapretTray.Tests
             Check("comb hint text", Strings.HintAutoSelect.Contains("Подберёт конфиг, где работают Discord и YouTube"),
                 Strings.HintAutoSelect);
             Check("comb confirm text", Strings.ConfirmAutoSelect.Contains("Criterion") == false &&
-                Strings.ConfirmAutoSelect.Contains("Discord-медиа И YouTube (сайт)") &&
+                Strings.ConfirmAutoSelect.Contains("Discord-медиа И YouTube (сайт, превью и видео-хост)") &&
                 Strings.ConfirmAutoSelect.Contains("ALT") && !Strings.ConfirmAutoSelect.Contains("не влияет"),
                 Strings.ConfirmAutoSelect);
-            Check("comb confirm discord text", Strings.ConfirmAutoSelectDiscord.Contains("Discord-медиа И YouTube (сайт)") &&
+            Check("comb confirm discord text", Strings.ConfirmAutoSelectDiscord.Contains("Discord-медиа И YouTube (сайт, превью и видео-хост)") &&
                 !Strings.ConfirmAutoSelectDiscord.Contains("не влияет"), Strings.ConfirmAutoSelectDiscord);
             Eq("comb progress format", "Автоподбор с YouTube: проверка ALT {0}/{1} — {2}", Strings.AutoSelectProgressFormat);
             Check("comb success mentions counts", Strings.AutoSelectSuccessMessageFormat.Contains("{1}") &&
@@ -1176,14 +1304,14 @@ namespace ZapretTray.Tests
                     EqInt("scroll back to top", 0, form.ScrollY);
 
                     // --- Guard-проверки исходников: без пустого MouseWheel, меню трея без Clear при Opening.
-                    Eq("version release100", "1.0.0", AppInfo.Version);
+                    Eq("version release100", "1.1.0", AppInfo.Version);
                     string appDir = Path.Combine(Path.Combine(_root, "src"), "ZapretTray");
                     string manifestSource = File.ReadAllText(Path.Combine(appDir, "app.manifest"), Encoding.UTF8);
                     string programSource = File.ReadAllText(Path.Combine(appDir, "Program.cs"), Encoding.UTF8);
-                    Check("version manifest 100", manifestSource.Contains("version=\"1.0.0.0\""));
-                    Check("version program 100", programSource.Contains("AssemblyVersion(\"1.0.0.0\")") &&
-                        programSource.Contains("AssemblyFileVersion(\"1.0.0.0\")") &&
-                        programSource.Contains("AssemblyInformationalVersion(\"1.0.0\")"), programSource);
+                    Check("version manifest 100", manifestSource.Contains("version=\"1.1.0.0\""));
+                    Check("version program 100", programSource.Contains("AssemblyVersion(\"1.1.0.0\")") &&
+                        programSource.Contains("AssemblyFileVersion(\"1.1.0.0\")") &&
+                        programSource.Contains("AssemblyInformationalVersion(\"1.1.0\")"), programSource);
                     string statusSource = File.ReadAllText(Path.Combine(appDir, "UI", "StatusForm.cs"), Encoding.UTF8);
                     Check("scroll dock order without bring to front", statusSource.Contains("Controls.Add(_scroll);") &&
                         statusSource.Contains("Controls.Add(_footer);") &&

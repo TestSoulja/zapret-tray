@@ -72,7 +72,7 @@ namespace ZapretTray.Tests
                 EqInt("auto ok probe calls", 1, h.Probe.Calls);
                 Check("auto ok probe fresh", s.Probe != null && s.Probe.Completed && !s.ProbeStale);
                 Check("auto ok verdict green", s.Verdict.Color == StatusColor.Green && s.IconKind == TrayIconKind.Running, s.Verdict.Color + "/" + s.IconKind);
-                Eq("auto ok verdict description", "Bypass подобран автоматически · ALT 10 · Discord-медиа OK · YouTube (сайт) OK", s.Verdict.Description);
+                Eq("auto ok verdict description", "Bypass подобран автоматически · ALT 10 · Discord-медиа OK · YouTube OK", s.Verdict.Description);
                 Eq("auto ok tooltip", "Zapret: работает · ALT 10 · Discord OK · YouTube OK", s.Tooltip);
                 EqInt("auto ok completed once", 1, h.CompletedCount);
                 Check("auto ok not busy", !s.IsBusy && s.CanExit);
@@ -274,7 +274,7 @@ namespace ZapretTray.Tests
                 Check("auto yt failed op", h.RunOp(delegate { return c.TryAutoSelect(); }));
                 Check("auto yt failed fallback warning", h.LastOutcome.IsWarning && h.LastOutcome.Title == Strings.AutoSelectYoutubeFailedTitle &&
                     c.State.ClaimedConfig == "general (ALT 2).bat", h.LastOutcome.Title + "|" + h.LastOutcome.Message);
-                Check("auto yt failed verdict yellow", c.State.Verdict.Color == StatusColor.Yellow && c.State.Verdict.Description.Contains("YouTube (сайт): не отвечает"), c.State.Verdict.Description);
+                Check("auto yt failed verdict yellow", c.State.Verdict.Color == StatusColor.Yellow && c.State.Verdict.Description.Contains("YouTube: не отвечает"), c.State.Verdict.Description);
             }
 
             // Discord failed after a successful auto-select: red banner, outcome stays engine-driven.
@@ -737,14 +737,15 @@ namespace ZapretTray.Tests
                     form.Bind(green);
                     Check("ui green banner color", form.BannerColor == StatusColor.Green);
                     Eq("ui green banner title", Strings.VerdictGreenTitle, form.BannerTitleText);
-                    Check("ui green banner description", form.BannerDescriptionText.Contains("Discord-медиа OK") && form.BannerDescriptionText.Contains("YouTube (сайт) OK"), form.BannerDescriptionText);
-                    EqInt("ui seven check rows", 7, form.VisibleCheckRowCount);
+                    Check("ui green banner description", form.BannerDescriptionText.Contains("Discord-медиа OK") && form.BannerDescriptionText.Contains("YouTube OK"), form.BannerDescriptionText);
+                    EqInt("ui eight check rows", 8, form.VisibleCheckRowCount);
                     Eq("ui check title 0", "Обход", form.CheckTitleAt(0));
                     Eq("ui check title 2", "VPN/TUN", form.CheckTitleAt(2));
                     Eq("ui check title 3", "Служба zapret", form.CheckTitleAt(3));
                     Eq("ui check title 4", "Пины hosts", form.CheckTitleAt(4));
                     Eq("ui check title 5", "Discord-медиа", form.CheckTitleAt(5));
-                    Eq("ui check title 6 youtube site", "YouTube (сайт)", form.CheckTitleAt(6));
+                    Eq("ui check title 6 youtube", "YouTube (сайт, превью, видео)", form.CheckTitleAt(6));
+                    Eq("ui check title 7 discord voice", "Discord-голос", form.CheckTitleAt(7));
                     Eq("ui check mark 0", "✓", form.CheckMarkAt(0));
                     Eq("ui check mark 5", "✓", form.CheckMarkAt(5));
                     Eq("ui check mark 6", "✓", form.CheckMarkAt(6));
@@ -853,7 +854,7 @@ namespace ZapretTray.Tests
                         form.CheckUpdatesButton.Hint == Strings.ReasonCheckUpdatesBusy, form.AutoSelectButton.Hint);
                     Check("ui busy detail rows visible", form.DetailValue("operation").StartsWith("Запуск: general.bat") && form.DetailValue("lastLine") == "строка движка",
                         form.DetailValue("operation") + "|" + form.DetailValue("lastLine"));
-                    Check("ui busy still 7 checks", form.VisibleCheckRowCount == 7 && form.CheckTitleAt(6) == "YouTube (сайт)");
+                    Check("ui busy still 8 checks", form.VisibleCheckRowCount == 8 && form.CheckTitleAt(6) == "YouTube (сайт, превью, видео)" && form.CheckTitleAt(7) == "Discord-голос");
 
                     // Gray: not configured.
                     AppState gray = UiState();
@@ -985,7 +986,7 @@ namespace ZapretTray.Tests
                     Check("ui dpi 150 larger min size", big.MinimumSize.Width > normal.MinimumSize.Width && big.MinimumSize.Height > normal.MinimumSize.Height);
                     Check("ui dpi 150 larger content", big.ContentHeight > normal.ContentHeight, big.ContentHeight + " vs " + normal.ContentHeight);
                     Check("ui dpi 150 scale ratio", Math.Abs((double)big.Width / normal.Width - 1.5) < 0.08, ((double)big.Width / normal.Width).ToString("0.000"));
-                    Eq("ui dpi 150 rows intact", 7, big.VisibleCheckRowCount);
+                    Eq("ui dpi 150 rows intact", 8, big.VisibleCheckRowCount);
                     Eq("ui dpi 150 title", Strings.VerdictGreenTitle, big.BannerTitleText);
                 }
                 finally

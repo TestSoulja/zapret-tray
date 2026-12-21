@@ -6,6 +6,25 @@ using System.Text;
 
 namespace ZapretTray.Core
 {
+    public sealed class HostsProblemLine
+    {
+        // 1-based номер строки в файле hosts.
+        public int LineNumber { get; set; }
+        public string Text { get; set; }
+        // raw_github — запись raw.githubusercontent.com (ломает обновление Flowseal);
+        // ytimg_pin — чужой/устаревший пин ytimg.com/ggpht.com вне блока движка.
+        public string Kind { get; set; }
+        public string Hosts { get; set; }
+
+        public HostsProblemLine()
+        {
+            LineNumber = 0;
+            Text = "";
+            Kind = "";
+            Hosts = "";
+        }
+    }
+
     public sealed class HostsBlockStatus
     {
         public bool Available { get; set; }
@@ -15,6 +34,13 @@ namespace ZapretTray.Core
         public int HostLineCount { get; set; }
         public List<string> Addresses { get; set; }
         public List<string> HostNames { get; set; }
+        // 1.1.0: проблемные записи вне блока движка (только чтение; чистятся лишь по «Да»).
+        public List<HostsProblemLine> Problems { get; set; }
+        public int RawGithubCount { get; set; }
+        public int YtimgPinCount { get; set; }
+
+        public bool HasProblems { get { return Problems != null && Problems.Count > 0; } }
+        public int ProblemCount { get { return Problems == null ? 0 : Problems.Count; } }
 
         public HostsBlockStatus()
         {
@@ -22,15 +48,20 @@ namespace ZapretTray.Core
             Error = "";
             Addresses = new List<string>();
             HostNames = new List<string>();
+            Problems = new List<HostsProblemLine>();
+            RawGithubCount = 0;
+            YtimgPinCount = 0;
         }
     }
 
-    /// <summary>Только читает hosts и ищет блок пинов движка; никогда не пишет файл.</summary>
+    /// <summary>Только читает hosts и ищет блок пинов движка и проблемные записи; никогда не пишет файл.</summary>
     public sealed class HostsInspector
     {
         // Маркеры совпадают с $pinStart/$pinEnd движка v1.12.0.
         public const string PinStart = "# >>> discord-media-pin (auto) >>>";
         public const string PinEnd = "# <<< discord-media-pin (auto) <<<";
+        public const string ProblemRawGithub = "raw_github";
+        public const string ProblemYtimgPin = "ytimg_pin";
 
         public string HostsPath { get; private set; }
         // 0.6.0: счётчик фактических чтений файла hosts (для проверки фонового кэша).
@@ -83,6 +114,19 @@ namespace ZapretTray.Core
             }
         }
 
+        public static bool IsRawGithubHost(string host)
+        {
+            return string.Equals(host, "raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
+                host.EndsWith(".raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsYtimgOrGgphtHost(string host)
+        {
+            string h = host.ToLowerInvariant();
+            return h == "ytimg.com" || h.EndsWith(".ytimg.com") ||
+                h == "ggpht.com" || h.EndsWith(".ggpht.com");
+        }
+
         public static HostsBlockStatus InspectText(string text)
         {
             HostsBlockStatus status = new HostsBlockStatus();
@@ -94,9 +138,11 @@ namespace ZapretTray.Core
             List<string> addressOrder = new List<string>();
             List<string> nameOrder = new List<string>();
 
-            string[] lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-            foreach (string line in lines)
+            string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
+            string[] lines = normalized.Split('\n');
+            for (int index = 0; index < lines.Length; index++)
             {
+                string line = lines[index];
                 string trimmed = line.Trim();
                 if (string.Equals(trimmed, PinStart, StringComparison.OrdinalIgnoreCase))
                 {
@@ -112,23 +158,60 @@ namespace ZapretTray.Core
                     }
                     continue;
                 }
-                if (!inBlock) continue;
-                if (trimmed.Length == 0 || trimmed.StartsWith("#", StringComparison.Ordinal)) continue;
-
-                string content = line;
-                int comment = content.IndexOf('#');
-                if (comment >= 0) content = content.Substring(0, comment);
-                string[] tokens = content.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                if (tokens.Length < 2) continue;
-
-                status.HostLineCount++;
-                string address = tokens[0];
-                if (addresses.Add(address)) addressOrder.Add(address);
-                for (int i = 1; i < tokens.Length; i++)
+                if (inBlock)
                 {
-                    string host = tokens[i];
-                    if (names.Add(host)) nameOrder.Add(host);
+                    if (trimmed.Length == 0 || trimmed.StartsWith("#", StringComparison.Ordinal)) continue;
+
+                    string content = line;
+                    int comment = content.IndexOf('#');
+                    if (comment >= 0) content = content.Substring(0, comment);
+                    string[] tokens = content.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (tokens.Length < 2) continue;
+
+                    status.HostLineCount++;
+                    string address = tokens[0];
+                    if (addresses.Add(address)) addressOrder.Add(address);
+                    for (int i = 1; i < tokens.Length; i++)
+                    {
+                        string host = tokens[i];
+                        if (names.Add(host)) nameOrder.Add(host);
+                    }
+                    continue;
                 }
+
+                // Вне блока движка: ищем raw.githubusercontent.com и чужие/устаревшие пины ytimg/ggpht.
+                if (trimmed.Length == 0 || trimmed.StartsWith("#", StringComparison.Ordinal)) continue;
+                string outside = line;
+                int hash = outside.IndexOf('#');
+                if (hash >= 0) outside = outside.Substring(0, hash);
+                string[] parts = outside.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2) continue;
+                bool raw = false;
+                bool pin = false;
+                List<string> matched = new List<string>();
+                for (int i = 1; i < parts.Length; i++)
+                {
+                    string host = parts[i];
+                    if (IsRawGithubHost(host))
+                    {
+                        if (!raw) matched.Add(host);
+                        raw = true;
+                    }
+                    else if (IsYtimgOrGgphtHost(host))
+                    {
+                        if (!matched.Contains(host)) matched.Add(host);
+                        pin = true;
+                    }
+                }
+                if (!raw && !pin) continue;
+                if (raw) status.RawGithubCount++;
+                if (pin) status.YtimgPinCount++;
+                HostsProblemLine problem = new HostsProblemLine();
+                problem.LineNumber = index + 1;
+                problem.Text = line;
+                problem.Kind = raw ? ProblemRawGithub : ProblemYtimgPin;
+                problem.Hosts = string.Join(", ", matched.ToArray());
+                status.Problems.Add(problem);
             }
 
             status.HasBlock = status.BlockCount > 0;

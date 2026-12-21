@@ -3760,7 +3760,7 @@ namespace ZapretTray.Tests
                     big.Bind(ds);
                     Check("ui3 dpi 150 larger", big.Width > normal.Width && big.Height > normal.Height && big.ContentHeight > normal.ContentHeight,
                         big.Width + "x" + big.Height + " / " + big.ContentHeight + " vs " + normal.Width + "x" + normal.Height + " / " + normal.ContentHeight);
-                    Check("ui3 dpi 150 state intact", big.VisibleCheckRowCount == 7 && big.AutostartCheck.Checked &&
+                    Check("ui3 dpi 150 state intact", big.VisibleCheckRowCount == 8 && big.AutostartCheck.Checked &&
                         big.AutostartStatusText == Strings.AutostartStateEnabled && big.UpdatesFlowsealText == normal.UpdatesFlowsealText &&
                         big.BannerTitleText == normal.BannerTitleText && AllButtonsHaveAccessibleName(big), big.AutostartStatusText);
                 }

@@ -18,6 +18,10 @@ namespace ZapretTray.Core
         public bool AutoConnectOnStart { get; set; }
         // 0.6.0: в загруженном старом файле не было хотя бы одного из полей запуска (нужна миграция).
         public bool HadMissingLaunchSettings { get; set; }
+        // 1.1.0: opt-in watchdog обрывов Discord; по умолчанию выключен, старые файлы читаются как false.
+        public bool DiscordWatchdogEnabled { get; set; }
+        // 1.1.0: «не напоминать больше о hosts»; по умолчанию false, старые файлы читаются как false.
+        public bool HostsReminderDisabled { get; set; }
         // Неизвестные поля из settings.json: сохраняются при записи, схема не ломается.
         internal Dictionary<string, object> ExtraFields { get; set; }
 
@@ -30,6 +34,8 @@ namespace ZapretTray.Core
             AutostartWithWindows = true;
             AutoConnectOnStart = true;
             HadMissingLaunchSettings = false;
+            DiscordWatchdogEnabled = false;
+            HostsReminderDisabled = false;
             ExtraFields = new Dictionary<string, object>(StringComparer.Ordinal);
         }
     }
@@ -93,16 +99,22 @@ namespace ZapretTray.Core
                 object pinValue;
                 object autoStartValue;
                 object autoConnectValue;
+                object watchdogValue;
+                object hostsReminderValue;
                 obj.TryGetValue("zapretDir", out dirValue);
                 obj.TryGetValue("selectedConfig", out cfgValue);
                 obj.TryGetValue("pinnedConfig", out pinValue);
                 obj.TryGetValue("autostartWithWindows", out autoStartValue);
                 obj.TryGetValue("autoConnectOnStart", out autoConnectValue);
+                obj.TryGetValue("discordWatchdogEnabled", out watchdogValue);
+                obj.TryGetValue("hostsReminderDisabled", out hostsReminderValue);
                 if (dirValue != null && !(dirValue is string)) throw new FormatException("zapretDir");
                 if (cfgValue != null && !(cfgValue is string)) throw new FormatException("selectedConfig");
                 if (pinValue != null && !(pinValue is string)) throw new FormatException("pinnedConfig");
                 if (autoStartValue != null && !(autoStartValue is bool)) throw new FormatException("autostartWithWindows");
                 if (autoConnectValue != null && !(autoConnectValue is bool)) throw new FormatException("autoConnectOnStart");
+                if (watchdogValue != null && !(watchdogValue is bool)) throw new FormatException("discordWatchdogEnabled");
+                if (hostsReminderValue != null && !(hostsReminderValue is bool)) throw new FormatException("hostsReminderDisabled");
 
                 AppSettings settings = new AppSettings();
                 settings.Schema = schema;
@@ -114,10 +126,15 @@ namespace ZapretTray.Core
                 settings.AutostartWithWindows = autoStartValue == null ? true : (bool)autoStartValue;
                 settings.AutoConnectOnStart = autoConnectValue == null ? true : (bool)autoConnectValue;
                 settings.HadMissingLaunchSettings = autoStartValue == null || autoConnectValue == null;
+                // 1.1.0: старые файлы без watchdog читаются как false; на миграцию launch-полей не влияет.
+                settings.DiscordWatchdogEnabled = watchdogValue == null ? false : (bool)watchdogValue;
+                // 1.1.0: старые файлы без hostsReminderDisabled читаются как false; на миграцию launch-полей не влияет.
+                settings.HostsReminderDisabled = hostsReminderValue == null ? false : (bool)hostsReminderValue;
                 foreach (KeyValuePair<string, object> pair in obj)
                 {
                     if (pair.Key == "schema" || pair.Key == "zapretDir" || pair.Key == "selectedConfig" || pair.Key == "pinnedConfig" ||
-                        pair.Key == "autostartWithWindows" || pair.Key == "autoConnectOnStart") continue;
+                        pair.Key == "autostartWithWindows" || pair.Key == "autoConnectOnStart" ||
+                        pair.Key == "discordWatchdogEnabled" || pair.Key == "hostsReminderDisabled") continue;
                     settings.ExtraFields[pair.Key] = pair.Value;
                 }
                 return settings;
@@ -160,6 +177,8 @@ namespace ZapretTray.Core
             obj["pinnedConfig"] = settings.PinnedConfig ?? "";
             obj["autostartWithWindows"] = settings.AutostartWithWindows;
             obj["autoConnectOnStart"] = settings.AutoConnectOnStart;
+            obj["discordWatchdogEnabled"] = settings.DiscordWatchdogEnabled;
+            obj["hostsReminderDisabled"] = settings.HostsReminderDisabled;
 
             JavaScriptSerializer serializer = new JavaScriptSerializer();
             string json = serializer.Serialize(obj);

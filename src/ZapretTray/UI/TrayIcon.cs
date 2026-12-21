@@ -69,6 +69,8 @@ namespace ZapretTray.UI
         private readonly System.Windows.Forms.Timer _startupProbeTimer;
         private readonly System.Windows.Forms.Timer _readyTimer;
         private readonly System.Windows.Forms.Timer _chainTimer;
+        // 1.1.0: одноразовая проверка hosts после старта (напоминание показывается один раз до следующей проверки).
+        private readonly System.Windows.Forms.Timer _startupHostsTimer;
         private readonly Dictionary<TrayIconKind, Icon> _statusIcons;
         private readonly Icon _appIcon;
         private TrayIconKind? _currentIconKind;
@@ -84,6 +86,9 @@ namespace ZapretTray.UI
         private ToolStripMenuItem _menuNoConfigs;
         private ToolStripMenuItem _menuRestartDiscord;
         private ToolStripMenuItem _menuRemovePins;
+        private ToolStripMenuItem _menuFixHosts;
+        private ToolStripMenuItem _menuRestoreHosts;
+        private ToolStripMenuItem _menuUpdateHosts;
         private ToolStripMenuItem _menuAutoSelect;
         private ToolStripMenuItem _menuProbe;
         private ToolStripMenuItem _menuOpenFolder;
@@ -132,6 +137,11 @@ namespace ZapretTray.UI
             _statusForm.CancelAutoSelectRequested += delegate { if (!_exiting) _controller.TryCancelAutoSelect(); };
             _statusForm.AutostartToggleRequested += delegate (bool enabled) { ToggleAutostart(enabled); };
             _statusForm.AutoConnectToggleRequested += delegate (bool enabled) { ToggleAutoConnect(enabled); };
+            _statusForm.DiscordWatchdogToggleRequested += delegate (bool enabled) { ToggleDiscordWatchdog(enabled); };
+            _statusForm.HostsReminderToggleRequested += delegate (bool disabled) { ToggleHostsReminder(disabled); };
+            _statusForm.FixHostsRequested += delegate { ConfirmAndFixHosts(); };
+            _statusForm.RestoreHostsRequested += delegate { ConfirmAndRestoreHosts(); };
+            _statusForm.UpdateHostsRequested += delegate { ConfirmAndUpdateHosts(); };
             _statusForm.RepairAutostartRequested += delegate { ToggleAutostart(true); };
             _statusForm.VisibleChanged += delegate { UpdatePollInterval(); };
             _statusForm.RestartDiscordRequested += delegate { ConfirmAndRestartDiscord(); };
@@ -177,7 +187,14 @@ namespace ZapretTray.UI
             {
                 if (_exiting) return;
                 UpdatePollInterval();
-                if (!_controller.State.IsBusy) _controller.RefreshLight(!IsForegroundPolling());
+                if (!_controller.State.IsBusy)
+                {
+                    _controller.RefreshLight(!IsForegroundPolling());
+                    // 1.1.0: opt-in watchdog обрывов Discord (сам тик ничего не делает, пока выключен).
+                    _controller.TickDiscordWatchdog();
+                    // 1.1.0: напоминание о проблемных записях hosts (один раз до следующей проверки).
+                    PromptHostsIfNeeded();
+                }
             };
             _pollTimer.Start();
             UpdatePollInterval();
@@ -203,6 +220,17 @@ namespace ZapretTray.UI
                 _controller.TryStartupAutoFlow();
             };
             if (!_startup.Chain && !_startup.ResumeChain && _controller.State.AutoConnectOnStart) _startupProbeTimer.Start();
+
+            // 1.1.0: напоминание о проблемных записях hosts при старте (после появления цикла сообщений).
+            _startupHostsTimer = new System.Windows.Forms.Timer();
+            _startupHostsTimer.Interval = 900;
+            _startupHostsTimer.Tick += delegate
+            {
+                _startupHostsTimer.Stop();
+                if (_exiting) return;
+                PromptHostsIfNeeded();
+            };
+            _startupHostsTimer.Start();
 
             // Сигнал готовности новому процессу после self-update: трей уже создан, настройки и мьютекс на месте.
             _readyTimer = new System.Windows.Forms.Timer();
@@ -247,6 +275,7 @@ namespace ZapretTray.UI
             _controller.StateChanged += OnStateChanged;
             _controller.OperationCompleted += OnOperationCompleted;
             _controller.AutoProbeRequested += OnAutoProbeRequested;
+            _controller.DiscordWatchdogAlert += OnDiscordWatchdogAlert;
 
             ApplyState(_controller.State);
             UpdateMenu(_controller.State);
@@ -408,6 +437,104 @@ namespace ZapretTray.UI
                 _statusForm.Bind(_controller.State);
         }
 
+        private void ToggleDiscordWatchdog(bool enabled)
+        {
+            if (_exiting)
+            {
+                _statusForm.Bind(_controller.State);
+                return;
+            }
+            if (!_controller.State.CanToggleDiscordWatchdog || !_controller.TrySetDiscordWatchdog(enabled))
+                _statusForm.Bind(_controller.State);
+        }
+
+        private void OnDiscordWatchdogAlert(object sender, DiscordWatchdogAlertEventArgs e)
+        {
+            if (_exiting || e == null) return;
+            try
+            {
+                string text = string.Format(Strings.DiscordWatchdogAlertTextFormat, e.Reason ?? "", e.AtLocal);
+                _notifyIcon.ShowBalloonTip(BalloonTimeoutMs, Strings.DiscordWatchdogAlertTitle,
+                    Clamp(text, BalloonTextMax), ToolTipIcon.Warning);
+            }
+            catch (Exception) { }
+        }
+
+        // ======================= 1.1.0: hosts — напоминание и ручные действия =======================
+
+        private void ToggleHostsReminder(bool disabled)
+        {
+            if (_exiting)
+            {
+                _statusForm.Bind(_controller.State);
+                return;
+            }
+            if (!_controller.State.CanToggleHostsReminder || !_controller.TrySetHostsReminderDisabled(disabled))
+                _statusForm.Bind(_controller.State);
+        }
+
+        private void PromptHostsIfNeeded()
+        {
+            if (_exiting) return;
+            if (!_controller.IsHostsPromptPending) return;
+            ShowHostsFixDialog();
+        }
+
+        private void ConfirmAndFixHosts()
+        {
+            if (_exiting || _controller.State.IsBusy) return;
+            HostsBlockStatus hosts = _controller.State.Hosts;
+            if (hosts == null || !hosts.Available || !hosts.HasProblems) return;
+            ShowHostsFixDialog();
+        }
+
+        // Диалог «Найдены записи в hosts… Исправить?» с галочкой «Больше не напоминать о hosts».
+        // «Нет» ничего не меняет; «Да» запускает починку с резервной копией.
+        private void ShowHostsFixDialog()
+        {
+            if (_exiting) return;
+            HostsBlockStatus hosts = _controller.State.Hosts;
+            if (hosts == null || !hosts.Available || !hosts.HasProblems) return;
+            string message = string.Format(Strings.HostsFixDialogMessageFormat, hosts.RawGithubCount, hosts.YtimgPinCount);
+            bool fix;
+            bool mute;
+            using (HostsFixDialog dialog = new HostsFixDialog(Strings.HostsFixDialogHeading, message,
+                _controller.State.HostsReminderDisabled))
+            {
+                DialogResult result = DialogOnTop.ShowModal(dialog, OwnerWindow());
+                fix = result == DialogResult.Yes;
+                mute = dialog.DisableReminders;
+            }
+            if (_exiting) return;
+            _controller.AnswerHostsPrompt(fix, mute);
+            if (fix) _controller.TryFixHosts();
+        }
+
+        private void ConfirmAndRestoreHosts()
+        {
+            if (_exiting || !_controller.State.CanRestoreHosts) return;
+            string backup = _controller.State.HostsBackupName ?? "";
+            if (backup.Length == 0) backup = "hosts.bak-*";
+            string question = string.Format(Strings.ConfirmRestoreHostsQuestionFormat, backup);
+            using (ConfirmDialog dialog = new ConfirmDialog(Strings.ConfirmRestoreHostsTitle,
+                Strings.ConfirmRestoreHostsTitle, question))
+            {
+                if (DialogOnTop.ShowModal(dialog, OwnerWindow()) != DialogResult.Yes) return;
+            }
+            _controller.TryRestoreHostsBackup();
+        }
+
+        private void ConfirmAndUpdateHosts()
+        {
+            if (_exiting || !_controller.State.CanUpdateHostsFlowseal) return;
+            using (ConfirmDialog dialog = new ConfirmDialog(Strings.ConfirmUpdateHostsTitle,
+                Strings.ConfirmUpdateHostsTitle, Strings.ConfirmUpdateHostsQuestion))
+            {
+                if (DialogOnTop.ShowModal(dialog, OwnerWindow()) != DialogResult.Yes) return;
+            }
+            _controller.TryRefreshFlowsealHosts();
+        }
+
         private void CheckFlowseal()
         {
             if (_exiting || !_controller.State.CanCheckFlowseal) return;
@@ -496,6 +623,9 @@ namespace ZapretTray.UI
             // Группа 2: Discord и hosts
             _menuRestartDiscord = CreateAction(Strings.MenuRestartDiscord, delegate { ConfirmAndRestartDiscord(); });
             _menuRemovePins = CreateAction(Strings.MenuRemovePins, delegate { ConfirmAndRemovePins(); });
+            _menuFixHosts = CreateAction(Strings.MenuFixHosts, delegate { ConfirmAndFixHosts(); });
+            _menuRestoreHosts = CreateAction(Strings.MenuRestoreHosts, delegate { ConfirmAndRestoreHosts(); });
+            _menuUpdateHosts = CreateAction(Strings.MenuUpdateHostsFlowseal, delegate { ConfirmAndUpdateHosts(); });
 
             // Группа 2 (шаг 2): автоподбор и проверка Discord/YouTube
             _menuAutoSelect = CreateAction(Strings.MenuAutoSelect, delegate { ConfirmAndAutoSelect(); });
@@ -525,6 +655,9 @@ namespace ZapretTray.UI
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(_menuRestartDiscord);
             _menu.Items.Add(_menuRemovePins);
+            _menu.Items.Add(_menuFixHosts);
+            _menu.Items.Add(_menuRestoreHosts);
+            _menu.Items.Add(_menuUpdateHosts);
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(_menuAutoSelect);
             _menu.Items.Add(_menuProbe);
@@ -562,6 +695,12 @@ namespace ZapretTray.UI
                 UpdatePinMenu(s);
                 ApplyMenuAction(_menuRestartDiscord, s.CanRestartDiscord, s.RestartDiscordBlockedReason);
                 ApplyMenuAction(_menuRemovePins, s.CanRemovePins, s.RemovePinsBlockedReason);
+                ApplyMenuAction(_menuFixHosts, s.CanFixHosts, s.CanFixHosts ? "" : s.FixHostsBlockedReason);
+                ApplyMenuAction(_menuRestoreHosts, s.CanRestoreHosts, s.CanRestoreHosts ? "" : s.RestoreHostsBlockedReason);
+                _menuRestoreHosts.ToolTipText = s.CanRestoreHosts && !string.IsNullOrEmpty(s.HostsBackupName)
+                    ? "Последняя копия: " + s.HostsBackupName : (!s.CanRestoreHosts ? (s.RestoreHostsBlockedReason ?? "") : "");
+                ApplyMenuAction(_menuUpdateHosts, s.CanUpdateHostsFlowseal,
+                    s.CanUpdateHostsFlowseal ? "" : s.UpdateHostsFlowsealBlockedReason);
                 ApplyMenuAction(_menuAutoSelect, s.CanAutoSelect, s.AutoSelectBlockedReason);
                 _menuAutoSelect.ToolTipText = s.CanAutoSelect ? Strings.HintAutoSelect : (s.AutoSelectBlockedReason ?? "");
                 ApplyMenuAction(_menuProbe, s.CanProbe, s.CanProbe ? "" : s.ProbeBlockedReason);
@@ -863,11 +1002,13 @@ namespace ZapretTray.UI
             try { _startupProbeTimer.Stop(); _startupProbeTimer.Dispose(); } catch (Exception) { }
             try { _readyTimer.Stop(); _readyTimer.Dispose(); } catch (Exception) { }
             try { _chainTimer.Stop(); _chainTimer.Dispose(); } catch (Exception) { }
+            try { _startupHostsTimer.Stop(); _startupHostsTimer.Dispose(); } catch (Exception) { }
             try
             {
                 _controller.StateChanged -= OnStateChanged;
                 _controller.OperationCompleted -= OnOperationCompleted;
                 _controller.AutoProbeRequested -= OnAutoProbeRequested;
+                _controller.DiscordWatchdogAlert -= OnDiscordWatchdogAlert;
                 _controller.HandoffRequested -= OnHandoffRequested;
             }
             catch (Exception) { }

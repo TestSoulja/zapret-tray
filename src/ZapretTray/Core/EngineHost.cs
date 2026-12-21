@@ -100,6 +100,20 @@ namespace ZapretTray.Core
             };
         }
 
+        /// <summary>
+        /// 1.1.0: штатное обновление hosts движком Flowseal (блок пинов Discord-медиа):
+        /// только hosts, без запуска/остановки zapret и без перезапуска Discord.
+        /// </summary>
+        public static List<string> UpdateHosts()
+        {
+            return new List<string>
+            {
+                "-NoLaunch",
+                "-NoRestartDiscord",
+                "-NoPrompt"
+            };
+        }
+
         public static string BuildPowerShellCommandLine(string wrapperPath, IList<string> engineArgs)
         {
             StringBuilder sb = new StringBuilder();

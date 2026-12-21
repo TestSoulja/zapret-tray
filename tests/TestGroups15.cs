@@ -23,13 +23,13 @@ namespace ZapretTray.Tests
             string readme = File.ReadAllText(Path.Combine(_root, "README.md"), Encoding.UTF8);
 
             // ---------- Версия 0.6.8.
-            Eq("068 app version", "1.0.0", AppInfo.Version);
+            Eq("068 app version", "1.1.0", AppInfo.Version);
             string manifest = File.ReadAllText(Path.Combine(appDir, "app.manifest"), Encoding.UTF8);
             string program = File.ReadAllText(Path.Combine(appDir, "Program.cs"), Encoding.UTF8);
-            Check("068 manifest version", manifest.Contains("version=\"1.0.0.0\""));
-            Check("068 program version", program.Contains("AssemblyVersion(\"1.0.0.0\")") &&
-                program.Contains("AssemblyFileVersion(\"1.0.0.0\")") &&
-                program.Contains("AssemblyInformationalVersion(\"1.0.0\")"), program);
+            Check("068 manifest version", manifest.Contains("version=\"1.1.0.0\""));
+            Check("068 program version", program.Contains("AssemblyVersion(\"1.1.0.0\")") &&
+                program.Contains("AssemblyFileVersion(\"1.1.0.0\")") &&
+                program.Contains("AssemblyInformationalVersion(\"1.1.0\")"), program);
 
             // ---------- Арт прежний: чистый 5-тоновый ASCII-енот 0.6.6/0.6.7 (64x30, ' .+%@').
             bool dimsOk = art.Length == 30;
@@ -176,8 +176,8 @@ namespace ZapretTray.Tests
             Check("068 readme no logo image", !Regex.IsMatch(readme, "<img[^>]*docs/zapret-tray-logo\\.svg[^>]*>", RegexOptions.IgnoreCase) &&
                 !Regex.IsMatch(readme, @"!\[[^\]]*\]\([^)]*zapret-tray-logo\.svg\)", RegexOptions.IgnoreCase) &&
                 !readme.Contains("[логотип](docs/zapret-tray-logo.svg)"));
-            Check("068 readme version 100", readme.Contains("**Статус:** 1.0.0") && readme.Contains("Ручной чек-лист 1.0.0") &&
-                readme.Contains("версия 1.0.0") && readme.Contains("(0.6.5–1.0.0)"));
+            Check("068 readme version 100", readme.Contains("**Статус:** 1.1.0") && readme.Contains("Ручной чек-лист 1.1.0") &&
+                readme.Contains("версия 1.1.0") && readme.Contains("(0.6.5–1.1.0)"));
             int ssStart = readme.IndexOf("## Скриншоты", StringComparison.Ordinal);
             int ssEnd = readme.IndexOf("## Ручной чек-лист", StringComparison.Ordinal);
             string ss = ssStart >= 0 && ssEnd > ssStart ? readme.Substring(ssStart, ssEnd - ssStart) : "";

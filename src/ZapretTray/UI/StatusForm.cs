@@ -92,6 +92,9 @@ namespace ZapretTray.UI
         private readonly FlatButton _repairAutostartButton;
         private readonly FlatCheckBox _autostartCheck;
         private readonly FlatCheckBox _autoConnectCheck;
+        private readonly FlatCheckBox _discordWatchdogCheck;
+        // 1.1.0: настройка «больше не напоминать о hosts» и ручные действия с hosts.
+        private readonly FlatCheckBox _hostsReminderCheck;
         private readonly Label _launchNotice;
         private readonly Label _autostartStatus;
         private readonly Label _chainProgress;
@@ -108,6 +111,9 @@ namespace ZapretTray.UI
         private readonly FlatButton _chooseFolderButton;
         private readonly FlatButton _openFolderButton;
         private readonly FlatButton _openLogButton;
+        private readonly FlatButton _fixHostsButton;
+        private readonly FlatButton _restoreHostsButton;
+        private readonly FlatButton _updateHostsButton;
 
         private readonly Font _cardTitleFont;
         private readonly Font _bodyFont;
@@ -139,6 +145,11 @@ namespace ZapretTray.UI
         public event EventHandler RepairAutostartRequested;
         public Action<bool> AutostartToggleRequested;
         public Action<bool> AutoConnectToggleRequested;
+        public Action<bool> DiscordWatchdogToggleRequested;
+        public Action<bool> HostsReminderToggleRequested;
+        public event EventHandler FixHostsRequested;
+        public event EventHandler RestoreHostsRequested;
+        public event EventHandler UpdateHostsRequested;
         public event EventHandler RestartDiscordRequested;
         public event EventHandler RemovePinsRequested;
         public event EventHandler ChooseFolderRequested;
@@ -171,6 +182,13 @@ namespace ZapretTray.UI
         public FlatCheckBox AutostartCheckBox { get { return _autostartCheck; } }
         public FlatCheckBox AutoConnectCheck { get { return _autoConnectCheck; } }
         public FlatCheckBox AutoConnectCheckBox { get { return _autoConnectCheck; } }
+        public FlatCheckBox DiscordWatchdogCheck { get { return _discordWatchdogCheck; } }
+        public FlatCheckBox DiscordWatchdogCheckBox { get { return _discordWatchdogCheck; } }
+        public FlatCheckBox HostsReminderCheck { get { return _hostsReminderCheck; } }
+        public FlatCheckBox HostsReminderCheckBox { get { return _hostsReminderCheck; } }
+        public FlatButton FixHostsButton { get { return _fixHostsButton; } }
+        public FlatButton RestoreHostsButton { get { return _restoreHostsButton; } }
+        public FlatButton UpdateHostsButton { get { return _updateHostsButton; } }
         public string AutostartStatusText { get { return _autostartStatus.Text; } }
         public string LaunchNoticeText { get { return _launchNotice.Visible ? _launchNotice.Text : ""; } }
         public string ChainProgressText { get { return _chainProgress.Visible ? _chainProgress.Text : ""; } }
@@ -342,7 +360,7 @@ namespace ZapretTray.UI
             _checksTime = NewLabel("", _smallFont, Theme.TextMuted, ContentAlignment.MiddleRight, true);
             _checksCard.Controls.Add(_checksHeader);
             _checksCard.Controls.Add(_checksTime);
-            for (int i = 0; i < 7; i++)
+            for (int i = 0; i < 8; i++)
             {
                 CheckRowUi row = new CheckRowUi();
                 row.Mark = NewLabel("", _markFont, Theme.TextMuted, ContentAlignment.MiddleLeft, false);
@@ -443,6 +461,30 @@ namespace ZapretTray.UI
                 if (_updating) return;
                 if (AutoConnectToggleRequested != null) AutoConnectToggleRequested(_autoConnectCheck.Checked);
             };
+            // 1.1.0: opt-in watchdog обрывов Discord; по умолчанию выключен.
+            _discordWatchdogCheck = new FlatCheckBox();
+            _discordWatchdogCheck.Text = Strings.DiscordWatchdogCheckBox;
+            _discordWatchdogCheck.Font = _bodyFont;
+            _discordWatchdogCheck.BackColor = Theme.CardBackground;
+            _discordWatchdogCheck.AccessibleName = Strings.AccessibleDiscordWatchdogCheck;
+            _discordWatchdogCheck.WrapText = true;
+            _discordWatchdogCheck.CheckedChanged += delegate
+            {
+                if (_updating) return;
+                if (DiscordWatchdogToggleRequested != null) DiscordWatchdogToggleRequested(_discordWatchdogCheck.Checked);
+            };
+            // 1.1.0: «Больше не напоминать о hosts» (хранится в settings.json, schema 1).
+            _hostsReminderCheck = new FlatCheckBox();
+            _hostsReminderCheck.Text = Strings.HostsReminderCheckBox;
+            _hostsReminderCheck.Font = _bodyFont;
+            _hostsReminderCheck.BackColor = Theme.CardBackground;
+            _hostsReminderCheck.AccessibleName = Strings.AccessibleHostsReminderCheck;
+            _hostsReminderCheck.WrapText = true;
+            _hostsReminderCheck.CheckedChanged += delegate
+            {
+                if (_updating) return;
+                if (HostsReminderToggleRequested != null) HostsReminderToggleRequested(_hostsReminderCheck.Checked);
+            };
             _launchNotice = NewLabel("", _smallFont, Theme.NoticeAmberText, ContentAlignment.TopLeft, false);
             _launchNotice.Visible = false;
             _autostartStatus = NewLabel("", _smallFont, Theme.TextSecondary, ContentAlignment.TopLeft, false);
@@ -459,6 +501,8 @@ namespace ZapretTray.UI
             _updatesCard.Controls.Add(_updatesHint);
             _updatesCard.Controls.Add(_autostartCheck);
             _updatesCard.Controls.Add(_autoConnectCheck);
+            _updatesCard.Controls.Add(_discordWatchdogCheck);
+            _updatesCard.Controls.Add(_hostsReminderCheck);
             _updatesCard.Controls.Add(_launchNotice);
             _updatesCard.Controls.Add(_autostartStatus);
             _updatesCard.Controls.Add(_repairAutostartButton);
@@ -492,13 +536,21 @@ namespace ZapretTray.UI
             _openFolderButton.Click += delegate { Raise(OpenFolderRequested); };
             _openLogButton = NewButton(Strings.ButtonOpenLog, FlatButtonStyle.Secondary);
             _openLogButton.Click += delegate { Raise(OpenLogRequested); };
+            // 1.1.0: ручные действия с hosts — исправить, вернуть из копии, обновить штатным движком.
+            _fixHostsButton = NewButton(Strings.ButtonFixHosts, FlatButtonStyle.Secondary);
+            _fixHostsButton.Click += delegate { Raise(FixHostsRequested); };
+            _restoreHostsButton = NewButton(Strings.ButtonRestoreHosts, FlatButtonStyle.Secondary);
+            _restoreHostsButton.Click += delegate { Raise(RestoreHostsRequested); };
+            _updateHostsButton = NewButton(Strings.ButtonUpdateHostsFlowseal, FlatButtonStyle.Secondary);
+            _updateHostsButton.Click += delegate { Raise(UpdateHostsRequested); };
 
             _actionsCard.Controls.Add(_actionsHeader);
             FlatButton[] allButtons = new FlatButton[]
             {
                 _autoSelectButton, _startButton, _stopButton, _probeButton,
                 _restartDiscordButton, _removePinsButton, _chooseFolderButton,
-                _openFolderButton, _openLogButton
+                _openFolderButton, _openLogButton,
+                _fixHostsButton, _restoreHostsButton, _updateHostsButton
             };
             foreach (FlatButton b in allButtons) _actionsCard.Controls.Add(b);
             _actionsCard.Controls.Add(_cancelAutoSelectButton);
@@ -549,6 +601,11 @@ namespace ZapretTray.UI
             _cancelChainButton.TabIndex = 16;
             _repairAutostartButton.TabIndex = 17;
             _cancelAutoSelectButton.TabIndex = 18;
+            _discordWatchdogCheck.TabIndex = 20;
+            _hostsReminderCheck.TabIndex = 21;
+            _fixHostsButton.TabIndex = 22;
+            _restoreHostsButton.TabIndex = 23;
+            _updateHostsButton.TabIndex = 24;
 
             _selectedConfigRow.Combo.SelectedIndexChanged += delegate
             {
@@ -859,6 +916,7 @@ namespace ZapretTray.UI
                 List<ButtonRow> actionRows = new List<ButtonRow>();
                 actionRows.Add(new ButtonRow(_autoSelectButton, _startButton, _stopButton, _probeButton));
                 actionRows.Add(new ButtonRow(_restartDiscordButton, _removePinsButton, _chooseFolderButton));
+                actionRows.Add(new ButtonRow(_fixHostsButton, _restoreHostsButton, _updateHostsButton));
                 actionRows.Add(new ButtonRow(_openFolderButton, _openLogButton));
                 if (_cancelAutoSelectButton.Visible) actionRows.Add(new ButtonRow(_cancelAutoSelectButton));
                 int buttonsH = LayoutButtonRows(innerLeftPad, actionsPadTop, innerW, actionRows.ToArray());
@@ -933,6 +991,8 @@ namespace ZapretTray.UI
                 int hintH = _updatesHintShown ? MeasureTextHeight(_updatesHint.Text, _bodyBoldFont, innerW) + Px(2) : 0;
                 int autoCheckH = CheckBoxHeight(_autostartCheck, innerW);
                 int autoConnectCheckH = CheckBoxHeight(_autoConnectCheck, innerW);
+                int watchdogCheckH = CheckBoxHeight(_discordWatchdogCheck, innerW);
+                int hostsReminderCheckH = CheckBoxHeight(_hostsReminderCheck, innerW);
                 int noticeH = _launchNotice.Visible
                     ? MeasureTextHeight(_launchNotice.Text, _smallFont, Math.Max(1, innerW - Px(4))) + Px(2) : 0;
                 int autoStatusH = _autostartStatus.Visible
@@ -955,6 +1015,10 @@ namespace ZapretTray.UI
                 uy += autoCheckH;
                 _autoConnectCheck.SetBounds(innerLeftPad, uy, innerW, autoConnectCheckH);
                 uy += autoConnectCheckH;
+                _discordWatchdogCheck.SetBounds(innerLeftPad, uy, innerW, watchdogCheckH);
+                uy += watchdogCheckH;
+                _hostsReminderCheck.SetBounds(innerLeftPad, uy, innerW, hostsReminderCheckH);
+                uy += hostsReminderCheckH;
                 if (_launchNotice.Visible)
                 {
                     _launchNotice.SetBounds(innerLeftPad + Px(4), uy, Math.Max(1, innerW - Px(4)), noticeH);
@@ -1188,22 +1252,40 @@ namespace ZapretTray.UI
                     _serviceRow.Value.Text = Strings.ServiceInstalledStopped;
 
                 HostsBlockStatus hosts = s.Hosts ?? new HostsBlockStatus();
+                _hostsRow.Value.ForeColor = Theme.TextPrimary;
                 if (!hosts.Available)
                 {
                     _hostsRow.Value.Text = string.Format(Strings.HostsErrorFormat, hosts.Error ?? "");
                 }
-                else if (!hosts.HasBlock)
-                {
-                    _hostsRow.Value.Text = Strings.HostsNotFound;
-                }
                 else
                 {
-                    string multiple = hosts.BlockCount > 1
-                        ? string.Format(Strings.HostsMultipleFormat, hosts.BlockCount) : "";
-                    string names = hosts.HostNames != null && hosts.HostNames.Count > 0
-                        ? string.Format(Strings.HostsNamesFormat, string.Join(", ", hosts.HostNames.ToArray())) : "";
-                    _hostsRow.Value.Text = string.Format(Strings.HostsFoundFormat,
-                        hosts.HostLineCount, hosts.Addresses == null ? 0 : hosts.Addresses.Count, multiple) + names;
+                    string blockText;
+                    if (!hosts.HasBlock)
+                    {
+                        blockText = Strings.HostsNotFound;
+                    }
+                    else
+                    {
+                        string multiple = hosts.BlockCount > 1
+                            ? string.Format(Strings.HostsMultipleFormat, hosts.BlockCount) : "";
+                        string names = hosts.HostNames != null && hosts.HostNames.Count > 0
+                            ? string.Format(Strings.HostsNamesFormat, string.Join(", ", hosts.HostNames.ToArray())) : "";
+                        blockText = string.Format(Strings.HostsFoundFormat,
+                            hosts.HostLineCount, hosts.Addresses == null ? 0 : hosts.Addresses.Count, multiple) + names;
+                    }
+                    if (hosts.HasProblems)
+                    {
+                        // 1.1.0: предупреждение в окне; данные hosts не меняются до «Да» или кнопки.
+                        string problems = string.Format(Strings.HostsProblemsDetailFormat, hosts.RawGithubCount, hosts.YtimgPinCount);
+                        _hostsRow.Value.Text = string.Format(Strings.HostsBlockAndProblemsFormat, blockText, problems);
+                        _hostsRow.Value.ForeColor = Theme.NoticeAmberText;
+                        _tips.SetToolTip(_hostsRow.Value, Strings.HostsProblemsHint);
+                        _tips.SetToolTip(_hostsRow.Caption, Strings.HostsProblemsHint);
+                    }
+                    else
+                    {
+                        _hostsRow.Value.Text = blockText;
+                    }
                 }
 
                 LastEngineInfo last = s.LastEngine;
@@ -1261,6 +1343,14 @@ namespace ZapretTray.UI
                 _autoConnectCheck.Enabled = s.CanToggleAutostart;
                 _autoConnectCheck.Hint = s.CanToggleAutostart ? "" : (s.AutostartBlockedReason ?? "");
                 _tips.SetToolTip(_autoConnectCheck, _autoConnectCheck.Hint);
+                _discordWatchdogCheck.Checked = s.DiscordWatchdogEnabled;
+                _discordWatchdogCheck.Enabled = s.CanToggleDiscordWatchdog;
+                _discordWatchdogCheck.Hint = s.CanToggleDiscordWatchdog ? "" : (s.DiscordWatchdogBlockedReason ?? "");
+                _tips.SetToolTip(_discordWatchdogCheck, _discordWatchdogCheck.Hint);
+                _hostsReminderCheck.Checked = s.HostsReminderDisabled;
+                _hostsReminderCheck.Enabled = s.CanToggleHostsReminder;
+                _hostsReminderCheck.Hint = s.CanToggleHostsReminder ? "" : (s.HostsReminderBlockedReason ?? "");
+                _tips.SetToolTip(_hostsReminderCheck, _hostsReminderCheck.Hint);
                 _launchNotice.Text = s.LaunchNotice ?? "";
                 _launchNotice.Visible = _launchNotice.Text.Length > 0;
                 string autostartError = s.AutostartErrorText ?? "";
@@ -1302,6 +1392,15 @@ namespace ZapretTray.UI
                     s.CanRestartDiscord ? "" : (s.RestartDiscordBlockedReason ?? ""));
                 SetButton(_removePinsButton, s.CanRemovePins,
                     s.CanRemovePins ? "" : (s.RemovePinsBlockedReason ?? ""));
+                SetButton(_fixHostsButton, s.CanFixHosts,
+                    s.CanFixHosts ? Strings.HostsProblemsHint : (s.FixHostsBlockedReason ?? ""));
+                string restoreHint = s.CanRestoreHosts
+                    ? string.Format("Последняя копия: {0}", string.IsNullOrEmpty(s.HostsBackupName) ? "hosts.bak-*" : s.HostsBackupName)
+                    : (s.RestoreHostsBlockedReason ?? "");
+                SetButton(_restoreHostsButton, s.CanRestoreHosts, restoreHint);
+                SetButton(_updateHostsButton, s.CanUpdateHostsFlowseal,
+                    s.CanUpdateHostsFlowseal ? "Штатный движок Flowseal обновит пины в hosts; обход и Discord не перезапускаются."
+                    : (s.UpdateHostsFlowsealBlockedReason ?? ""));
                 SetButton(_chooseFolderButton, s.CanChooseFolder,
                     s.CanChooseFolder ? "" : (s.ChooseFolderBlockedReason ?? ""));
                 SetButton(_openFolderButton, s.CanOpenZapretFolder,
