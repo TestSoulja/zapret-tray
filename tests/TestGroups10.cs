@@ -233,12 +233,15 @@ namespace ZapretTray.Tests
                 ActiveRun saved = h.Active.Load();
                 string log = AppLogText(h.LogDir);
                 Check("063 live active no engine", h.Engine.Calls.Count == 0 && h.Probe.Calls == 1 &&
-                    c.State.IconKind == TrayIconKind.KnownWarning && c.State.Tooltip.Contains("нет данных о запуске") &&
+                    c.State.IconKind == TrayIconKind.Running && c.State.Verdict.Color == StatusColor.Green &&
+                    c.State.StatusTitle == Strings.VerdictGreenTitle &&
+                    !c.State.Verdict.Remarks.Contains(Strings.RemarkNoLaunchData) &&
+                    !c.State.Tooltip.Contains("нет данных о запуске") &&
                     c.State.ClaimedConfig == "general (ALT 2).bat" &&
                     c.State.ClaimedSource == "manual" && c.State.FlowNotice == "",
                     "eng=" + h.Engine.Calls.Count + " probe=" + h.Probe.Calls + " claim=" + c.State.ClaimedConfig +
                     "/" + c.State.ClaimedSource + " note=" + c.State.FlowNotice + " icon=" + c.State.IconKind +
-                    " tip=" + c.State.Tooltip);
+                    " color=" + c.State.Verdict.Color + " title=" + c.State.StatusTitle + " tip=" + c.State.Tooltip);
                 Check("063 live active kept", saved != null && saved.Config == "general (ALT 2).bat" &&
                     saved.Source == "manual" && saved.StartedAtUtc.ToUniversalTime().Ticks == started.Ticks &&
                     saved.Processes.Count == 1 && saved.Processes[0].Pid == 6301,
@@ -266,7 +269,9 @@ namespace ZapretTray.Tests
                 string log = AppLogText(h.LogDir);
                 Check("063 live lastconfig no engine", h.Engine.Calls.Count == 0 && h.Probe.Calls == 1 &&
                     c.State.ClaimedConfig == "general (ALT 2).bat" && c.State.ClaimedSource == "manual" &&
-                    c.State.IconKind == TrayIconKind.KnownWarning &&
+                    c.State.IconKind == TrayIconKind.Running && c.State.Verdict.Color == StatusColor.Green &&
+                    c.State.StatusTitle == Strings.VerdictGreenTitle &&
+                    !c.State.Verdict.Remarks.Contains(Strings.RemarkNoLaunchData) &&
                     saved != null && saved.Config == "general (ALT 2).bat" && saved.Source == "manual" &&
                     saved.Processes.Count == 1 && saved.Processes[0].Pid == 6302,
                     "eng=" + h.Engine.Calls.Count + " probe=" + h.Probe.Calls + " saved=" +
@@ -477,11 +482,13 @@ namespace ZapretTray.Tests
                 Check("063 chain live outcome", h.LastOutcome != null && h.LastOutcome.Kind == OperationKind.Chain &&
                     h.LastOutcome.IsSuccess && !h.LastOutcome.IsError && h.LastOutcome.Message == expectedSummary &&
                     c.State.FlowNotice == "" && c.State.ClaimedConfig == "general (ALT 2).bat" &&
-                    c.State.ClaimedSource == "manual" && c.State.IconKind == TrayIconKind.KnownWarning &&
-                    c.State.Tooltip.Contains("нет данных о запуске"),
+                    c.State.ClaimedSource == "manual" && c.State.IconKind == TrayIconKind.Running &&
+                    c.State.Verdict.Color == StatusColor.Green && c.State.StatusTitle == Strings.VerdictGreenTitle &&
+                    !c.State.Verdict.Remarks.Contains(Strings.RemarkNoLaunchData) &&
+                    !c.State.Tooltip.Contains("нет данных о запуске"),
                     h.LastOutcome == null ? "null" : h.LastOutcome.Title + "|" + h.LastOutcome.Message +
                     "|note=" + c.State.FlowNotice + "|claim=" + c.State.ClaimedConfig + "/" + c.State.ClaimedSource +
-                    "|icon=" + c.State.IconKind + "|tip=" + c.State.Tooltip);
+                    "|icon=" + c.State.IconKind + "|color=" + c.State.Verdict.Color + "|title=" + c.State.StatusTitle);
                 Check("063 chain live no engine no false start", h.Engine.Calls.Count == 0 && h.Probe.Calls == 2 &&
                     !log.Contains("Движок: запуск ALT") && !log.Contains("старт=False"),
                     "eng=" + h.Engine.Calls.Count + " probe=" + h.Probe.Calls + " log=" + log);

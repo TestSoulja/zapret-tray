@@ -81,6 +81,9 @@ namespace ZapretTray.Core
         public string ClaimedConfig { get; set; }
         public string ClaimedSource { get; set; }
         public bool ConfigKnown { get; set; }
+        // 0.6.4: живой процесс совпадает с active.json (запущен этим треем) — статус не пишет
+        // «запуск движка в этой сессии не подтверждён», даже если движок в этой сессии не запускался.
+        public bool AdoptedLive { get; set; }
 
         public NetworkStatus Network { get; set; }
         public HostsBlockStatus Hosts { get; set; }
@@ -1221,6 +1224,7 @@ namespace ZapretTray.Core
             s.ConfigKnown = known;
             s.ClaimedConfig = known ? _active.Config : "";
             s.ClaimedSource = known ? (_active.Source ?? "manual") : "";
+            s.AdoptedLive = known;
 
             s.Network = _network ?? new NetworkStatus();
             s.Hosts = _hosts ?? new HostsBlockStatus();
@@ -1968,6 +1972,13 @@ namespace ZapretTray.Core
             _probeResults = results;
             _probeStale = false;
             _probeHadBypass = _snapshot != null && _snapshot.Processes.Count > 0;
+            // 0.6.4: «Проверить» с OK для живого ALT, совпадающего с active.json (запущен этим треем):
+            // подтверждаем запуск сессии без движка (без «не подтверждён»).
+            if (IsAdoptedProbeOk(results) && !IsLaunchKindInfo(_lastLaunch))
+            {
+                string liveConfig = ActiveLiveConfig();
+                if (liveConfig != null) MarkAdoptedLiveLaunch(liveConfig, ActiveSourceIsAuto());
+            }
             EndBusy();
             RebuildState();
         }
@@ -2429,6 +2440,65 @@ namespace ZapretTray.Core
                 && string.Equals(active.Config ?? "", config, StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>0.6.4: свежая успешная проба подхваченного живого ALT: Discord OK, YouTube OK/limited.</summary>
+        private static bool IsAdoptedProbeOk(ProbeResults probe)
+        {
+            if (probe == null || !probe.Completed || probe.SkippedBusy || probe.CheckedAtUtc == default(DateTime)) return false;
+            if (probe.Discord == null || !string.Equals(probe.Discord.State, ProbeConstants.StateOk, StringComparison.Ordinal)) return false;
+            if (probe.Youtube == null) return false;
+            string yt = probe.Youtube.State ?? "";
+            return string.Equals(yt, ProbeConstants.StateOk, StringComparison.Ordinal)
+                || string.Equals(yt, ProbeConstants.StateLimited, StringComparison.Ordinal);
+        }
+
+        private static bool IsLaunchKindInfo(LastEngineInfo info)
+        {
+            return info != null && (info.Kind == OperationKind.LaunchAlt || info.Kind == OperationKind.AutoSelect);
+        }
+
+        private string LatestEngineLogPathSafe()
+        {
+            try { return GetLatestEngineLogPath() ?? ""; }
+            catch (Exception) { return ""; }
+        }
+
+        /// <summary>
+        /// 0.6.4: подхваченный живой ALT с успешной свежей пробой считается подтверждённым
+        /// запуском этой сессии (Kind по источнику: auto → AutoSelect, иначе LaunchAlt).
+        /// LastEngine не меняется: движок в этой сессии не запускался.
+        /// </summary>
+        private void MarkAdoptedLiveLaunch(string config, bool fromAuto)
+        {
+            string found = FlowsealConfigs.FindIgnoreCase(_configs ?? new List<string>(), config) ?? (config ?? "");
+            LastEngineInfo info = new LastEngineInfo();
+            info.Kind = fromAuto ? OperationKind.AutoSelect : OperationKind.LaunchAlt;
+            info.DisplayName = fromAuto ? Strings.OperationAutoSelectDisplay
+                : string.Format(Strings.OperationLaunchDisplayFormat, found);
+            info.AtLocal = _utcNow().ToLocalTime();
+            info.Started = true;
+            info.ExitCode = 0;
+            info.LogPath = LatestEngineLogPathSafe();
+            info.LaunchError = "";
+            _lastLaunch = info;
+        }
+
+        /// <summary>0.6.4: конфиг живого одиночного ручного bypass, совпадающий с active.json.</summary>
+        private string ActiveLiveConfig()
+        {
+            if (_snapshot == null || _snapshot.Kind != BypassKind.RunningManual
+                || _snapshot.Processes == null || _snapshot.Processes.Count != 1) return null;
+            if (_active == null || !ActiveRunStore.Matches(_active, _snapshot.Processes)) return null;
+            List<string> configs = _configs != null && _configs.Count > 0
+                ? _configs
+                : FlowsealConfigs.List(_settings == null ? "" : (_settings.ZapretDir ?? ""));
+            return FlowsealConfigs.FindIgnoreCase(configs, _active.Config);
+        }
+
+        private bool ActiveSourceIsAuto()
+        {
+            return _active != null && string.Equals(_active.Source ?? "", "auto", StringComparison.OrdinalIgnoreCase);
+        }
+
         /// <summary>0.6.3: строка app.log о запуске движка; при старт=False добавляет причину (LaunchError).</summary>
         private static string FormatEngineResultLog(string purpose, EngineRunResult result, int processCount)
         {
@@ -2532,6 +2602,10 @@ namespace ZapretTray.Core
             }
             if (!claimed) RefreshActiveMatching();
             RecordLaunchedBypassAndHide(flow.Launched && flow.LeftLive);
+
+            // 0.6.4: живой ALT подхвачен без запуска движка и проверка OK — подтверждённый запуск сессии.
+            if (flow.LeftLive && !flow.Launched && !string.IsNullOrEmpty(claimConfig) && IsAdoptedProbeOk(flow.Probe))
+                MarkAdoptedLiveLaunch(claimConfig, flow.AutoSelectRan || ActiveSourceIsAuto());
 
             if (flow.Launched && flow.EngineResult != null)
             {
@@ -3242,6 +3316,12 @@ namespace ZapretTray.Core
                             // совпадающий active.json (причина инцидента 21.12.2026 16:04:55).
                             EnsureActiveFromLiveChain(result.StartupConfig, startupAuto ? "auto" : "manual");
                         }
+                    }
+                    // 0.6.4: шаг 3 подхватил живой ALT без запуска движка и проба OK — запуск сессии подтверждён.
+                    if (result.StartupLeftLive && !result.StartupLaunched && !string.IsNullOrEmpty(result.StartupConfig)
+                        && IsAdoptedProbeOk(result.Probe))
+                    {
+                        MarkAdoptedLiveLaunch(result.StartupConfig, startupAuto || ActiveSourceIsAuto());
                     }
                     _flowNotice = result.StartupNotice ?? "";
                 }

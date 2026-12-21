@@ -206,6 +206,9 @@ namespace ZapretTray.Core
 
             LastEngineInfo launch = s.LastLaunch;
             bool launchKind = launch != null && (launch.Kind == OperationKind.LaunchAlt || launch.Kind == OperationKind.AutoSelect);
+            // 0.6.4: подхваченный живой ALT, совпадающий с active.json (запущен этим треем),
+            // считается подтверждённым запуском — без «запуск движка в этой сессии не подтверждён».
+            bool launchKnown = launchKind || s.AdoptedLive;
             int launchCode = launch != null && launch.Started ? (launch.ExitCode ?? -1) : -1;
             bool engineNotStarted = launchKind && !launch.Started;
             bool engineBadCode = launchKind && launch.Started && launchCode != 0 && launchCode != 2 && launchCode != 3;
@@ -314,7 +317,7 @@ namespace ZapretTray.Core
             if (!s.ConfigKnown) remarks.Add(Strings.RemarkUnknownConfig);
             if (launchKind && launch.Started && launchCode == 2) remarks.Add(Strings.RemarkEngineCode2);
             else if (launchKind && launch.Started && launchCode == 3) remarks.Add(Strings.RemarkEngineCode3);
-            if (!launchKind) remarks.Add(Strings.RemarkNoLaunchData);
+            if (!launchKnown) remarks.Add(Strings.RemarkNoLaunchData);
 
             if (!probeFresh)
             {
@@ -438,7 +441,7 @@ namespace ZapretTray.Core
                 Apply(s, v);
                 return;
             }
-            if (!launchKind)
+            if (!launchKnown)
             {
                 v.Color = StatusColor.Yellow;
                 v.IconKind = TrayIconKind.KnownWarning;

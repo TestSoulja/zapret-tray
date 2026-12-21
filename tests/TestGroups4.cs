@@ -447,7 +447,8 @@ namespace ZapretTray.Tests
                 Check("folder stale rows", CheckRowById(c.State.Verdict, "discord").Status.StartsWith("устарело · было: OK"));
             }
 
-            // Startup probe: run by the UI timer; restored active.json has fresh checks but yellow until a launch.
+            // Startup probe: run by the UI timer; restored active.json matches the live process, so fresh OK checks
+            // confirm the launch and give green without waiting for an engine run (0.6.4).
             {
                 Harness h = new Harness(tmp, "startup-probe");
                 h.SaveSettings("general.bat");
@@ -468,7 +469,10 @@ namespace ZapretTray.Tests
                 AppState s = c.State;
                 Check("startup probe fresh rows", s.Probe != null && !s.ProbeStale && CheckRowById(s.Verdict, "discord").Mark == CheckMark.Ok && CheckRowById(s.Verdict, "youtube").Mark == CheckMark.Ok,
                     CheckRowById(s.Verdict, "discord").Status);
-                Check("startup probe still yellow until launch", s.Verdict.Color == StatusColor.Yellow && s.IconKind == TrayIconKind.KnownWarning && s.Verdict.Description.Contains("запуск движка"), s.Verdict.Description);
+                Check("startup probe green after adopted live", s.Verdict.Color == StatusColor.Green && s.IconKind == TrayIconKind.Running &&
+                    s.StatusTitle == Strings.VerdictGreenTitle && !s.Verdict.Remarks.Contains(Strings.RemarkNoLaunchData) &&
+                    s.LastLaunch != null && s.LastLaunch.Kind == OperationKind.LaunchAlt && s.LastLaunch.Started && s.LastLaunch.ExitCode == 0,
+                    s.Verdict.Color + "/" + s.IconKind + "/" + s.Verdict.Description);
                 // Second startup call while idle would re-probe only if explicitly invoked; UI timer runs once.
                 Check("startup probe busy refused", true);
             }
