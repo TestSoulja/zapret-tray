@@ -93,6 +93,24 @@ namespace ZapretTray.Core
     }
 
     /// <summary>
+    /// 0.6.3: какой конфиг работает у живого одиночного ручного bypass и откуда это известно
+    /// (active.json → last-config.txt → выбранный ALT).
+    /// </summary>
+    public sealed class KnownLiveConfig
+    {
+        public string Config { get; set; }
+        public string Source { get; set; }
+        public string Detail { get; set; }
+
+        public KnownLiveConfig()
+        {
+            Config = "";
+            Source = "";
+            Detail = "";
+        }
+    }
+
+    /// <summary>
     /// Автозапуск автоподбора при старте трея и в шаге 3 цепочки (0.5.0). Однократный
     /// синхронный сценарий без таймеров и повторов:
     ///  a) служба/конфликт — ничего не запускаем, причина как раньше; VPN с маршрутом по
@@ -261,41 +279,221 @@ namespace ZapretTray.Core
             public string FailureReason;
         }
 
-        private CandidateOutcome RunCandidate(string config, BypassSnapshot snap,
+        private sealed class LiveMatch
+        {
+            public bool Live;
+            public string Name;
+            public int Pid;
+            public string Config;
+            public string Source;
+            public string Detail;
+
+            public LiveMatch()
+            {
+                Name = "";
+                Config = "";
+                Source = "";
+                Detail = "";
+            }
+        }
+
+        private static bool IsSingleManualBypass(BypassSnapshot snap)
+        {
+            return snap != null && snap.Kind == BypassKind.RunningManual
+                && snap.Processes != null && snap.Processes.Count == 1;
+        }
+
+        private static string DescribeSnapshotState(BypassSnapshot snap)
+        {
+            if (snap == null) return "нет снимка процессов";
+            if (snap.Kind == BypassKind.NotRunning) return "процесса нет";
+            if (snap.Kind == BypassKind.Conflict) return "несколько процессов winws/winws2";
+            if (snap.Kind == BypassKind.ServiceManaged) return "процессом управляет служба";
+            return snap.Kind.ToString();
+        }
+
+        /// <summary>
+        /// 0.6.3: сопоставление живого одиночного ручного bypass с конфигом.
+        /// Сначала active.json (через resolveKnown/getKnownManualConfig), затем fallback
+        /// last-config.txt, затем выбранный ALT. Возвращает подробности для журнала решений.
+        /// </summary>
+        private LiveMatch ResolveLive(BypassSnapshot snap, List<string> configs, StartupFlowRequest request,
+            Func<BypassSnapshot, string> getKnownManualConfig, Func<BypassSnapshot, KnownLiveConfig> resolveKnown)
+        {
+            LiveMatch live = new LiveMatch();
+            if (!IsSingleManualBypass(snap))
+            {
+                live.Detail = DescribeSnapshotState(snap);
+                return live;
+            }
+            BypassProcessInfo process = snap.Processes[0];
+            live.Live = true;
+            live.Name = string.IsNullOrEmpty(process.Name) ? "winws" : process.Name;
+            live.Pid = process.Pid;
+
+            KnownLiveConfig info = null;
+            if (resolveKnown != null)
+            {
+                try { info = resolveKnown(snap); }
+                catch (Exception) { info = null; }
+            }
+            if (info == null)
+            {
+                info = new KnownLiveConfig();
+                string known = KnownManualConfig(snap, getKnownManualConfig);
+                if (!string.IsNullOrEmpty(known))
+                {
+                    info.Config = known;
+                    info.Source = "active.json";
+                    info.Detail = "подтверждён active.json";
+                }
+                else
+                {
+                    string last = FlowsealConfigs.FindIgnoreCase(configs, FlowsealConfigs.ReadLastChoice(_localAppData));
+                    if (last != null)
+                    {
+                        info.Config = last;
+                        info.Source = "last-config";
+                        info.Detail = "active.json не подтвердил конфиг; конфиг определён по last-config.txt";
+                    }
+                    else
+                    {
+                        string selected = FlowsealConfigs.FindIgnoreCase(configs, (request.SelectedConfig ?? "").Trim());
+                        if (selected != null)
+                        {
+                            info.Config = selected;
+                            info.Source = "settings";
+                            info.Detail = "active.json не подтвердил конфиг; конфиг определён по выбранному ALT";
+                        }
+                        else
+                        {
+                            info.Detail = "конфиг не определён";
+                        }
+                    }
+                }
+            }
+            live.Config = (info.Config ?? "").Trim();
+            live.Source = (info.Source ?? "").Trim();
+            live.Detail = (info.Detail ?? "").Trim();
+            return live;
+        }
+
+        private void LogLiveFound(LiveMatch live)
+        {
+            if (live != null && live.Live)
+            {
+                string configText;
+                if (string.IsNullOrEmpty(live.Config))
+                {
+                    configText = "не определён (" + (string.IsNullOrEmpty(live.Detail) ? "нет данных" : live.Detail) + ")";
+                }
+                else
+                {
+                    configText = "«" + live.Config + "»";
+                    if (live.Source.Length > 0)
+                        configText += " (источник: " + live.Source + (live.Detail.Length > 0 ? "; " + live.Detail : "") + ")";
+                    else if (live.Detail.Length > 0)
+                        configText += " (" + live.Detail + ")";
+                }
+                Log(Strings.StartupFlowLogPrefix + string.Format(Strings.StartupFlowLogLiveFoundFormat, live.Name, live.Pid, configText));
+            }
+            else
+            {
+                Log(Strings.StartupFlowLogPrefix + string.Format(Strings.StartupFlowLogNoLiveFormat,
+                    live == null || string.IsNullOrEmpty(live.Detail) ? "процесса нет" : live.Detail));
+            }
+        }
+
+        private CandidateOutcome RunCandidate(string config, LiveMatch live,
             Func<string, bool> confirmDiscord, bool discordRunning, ref bool discordConfirmed,
-            Func<BypassSnapshot, string> getKnownManualConfig)
+            bool restartOnProbeFail)
         {
             CandidateOutcome outcome = new CandidateOutcome();
-            string known = KnownManualConfig(snap, getKnownManualConfig);
-            bool sameKnownRunning = snap != null && snap.Kind == BypassKind.RunningManual
-                && snap.Processes != null && snap.Processes.Count > 0
-                && !string.IsNullOrEmpty(known)
-                && string.Equals(known, config, StringComparison.OrdinalIgnoreCase);
-            if (!sameKnownRunning)
+            bool sameKnownRunning = live != null && live.Live && !string.IsNullOrEmpty(live.Config)
+                && string.Equals(live.Config, config, StringComparison.OrdinalIgnoreCase);
+            string decision = null;
+            if (sameKnownRunning)
             {
-                if (discordRunning && !discordConfirmed)
+                Log(Strings.StartupFlowLogPrefix + string.Format(Strings.StartupFlowLogLiveMatchedFormat,
+                    live.Name, live.Pid, config,
+                    string.IsNullOrEmpty(live.Source) ? "живой процесс" : live.Source +
+                        (string.IsNullOrEmpty(live.Detail) ? "" : ": " + live.Detail)));
+                // 0.6.3: сначала проба живого процесса; движок не трогаем, если Discord OK.
+                ProbeResults first = RunProbeSafe();
+                outcome.Probe = first;
+                outcome.DiscordOk = IsDiscordOk(first);
+                outcome.YoutubeOk = IsYoutubeOk(first);
+                outcome.Ok = outcome.DiscordOk;
+                outcome.LeftLive = true;
+                if (outcome.DiscordOk)
                 {
-                    bool confirmed = false;
-                    try { confirmed = confirmDiscord != null && confirmDiscord(config); }
-                    catch (Exception) { confirmed = false; }
-                    if (!confirmed)
-                    {
-                        outcome.Declined = true;
-                        return outcome;
-                    }
-                    discordConfirmed = true;
-                }
-                EngineRunResult run = RunEngine(EngineCommands.LaunchAlt(_dir, config));
-                outcome.Launched = true;
-                outcome.EngineResult = run;
-                if (!EngineApplied(run, config))
-                {
-                    outcome.FailureReason = DescribeEngineFailure(run);
-                    outcome.LeftLive = GetSnapshotSafe() != null && GetSnapshotSafe().Kind == BypassKind.RunningManual;
+                    // Закреплённому достаточно Discord OK (YouTube — жёлтое предупреждение);
+                    // сохранённому нужны оба, иначе как раньше — автоподбор перезапустит bypass.
+                    if (restartOnProbeFail || outcome.YoutubeOk) return outcome;
+                    outcome.FailureReason = Strings.StartupYoutubeNotOkReason;
+                    Log(Strings.StartupFlowLogPrefix + string.Format(Strings.StartupFlowLogLiveProbeFailedAutoFormat,
+                        live.Name, live.Pid, config, Strings.StartupYoutubeNotOkReason));
                     return outcome;
                 }
-                outcome.LeftLive = true;
+                outcome.Ok = false;
+                outcome.FailureReason = Strings.StartupDiscordNotOkReason;
+                if (!restartOnProbeFail)
+                {
+                    // Сохранённый: как раньше, не OK -> автоподбор (-RestartZapret).
+                    Log(Strings.StartupFlowLogPrefix + string.Format(Strings.StartupFlowLogLiveProbeFailedAutoFormat,
+                        live.Name, live.Pid, config, Strings.StartupDiscordNotOkReason));
+                    return outcome;
+                }
+                // Проба не OK, а автоподбора в ветке закреплённого нет — перезапускаем через движок.
+                Log(Strings.StartupFlowLogPrefix + string.Format(Strings.StartupFlowLogLiveProbeFailedRestartFormat,
+                    live.Name, live.Pid, config, Strings.StartupDiscordNotOkReason));
             }
+            else
+            {
+                if (live != null && live.Live)
+                {
+                    if (!string.IsNullOrEmpty(live.Config))
+                    {
+                        decision = string.Format(Strings.StartupFlowLogLiveMismatchRunningFormat,
+                            live.Name, live.Pid, config, live.Config,
+                            string.IsNullOrEmpty(live.Source) ? "источник неизвестен" : live.Source);
+                    }
+                    else
+                    {
+                        decision = string.Format(Strings.StartupFlowLogLiveMismatchUnknownFormat,
+                            live.Name, live.Pid, config,
+                            string.IsNullOrEmpty(live.Detail) ? "конфиг не определён" : live.Detail);
+                    }
+                }
+                else
+                {
+                    decision = string.Format(Strings.StartupFlowLogNoLiveRestartFormat, config,
+                        live == null || string.IsNullOrEmpty(live.Detail) ? "процесса нет" : live.Detail);
+                }
+            }
+            if (discordRunning && !discordConfirmed)
+            {
+                bool confirmed = false;
+                try { confirmed = confirmDiscord != null && confirmDiscord(config); }
+                catch (Exception) { confirmed = false; }
+                if (!confirmed)
+                {
+                    outcome.Declined = true;
+                    return outcome;
+                }
+                discordConfirmed = true;
+            }
+            if (decision != null) Log(Strings.StartupFlowLogPrefix + decision);
+            EngineRunResult run = RunEngine(EngineCommands.LaunchAlt(_dir, config));
+            outcome.Launched = true;
+            outcome.EngineResult = run;
+            if (!EngineApplied(run, config))
+            {
+                outcome.FailureReason = DescribeEngineFailure(run);
+                outcome.LeftLive = GetSnapshotSafe() != null && GetSnapshotSafe().Kind == BypassKind.RunningManual;
+                return outcome;
+            }
+            outcome.LeftLive = true;
             ProbeResults probe = RunProbeSafe();
             outcome.Probe = probe;
             outcome.DiscordOk = IsDiscordOk(probe);
@@ -308,6 +506,12 @@ namespace ZapretTray.Core
 
         public StartupFlowResult Run(StartupFlowRequest request, Func<string, bool> confirmDiscord,
             Func<BypassSnapshot, string> getKnownManualConfig)
+        {
+            return Run(request, confirmDiscord, getKnownManualConfig, null);
+        }
+
+        public StartupFlowResult Run(StartupFlowRequest request, Func<string, bool> confirmDiscord,
+            Func<BypassSnapshot, string> getKnownManualConfig, Func<BypassSnapshot, KnownLiveConfig> resolveKnown)
         {
             if (request == null) request = new StartupFlowRequest();
             StartupFlowResult result = new StartupFlowResult();
@@ -350,6 +554,10 @@ namespace ZapretTray.Core
                 return result;
             }
 
+            // 0.6.3: что найдено и что решено делать — пишем в app.log до выбора ветки.
+            LiveMatch live = ResolveLive(snap, configs, request, getKnownManualConfig, resolveKnown);
+            LogLiveFound(live);
+
             bool discordRunning = request.DiscordRunning;
             bool discordConfirmed = false;
             Func<string, bool> confirm = confirmDiscord;
@@ -370,7 +578,7 @@ namespace ZapretTray.Core
                     return result;
                 }
                 result.Config = pinned;
-                CandidateOutcome cand = RunCandidate(pinned, snap, confirm, discordRunning, ref discordConfirmed, getKnownManualConfig);
+                CandidateOutcome cand = RunCandidate(pinned, live, confirm, discordRunning, ref discordConfirmed, true);
                 result.Launched = cand.Launched;
                 result.EngineResult = cand.EngineResult;
                 result.Probe = cand.Probe;
@@ -418,7 +626,7 @@ namespace ZapretTray.Core
             {
                 result.SavedCandidate = saved;
                 result.Source = savedSource;
-                CandidateOutcome cand = RunCandidate(saved, snap, confirm, discordRunning, ref discordConfirmed, getKnownManualConfig);
+                CandidateOutcome cand = RunCandidate(saved, live, confirm, discordRunning, ref discordConfirmed, false);
                 if (cand.Declined)
                 {
                     result.Outcome = StartupFlowOutcome.Declined;

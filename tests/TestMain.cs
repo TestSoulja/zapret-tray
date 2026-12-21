@@ -592,6 +592,7 @@ namespace ZapretTray.Tests
             RunGroup("icons-static", TestIconsStatic);
             RunGroup("bugfix-051", TestBugfix051);
             RunGroup("console-hide", TestConsoleHide);
+            RunGroup("bugfix-063", TestBugfix063);
             }
             catch (Exception ex)
             {

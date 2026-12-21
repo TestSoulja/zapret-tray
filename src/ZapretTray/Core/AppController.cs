@@ -1062,6 +1062,43 @@ namespace ZapretTray.Core
             return sb.ToString();
         }
 
+        private static string DescribeSnapshotProcesses(BypassSnapshot snapshot)
+        {
+            if (snapshot == null || snapshot.Processes == null || snapshot.Processes.Count == 0) return "процессов нет";
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < snapshot.Processes.Count; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                BypassProcessInfo p = snapshot.Processes[i];
+                if (p != null)
+                    sb.Append(p.Name ?? "").Append(" PID ").Append(p.Pid).Append(" @ ")
+                      .Append(p.StartTimeUtc.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>0.6.3: причина, по которой active.json сбрасывается (пишется в app.log).</summary>
+        private string DescribeActiveDropReason()
+        {
+            if (_snapshot == null) return "нет снимка процессов";
+            if (_active == null) return "файл active.json есть, но не прочитан";
+            if (_snapshot.Kind != BypassKind.RunningManual)
+            {
+                if (_snapshot.Kind == BypassKind.NotRunning) return "процесс winws/winws2 не найден";
+                if (_snapshot.Kind == BypassKind.Conflict) return "несколько процессов winws/winws2";
+                if (_snapshot.Kind == BypassKind.ServiceManaged) return "процессом управляет служба";
+                return "состояние bypass: " + _snapshot.Kind;
+            }
+            if (_snapshot.Processes == null || _snapshot.Processes.Count != 1)
+                return "процессов winws/winws2: " + (_snapshot.Processes == null ? 0 : _snapshot.Processes.Count);
+            if (!ActiveRunStore.Matches(_active, _snapshot.Processes))
+                return "не совпадает с живым процессом (в active.json: " + DescribeActiveProcesses(_active) +
+                    "; сейчас: " + DescribeSnapshotProcesses(_snapshot) + ")";
+            if (FlowsealConfigs.FindIgnoreCase(_configs, _active.Config) == null)
+                return "конфиг «" + (_active.Config ?? "") + "» не найден в папке Flowseal";
+            return "не подходит";
+        }
+
         private void RefreshActiveMatching()
         {
             bool eligible = _snapshot != null && _snapshot.Kind == BypassKind.RunningManual
@@ -1073,7 +1110,10 @@ namespace ZapretTray.Core
 
             if (_active != null || _previousActiveFileExists || File.Exists(_activeStore.FilePath))
             {
+                // 0.6.3: раньше active.json удалялся молча — теперь причина остаётся в app.log.
+                string reason = DescribeActiveDropReason();
                 _activeStore.Clear();
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.ActiveClearedLogFormat, reason));
             }
             _active = null;
             _previousActiveFileExists = false;
@@ -1706,8 +1746,7 @@ namespace ZapretTray.Core
             bool conflictOrService = _snapshot.Kind == BypassKind.Conflict || _snapshot.Kind == BypassKind.ServiceManaged;
             OperationOutcome outcome = OutcomeBuilder.BuildLaunch(result, config, pidChanged, claimed,
                 _snapshot.Processes.Count, conflictOrService, activeSaveError);
-            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.EngineResultLogFormat,
-                "запуск ALT", result.Started, result.Started ? result.ExitCode.ToString() : "нет", _snapshot.Processes.Count, result.LogPath ?? ""));
+            LogFiles.AppendAppLog(LogDirectory, FormatEngineResultLog("запуск ALT", result, _snapshot.Processes.Count));
             if (result.Started && (result.ExitCode == 0 || result.ExitCode == 2) && ShouldAutoProbeAfterLaunch()) RequestAutoProbe();
             RaiseCompleted(outcome);
         }
@@ -1867,9 +1906,7 @@ namespace ZapretTray.Core
             RebuildState();
 
             OperationOutcome outcome = OutcomeBuilder.BuildRemove(result, _hosts != null && _hosts.HasBlock);
-            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.EngineResultLogFormat,
-                "удаление пинов", result.Started, result.Started ? result.ExitCode.ToString() : "нет", _snapshot.Processes.Count,
-                result.LogPath ?? ""));
+            LogFiles.AppendAppLog(LogDirectory, FormatEngineResultLog("удаление пинов", result, _snapshot.Processes.Count));
             RaiseCompleted(outcome);
         }
 
@@ -2217,9 +2254,7 @@ namespace ZapretTray.Core
             EndBusy();
             RebuildState();
 
-            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.EngineResultLogFormat,
-                "автоподбор", result.Started, result.Started ? result.ExitCode.ToString() : "нет",
-                _snapshot.Processes.Count, result.LogPath ?? ""));
+            LogFiles.AppendAppLog(LogDirectory, FormatEngineResultLog("автоподбор", result, _snapshot.Processes.Count));
             if (configClaimed && !string.IsNullOrEmpty(winner))
                 LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.ConfigSelectedLogFormat, winner));
             if (requestAutoProbe) RequestAutoProbe();
@@ -2288,7 +2323,8 @@ namespace ZapretTray.Core
                                 return handler != null && handler(purpose);
                             });
                         },
-                        delegate (BypassSnapshot snapshot) { return KnownManualConfigFor(snapshot, dir); });
+                        delegate (BypassSnapshot snapshot) { return KnownManualConfigFor(snapshot, dir); },
+                        delegate (BypassSnapshot snapshot) { return ResolveKnownLiveConfig(snapshot, dir, selected); });
                 }
                 catch (Exception ex)
                 {
@@ -2301,13 +2337,113 @@ namespace ZapretTray.Core
             return true;
         }
 
+        private static string DescribeActiveProcesses(ActiveRun run)
+        {
+            if (run == null || run.Processes == null || run.Processes.Count == 0) return "нет процессов";
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < run.Processes.Count; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                ActiveProcessInfo p = run.Processes[i];
+                if (p != null)
+                    sb.Append(p.Name ?? "").Append(" PID ").Append(p.Pid).Append(" @ ")
+                      .Append(p.StartTimeUtc.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// 0.6.3: определить конфиг живого одиночного ручного bypass: active.json (PID+время старта),
+        /// иначе last-config.txt, иначе выбранный ALT. Detail объясняет, почему active.json не совпал.
+        /// </summary>
+        private KnownLiveConfig ResolveKnownLiveConfig(BypassSnapshot snapshot, string dir, string selectedConfig)
+        {
+            KnownLiveConfig info = new KnownLiveConfig();
+            if (snapshot == null || snapshot.Kind != BypassKind.RunningManual
+                || snapshot.Processes == null || snapshot.Processes.Count != 1)
+            {
+                info.Detail = "живой одиночный ручной bypass не найден";
+                return info;
+            }
+            BypassProcessInfo proc = snapshot.Processes[0];
+            List<string> configs = FlowsealConfigs.List(dir ?? "");
+            if (configs.Count == 0 && _configs != null && _configs.Count > 0) configs = new List<string>(_configs);
+            ActiveRun active = _active;
+            string why;
+            if (active == null)
+            {
+                why = "active.json отсутствует";
+            }
+            else if (ActiveRunStore.Matches(active, snapshot.Processes))
+            {
+                string activeConfig = FlowsealConfigs.FindIgnoreCase(configs, active.Config);
+                if (activeConfig != null)
+                {
+                    info.Config = activeConfig;
+                    info.Source = "active.json";
+                    info.Detail = "active.json совпадает с живым процессом";
+                    return info;
+                }
+                why = "в active.json конфиг «" + (active.Config ?? "") + "» не найден в папке Flowseal";
+            }
+            else
+            {
+                why = "active.json не совпадает с живым процессом (в active.json: " + DescribeActiveProcesses(active) +
+                    "; сейчас: " + (proc.Name ?? "") + " PID " + proc.Pid + " @ " +
+                    proc.StartTimeUtc.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture) + ")";
+            }
+            string last = FlowsealConfigs.FindIgnoreCase(configs, FlowsealConfigs.ReadLastChoice(_localAppData));
+            if (last != null)
+            {
+                info.Config = last;
+                info.Source = "last-config";
+                info.Detail = why + "; конфиг определён по last-config.txt";
+                return info;
+            }
+            string selected = FlowsealConfigs.FindIgnoreCase(configs, (selectedConfig ?? "").Trim());
+            if (selected == null) selected = FlowsealConfigs.FindIgnoreCase(configs, (_selectedConfig ?? "").Trim());
+            if (selected != null)
+            {
+                info.Config = selected;
+                info.Source = "settings";
+                info.Detail = why + "; конфиг определён по выбранному ALT";
+                return info;
+            }
+            info.Detail = why + "; конфиг не определён";
+            return info;
+        }
+
         private string KnownManualConfigFor(BypassSnapshot snapshot, string dir)
         {
+            return ResolveKnownLiveConfig(snapshot, dir, _selectedConfig).Config;
+        }
+
+        /// <summary>0.6.3: совпадает ли active.json с текущим живым процессом и конфигом.</summary>
+        private bool ActiveMatchesLive(string config)
+        {
+            if (_snapshot == null || _snapshot.Kind != BypassKind.RunningManual || _snapshot.Processes == null
+                || _snapshot.Processes.Count != 1) return false;
             ActiveRun active = _active;
-            if (active == null || snapshot == null || !ActiveRunStore.Matches(active, snapshot.Processes)) return "";
-            if (string.IsNullOrEmpty(active.Config)) return "";
-            List<string> configs = FlowsealConfigs.List(dir);
-            return FlowsealConfigs.FindIgnoreCase(configs, active.Config) ?? "";
+            if (active == null || !ActiveRunStore.Matches(active, _snapshot.Processes)) return false;
+            return !string.IsNullOrEmpty(config)
+                && string.Equals(active.Config ?? "", config, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>0.6.3: строка app.log о запуске движка; при старт=False добавляет причину (LaunchError).</summary>
+        private static string FormatEngineResultLog(string purpose, EngineRunResult result, int processCount)
+        {
+            bool started = result != null && result.Started;
+            string logPath = result != null ? (result.LogPath ?? "") : "";
+            string line = string.Format(Strings.EngineResultLogFormat, purpose, started,
+                started ? result.ExitCode.ToString() : "нет", processCount, logPath);
+            if (!started)
+            {
+                string error = result == null ? "" : (result.LaunchError ?? "").Trim();
+                if (error.Length == 0) error = Strings.EngineLaunchErrorUnknown;
+                error = error.Replace("\r", " ").Replace("\n", " ");
+                line += string.Format(Strings.EngineResultErrorLogSuffixFormat, error);
+            }
+            return line;
         }
 
         private bool SaveActiveRun(string found, string source)
@@ -2378,7 +2514,21 @@ namespace ZapretTray.Core
                 && _snapshot != null && _snapshot.Kind == BypassKind.RunningManual && _snapshot.Processes.Count == 1)
             {
                 string found = FlowsealConfigs.FindIgnoreCase(_configs, claimConfig);
-                if (found != null) claimed = SaveActiveRun(found, flow.AutoSelectRan ? "auto" : "manual");
+                if (found != null)
+                {
+                    if (!flow.Launched && ActiveMatchesLive(found))
+                    {
+                        // 0.6.3: процесс уже работал, совпадающий active.json уже есть — не перезаписываем.
+                        claimed = true;
+                        LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.ActiveAlreadyMatchesLogFormat, found));
+                    }
+                    else
+                    {
+                        claimed = SaveActiveRun(found, flow.AutoSelectRan ? "auto" : "manual");
+                        if (claimed && !flow.Launched)
+                            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.ActiveRestoredFromLiveLogFormat, found));
+                    }
+                }
             }
             if (!claimed) RefreshActiveMatching();
             RecordLaunchedBypassAndHide(flow.Launched && flow.LeftLive);
@@ -2391,10 +2541,14 @@ namespace ZapretTray.Core
                 EnsureLastEngineInfo(kind, display, flow.EngineResult);
                 // И LaunchAlt, и автоподбор при старте — это свежий запуск движка (без «нет данных о запуске»).
                 _lastLaunch = _lastEngine;
-                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.EngineResultLogFormat,
-                    flow.AutoSelectRan ? "автоподбор" : "запуск ALT", flow.EngineResult.Started,
-                    flow.EngineResult.Started ? flow.EngineResult.ExitCode.ToString() : "нет",
-                    _snapshot.Processes.Count, flow.EngineResult.LogPath ?? ""));
+                LogFiles.AppendAppLog(LogDirectory, FormatEngineResultLog(
+                    flow.AutoSelectRan ? "автоподбор" : "запуск ALT", flow.EngineResult, _snapshot.Processes.Count));
+            }
+            else if (flow.EngineResult != null)
+            {
+                // 0.6.3: движок вызывался, но запуск не подтверждён — причина (LaunchError) в app.log.
+                LogFiles.AppendAppLog(LogDirectory, FormatEngineResultLog(
+                    flow.AutoSelectRan ? "автоподбор" : "запуск ALT", flow.EngineResult, _snapshot.Processes.Count));
             }
             if (flow.Probe != null)
             {
@@ -2986,11 +3140,11 @@ namespace ZapretTray.Core
             callbacks.EngineLine = delegate (string line) { _lastEngineLine = line ?? ""; };
             callbacks.GetKnownManualConfig = delegate (BypassSnapshot snapshot)
             {
-                ActiveRun active = _active;
-                if (active == null || snapshot == null || !ActiveRunStore.Matches(active, snapshot.Processes)) return "";
-                if (string.IsNullOrEmpty(active.Config)) return "";
-                List<string> configs = FlowsealConfigs.List(dir);
-                return FlowsealConfigs.FindIgnoreCase(configs, active.Config) ?? "";
+                return ResolveKnownLiveConfig(snapshot, dir, selected).Config;
+            };
+            callbacks.ResolveKnownLiveConfig = delegate (BypassSnapshot snapshot)
+            {
+                return ResolveKnownLiveConfig(snapshot, dir, selected);
             };
             callbacks.ResolveSelectedConfig = delegate
             {
@@ -3076,8 +3230,18 @@ namespace ZapretTray.Core
                         || (result.StartupOutcome == StartupFlowOutcome.AutoSelectFailed && result.StartupLaunched);
                     if (result.StartupLeftLive && !string.IsNullOrEmpty(result.StartupConfig))
                     {
-                        ClaimActiveFromChain(result.StartupConfig, startupAuto ? "auto" : "manual",
-                            result.StartupEngineResult, startupAuto);
+                        if (result.StartupLaunched && result.StartupEngineResult != null)
+                        {
+                            ClaimActiveFromChain(result.StartupConfig, startupAuto ? "auto" : "manual",
+                                result.StartupEngineResult, startupAuto);
+                        }
+                        else
+                        {
+                            // 0.6.3: процесс уже работал до цепочки — движок не запускался.
+                            // Не пишем ложный «старт=False», не показываем ошибку и не перезаписываем
+                            // совпадающий active.json (причина инцидента 21.12.2026 16:04:55).
+                            EnsureActiveFromLiveChain(result.StartupConfig, startupAuto ? "auto" : "manual");
+                        }
                     }
                     _flowNotice = result.StartupNotice ?? "";
                 }
@@ -3209,6 +3373,25 @@ namespace ZapretTray.Core
             if (handedOff) RaiseHandoffRequested();
         }
 
+        /// <summary>
+        /// 0.6.3: цепочка оставила уже работавший процесс без запуска движка — подтвердить active.json
+        /// без записи о запуске движка и без перезаписи совпадающего файла.
+        /// </summary>
+        private void EnsureActiveFromLiveChain(string config, string source)
+        {
+            if (_snapshot == null || _snapshot.Kind != BypassKind.RunningManual || _snapshot.Processes.Count != 1) return;
+            List<string> configs = FlowsealConfigs.List(_settings == null ? "" : _settings.ZapretDir);
+            string found = FlowsealConfigs.FindIgnoreCase(configs, config);
+            if (found == null) return;
+            if (ActiveMatchesLive(found))
+            {
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.ActiveAlreadyMatchesLogFormat, found));
+                return;
+            }
+            if (SaveActiveRun(found, source))
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.ActiveRestoredFromLiveLogFormat, found));
+        }
+
         private void ClaimActiveFromChain(string config, string source, EngineRunResult engineResult, bool fromAuto)
         {
             if (_snapshot == null || _snapshot.Kind != BypassKind.RunningManual || _snapshot.Processes.Count != 1) return;
@@ -3250,9 +3433,8 @@ namespace ZapretTray.Core
             info.LaunchError = engineResult != null ? (engineResult.LaunchError ?? "") : "";
             _lastEngine = info;
             if (!fromAuto) _lastLaunch = info;
-            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.EngineResultLogFormat,
-                fromAuto ? "автоподбор" : "запуск ALT", info.Started,
-                info.Started ? info.ExitCode.ToString() : "нет", _snapshot.Processes.Count, info.LogPath));
+            LogFiles.AppendAppLog(LogDirectory, FormatEngineResultLog(
+                fromAuto ? "автоподбор" : "запуск ALT", engineResult, _snapshot.Processes.Count));
         }
 
         private void EnsureLastEngineInfo(OperationKind kind, string displayName, EngineRunResult result)

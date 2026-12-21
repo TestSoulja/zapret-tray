@@ -266,6 +266,9 @@ namespace ZapretTray
         public const string SettingsSaveErrorFormat = "Не удалось сохранить settings.json: {0}";
         public const string LaunchActiveSaveFailedMessage = "Bypass запущен, но не удалось сохранить active.json ({0}), поэтому конфиг не подтверждён.\n\nЛог: {1}";
         public const string EngineResultLogFormat = "Движок: {0}; старт={1}; код={2}; процессов winws={3}; лог={4}";
+        // 0.6.3: при старт=False причина запуска (LaunchError) пишется в app.log.
+        public const string EngineResultErrorLogSuffixFormat = "; ошибка={0}";
+        public const string EngineLaunchErrorUnknown = "причина не указана";
         public const string StopResultLogFormat = "Остановка: {0}; завершено={1}; осталось={2}; служба={3}; ошибка={4}";
         public const string DiscordResultLogFormat = "Discord: запущены=[{0}]; перезапущены=[{1}]; нет Update.exe=[{2}]; ошибок={3}";
 
@@ -762,6 +765,20 @@ namespace ZapretTray
         public const string StartupDiscordConfigChoiceFormat = "ALT {0}";
         public const string ChainPinnedAlreadyRunningFormat = "закреплённый ALT {0} уже работает — проверен";
         public const string ChainSavedAlreadyRunningFormat = "сохранённый ALT {0} уже работает — проверен";
+
+        // ======================= 0.6.3: живой сохранённый ALT, причины решений =======================
+        public const string StartupFlowLogLiveFoundFormat = "найден живой bypass {0} (PID {1}); конфиг: {2}";
+        public const string StartupFlowLogNoLiveFormat = "живой bypass winws/winws2 не найден ({0})";
+        public const string StartupFlowLogLiveMatchedFormat = "живой процесс {0} (PID {1}) совпал с ALT {2} (источник: {3}) — сначала проверка Discord и YouTube без перезапуска";
+        public const string StartupFlowLogLiveProbeFailedRestartFormat = "живой процесс {0} (PID {1}) совпал с ALT {2}, но проверка не OK ({3}) — перезапуск через движок";
+        public const string StartupFlowLogLiveProbeFailedAutoFormat = "живой процесс {0} (PID {1}) совпал с ALT {2}, но проверка не OK ({3}) — автоподбор перезапустит bypass через движок";
+        public const string StartupYoutubeNotOkReason = "YouTube не отвечает";
+        public const string ActiveClearedLogFormat = "active.json сброшен: {0}";
+        public const string StartupFlowLogLiveMismatchRunningFormat = "живой процесс {0} (PID {1}) не совпал с ALT {2}: работает ALT {3} (источник: {4}) — перезапуск через движок";
+        public const string StartupFlowLogLiveMismatchUnknownFormat = "живой процесс {0} (PID {1}) не совпал с ALT {2}: {3} — перезапуск через движок";
+        public const string StartupFlowLogNoLiveRestartFormat = "живой процесс не найден ({1}) — запуск ALT {0} через движок";
+        public const string ActiveAlreadyMatchesLogFormat = "active.json уже соответствует живому запуску ALT {0} — оставлен без изменений";
+        public const string ActiveRestoredFromLiveLogFormat = "active.json восстановлен для живого ALT {0} — движок не запускался";
 
         // ======================= 0.5.0: ручная фиксация ALT (pin) =======================
         public const string MenuPinAltFormat = "Закрепить ALT «{0}»";

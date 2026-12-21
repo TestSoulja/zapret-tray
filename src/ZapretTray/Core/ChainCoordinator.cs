@@ -34,6 +34,8 @@ namespace ZapretTray.Core
         public Action<int> StepStarted { get; set; }
         public Action<string> EngineLine { get; set; }
         public Func<BypassSnapshot, string> GetKnownManualConfig { get; set; }
+        // 0.6.3: подробное сопоставление живого bypass (active.json → last-config → выбранный ALT).
+        public Func<BypassSnapshot, KnownLiveConfig> ResolveKnownLiveConfig { get; set; }
         public Func<string> ResolveSelectedConfig { get; set; }
     }
 
@@ -277,7 +279,7 @@ namespace ZapretTray.Core
                     delegate { return _monitor.GetBypassSnapshot(true); },
                     delegate { return _monitor.GetNetworkStatus(true); },
                     _localAppData, _logDirectory, dir, callbacks.EngineLine, null, isCancelled, _utcNow);
-                sr = flow.Run(request, callbacks.ConfirmStartupDiscord, callbacks.GetKnownManualConfig);
+                sr = flow.Run(request, callbacks.ConfirmStartupDiscord, callbacks.GetKnownManualConfig, callbacks.ResolveKnownLiveConfig);
             }
             catch (Exception ex)
             {
