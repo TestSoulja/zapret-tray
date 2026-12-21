@@ -23,13 +23,13 @@ namespace ZapretTray.Tests
             string readme = File.ReadAllText(Path.Combine(_root, "README.md"), Encoding.UTF8);
 
             // ---------- Версия 0.6.8.
-            Eq("068 app version", "1.1.0", AppInfo.Version);
+            Eq("068 app version", "1.2.0", AppInfo.Version);
             string manifest = File.ReadAllText(Path.Combine(appDir, "app.manifest"), Encoding.UTF8);
             string program = File.ReadAllText(Path.Combine(appDir, "Program.cs"), Encoding.UTF8);
-            Check("068 manifest version", manifest.Contains("version=\"1.1.0.0\""));
-            Check("068 program version", program.Contains("AssemblyVersion(\"1.1.0.0\")") &&
-                program.Contains("AssemblyFileVersion(\"1.1.0.0\")") &&
-                program.Contains("AssemblyInformationalVersion(\"1.1.0\")"), program);
+            Check("068 manifest version", manifest.Contains("version=\"1.2.0.0\""));
+            Check("068 program version", program.Contains("AssemblyVersion(\"1.2.0.0\")") &&
+                program.Contains("AssemblyFileVersion(\"1.2.0.0\")") &&
+                program.Contains("AssemblyInformationalVersion(\"1.2.0\")"), program);
 
             // ---------- Арт прежний: чистый 5-тоновый ASCII-енот 0.6.6/0.6.7 (64x30, ' .+%@').
             bool dimsOk = art.Length == 30;
@@ -168,21 +168,24 @@ namespace ZapretTray.Tests
                 blockHash == "640BC70EF721F34B1CBCDB3A48BA5F58C22B81B4CDD2B9D7C702AA73D45F30B9",
                 "rects=" + rectLines.Count + " sha=" + blockHash);
 
-            // ---------- README: без лого-картинки, первая картинка — overview-схема, версия 0.6.8.
+            // ---------- README (компактный с 1.2.0) и docs/: без лого-картинки, свежий скриншот, версия, честные пометки 0.6.8.
+            string featuresDoc = File.ReadAllText(Path.Combine(docsDir, "features.md"), Encoding.UTF8);
+            string checklistsDoc = File.ReadAllText(Path.Combine(docsDir, "checklists.md"), Encoding.UTF8);
+            string screenshotsDoc = File.ReadAllText(Path.Combine(docsDir, "screenshots.md"), Encoding.UTF8);
             Check("068 readme starts with heading", readme.StartsWith("# Zapret Tray\n", StringComparison.Ordinal));
             Match firstImg = Regex.Match(readme, @"!\[[^\]]*\]\(([^)]+)\)");
-            Check("068 readme first image is overview schema", firstImg.Success && firstImg.Groups[1].Value == "docs/zapret-tray-overview.svg",
+            Check("068 readme first image is fresh 1.1.0 window screenshot", firstImg.Success && firstImg.Groups[1].Value == "docs/screenshots/status-green-110.png",
                 firstImg.Success ? firstImg.Groups[1].Value : "no image");
             Check("068 readme no logo image", !Regex.IsMatch(readme, "<img[^>]*docs/zapret-tray-logo\\.svg[^>]*>", RegexOptions.IgnoreCase) &&
                 !Regex.IsMatch(readme, @"!\[[^\]]*\]\([^)]*zapret-tray-logo\.svg\)", RegexOptions.IgnoreCase) &&
                 !readme.Contains("[логотип](docs/zapret-tray-logo.svg)"));
-            Check("068 readme version 100", readme.Contains("**Статус:** 1.1.0") && readme.Contains("Ручной чек-лист 1.1.0") &&
-                readme.Contains("версия 1.1.0") && readme.Contains("(0.6.5–1.1.0)"));
-            int ssStart = readme.IndexOf("## Скриншоты", StringComparison.Ordinal);
-            int ssEnd = readme.IndexOf("## Ручной чек-лист", StringComparison.Ordinal);
-            string ss = ssStart >= 0 && ssEnd > ssStart ? readme.Substring(ssStart, ssEnd - ssStart) : "";
+            Check("068 readme version 100", readme.Contains("**1.1.0**") && readme.Contains("e27918f") &&
+                featuresDoc.Contains("**Статус:** 1.2.0") && featuresDoc.Contains("версия 1.2.0") &&
+                checklistsDoc.Contains("Ручной чек-лист 1.2.0") && checklistsDoc.Contains("Ручной чек-лист 1.1.0") &&
+                featuresDoc.Contains("цвет енота"));
+            string ss = screenshotsDoc;
             Check("068 readme screenshots section only 068", ss.Length > 500 && ss.Contains("0.6.8") && ss.Contains("39") &&
-                ss.Contains("about-100.png") && ss.Contains("about-150.png") &&
+                ss.Contains("about-100.png") && ss.Contains("about-150.png") && ss.Contains("status-green-110.png") &&
                 !ss.Contains("0.6.2") && !ss.Contains("0.6.5") && !ss.Contains("0.6.6") && !ss.Contains("0.6.7") &&
                 !ss.Contains("прежн") && !ss.Contains("щит"));
             Check("068 readme no experimental art wording", !readme.Contains("clean-even") && !readme.Contains("зверин") &&
@@ -328,11 +331,15 @@ namespace ZapretTray.Tests
             string[] expectedNames = new string[expectedHashes.Count];
             expectedHashes.Keys.CopyTo(expectedNames, 0);
             Array.Sort(expectedNames);
-            bool sameSet = pngNames.Length == expectedNames.Length;
+            string[] allNames = new string[expectedNames.Length + 1];
+            Array.Copy(expectedNames, allNames, expectedNames.Length);
+            allNames[expectedNames.Length] = "status-green-110.png";
+            Array.Sort(allNames);
+            bool sameSet = pngNames.Length == allNames.Length;
             if (sameSet)
                 for (int i = 0; i < pngNames.Length; i++)
-                    if (pngNames[i] != expectedNames[i]) sameSet = false;
-            Check("068 screenshots exactly 39 expected files", sameSet, "count=" + pngNames.Length);
+                    if (pngNames[i] != allNames[i]) sameSet = false;
+            Check("068 screenshots exactly 40 expected files", sameSet, "count=" + pngNames.Length);
             string badShots = "";
             int matchedShots = 0;
             foreach (KeyValuePair<string, string> kv in expectedHashes)
@@ -344,6 +351,25 @@ namespace ZapretTray.Tests
                 else badShots += kv.Key + ":mismatch;";
             }
             Check("068 all 39 screenshots match 0.6.8 hashes", matchedShots == 39, "matched=" + matchedShots + " bad=" + badShots);
+            string freshShot = Path.Combine(shotsDir, "status-green-110.png");
+            bool freshOk = File.Exists(freshShot) &&
+                Sha256Hex(File.ReadAllBytes(freshShot)) == "AB56141A5323856E78E2578E74A2F50D75A00CD76D8AEEA5CDCFA528A8639823";
+            if (freshOk)
+            {
+                using (Bitmap bmp = new Bitmap(freshShot))
+                {
+                    if (bmp.Width != 796 || bmp.Height != 1482) freshOk = false;
+                    int green = 0;
+                    for (int yy = 0; yy < Math.Min(bmp.Height, 48); yy++)
+                        for (int xx = 0; xx < Math.Min(bmp.Width, 72); xx++)
+                        {
+                            Color c = bmp.GetPixel(xx, yy);
+                            if (c.G > c.R + 18 && c.G > c.B + 4 && c.G > 50) green++;
+                        }
+                    if (green == 0) freshOk = false;
+                }
+            }
+            Check("120 fresh 1.1.0 window screenshot recorded", freshOk, freshShot);
 
             int greenIcons = 0, windowShots = 0;
             string noGreen = "";

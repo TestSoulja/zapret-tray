@@ -33,6 +33,9 @@ namespace ZapretTray.Tests
             string[] art = RaccoonArt.AsciiArtLines;
             string docsDir = Path.Combine(_root, "docs");
             string readme = File.ReadAllText(Path.Combine(_root, "README.md"), Encoding.UTF8);
+            string featuresDoc = File.ReadAllText(Path.Combine(docsDir, "features.md"), Encoding.UTF8);
+            string checklistsDoc = File.ReadAllText(Path.Combine(docsDir, "checklists.md"), Encoding.UTF8);
+            string screenshotsDoc = File.ReadAllText(Path.Combine(docsDir, "screenshots.md"), Encoding.UTF8);
 
             // ---------- Чистый 5-тоновый арт (64x30, символы ' .+%@').
             bool dimsOk = art.Length == 30;
@@ -127,12 +130,12 @@ namespace ZapretTray.Tests
                 if (wm.Success) int.TryParse(wm.Groups[1].Value, out imgW);
             }
             Check("066 readme logo removed 068", !logoImg.Success && readme.Contains("docs/zapret-tray-overview.svg"), logoImg.Value + " w=" + imgW);
-            Check("066 readme version 100", readme.Contains("**Статус:** 1.1.0") && readme.Contains("Ручной чек-лист 1.1.0") &&
-                readme.Contains("версия 1.1.0"));
-            int ssStart = readme.IndexOf("## Скриншоты", StringComparison.Ordinal);
-            int ssEnd = readme.IndexOf("## Ручной чек-лист", StringComparison.Ordinal);
-            string ss = ssStart >= 0 && ssEnd > ssStart ? readme.Substring(ssStart, ssEnd - ssStart) : "";
+            Check("066 readme version 100", readme.Contains("**1.1.0**") && readme.Contains("e27918f") &&
+                featuresDoc.Contains("**Статус:** 1.2.0") && featuresDoc.Contains("версия 1.2.0") &&
+                checklistsDoc.Contains("Ручной чек-лист 1.2.0") && checklistsDoc.Contains("Ручной чек-лист 1.1.0"));
+            string ss = screenshotsDoc;
             Check("066 readme screenshots section current", ss.Length > 500 && ss.Contains("0.6.8") && ss.Contains("39") &&
+                ss.Contains("status-green-110.png") &&
                 !ss.Contains("0.6.2") && !ss.Contains("0.6.5") && !ss.Contains("0.6.6") && !ss.Contains("0.6.7") && !ss.Contains("прежн") && !ss.Contains("щит"));
             Check("066 readme old icon wording removed", !readme.Contains("щит с молнией") &&
                 !readme.Contains("прежняя иконка") && !readme.Contains("старая иконка"));
@@ -148,7 +151,7 @@ namespace ZapretTray.Tests
                 "dialog-pinned-change-100.png", "dialog-self-update-100.png", "dialog-self-update-150.png",
                 "first-run-100.png", "first-run-150.png", "status-autostart-off-100.png", "status-autostart-off-150.png",
                 "status-autostart-on-100.png", "status-autostart-on-150.png", "status-blue-100.png", "status-doh-green-100.png",
-                "status-gray-100.png", "status-green-100.png", "status-green-125.png", "status-green-150.png",
+                "status-gray-100.png", "status-green-100.png", "status-green-110.png", "status-green-125.png", "status-green-150.png",
                 "status-pinned-100.png", "status-red-discord-100.png", "status-red-off-100.png", "status-vpn-warning-100.png",
                 "status-vpn-warning-150.png", "status-yellow-youtube-100.png", "status-yellow-youtube-150.png",
                 "tray-icons-100.png"
@@ -163,12 +166,12 @@ namespace ZapretTray.Tests
             if (sameSet)
                 for (int i = 0; i < pngNames.Length; i++)
                     if (pngNames[i] != sortedExpected[i]) sameSet = false;
-            Check("066 screenshots exactly 39 expected files", sameSet, "count=" + pngNames.Length);
+            Check("066 screenshots exactly 40 expected files", sameSet, "count=" + pngNames.Length);
             bool allReferenced = true;
             string notRef = "";
             for (int i = 0; i < expected.Length; i++)
-                if (!readme.Contains(expected[i])) { allReferenced = false; notRef += expected[i] + ";"; }
-            Check("066 readme references all 39 screenshots", allReferenced, notRef);
+                if (!screenshotsDoc.Contains(expected[i])) { allReferenced = false; notRef += expected[i] + ";"; }
+            Check("066 docs/screenshots.md references all 40 screenshots", allReferenced, notRef);
 
             int greenIcons = 0, windowShots = 0;
             string noGreen = "";
@@ -192,7 +195,7 @@ namespace ZapretTray.Tests
                     if (hasGreen) greenIcons++; else noGreen += name + ";";
                 }
             }
-            Check("066 all window screenshots have green ascii title icon", windowShots == 37 && greenIcons == windowShots,
+            Check("066 all window screenshots have green ascii title icon", windowShots == 38 && greenIcons == windowShots,
                 "green=" + greenIcons + "/" + windowShots + " no=" + noGreen);
 
             using (Bitmap sheet = new Bitmap(Path.Combine(shotsDir, "tray-icons-100.png")))

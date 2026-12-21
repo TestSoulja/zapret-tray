@@ -93,6 +93,24 @@ namespace ZapretTray.UI
             }
         }
 
+        /// <summary>1.2.0: выбор файла для сохранения диагностики поверх активного окна.</summary>
+        public static DialogResult ShowSaveFile(SaveFileDialog dialog, IWin32Window owner)
+        {
+            if (dialog == null) return DialogResult.Cancel;
+            IWin32Window visibleOwner = VisibleOwner(owner);
+            if (visibleOwner != null) return dialog.ShowDialog(visibleOwner);
+            using (TopMostOwner top = new TopMostOwner())
+            {
+                top.Show();
+                top.Activate();
+                try { return dialog.ShowDialog(top); }
+                finally
+                {
+                    try { top.Close(); } catch (Exception) { }
+                }
+            }
+        }
+
         private static IWin32Window VisibleOwner(IWin32Window owner)
         {
             if (owner == null) return null;

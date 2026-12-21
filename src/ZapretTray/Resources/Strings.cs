@@ -901,5 +901,72 @@ namespace ZapretTray
         public const string HostsUpdateSuccessMessage = "Движок Flowseal обновил пины в hosts штатным механизмом. Резервную копию при изменении делает сам движок.";
         public const string HostsUpdateLogFormat = "Hosts: обновление штатным движком Flowseal; результат={0}";
         public const string DiscordWatchdogActionOffline = "уведомление не показано: сеть недоступна";
+
+        // ======================= 1.2.0: S10 — диагностика запуска (без действий и без сети) =======================
+        public const string DriverConflictWarningFormat = "! Конфликт драйверов: WinDivert (Flowseal) и VPN-драйвер {0}. Возможны обрывы обхода или синий экран; это только текстовое предупреждение — трей ничего не отключает и не меняет.";
+        public const string StartupReasonNoWinws2 = "нет bin\\winws2.exe в папке Flowseal";
+        public const string StartupHintNoWinws2 = "Проверьте папку Flowseal 2.0.0: файл bin\\winws2.exe отсутствует — антивирус/Defender/античит могли поместить его в карантин или распаковка неполная. Добавьте папку Flowseal (bin\\winws2.exe) и файлы WinDivert в исключения антивируса/Defender/античита и восстановите файл из карантина. Трей сам настройки антивируса не меняет.";
+        public const string StartupReasonNotAdmin = "нет прав администратора";
+        public const string StartupHintNotAdmin = "ZapretTray.exe запущен без прав администратора: движок, служба и запись hosts могут не сработать. Перезапустите трей от имени администратора (манифест requireAdministrator).";
+        public const string StartupReasonZoneBlocked = "bin\\winws2.exe заблокирован Windows (Zone.Identifier)";
+        public const string StartupHintZoneBlocked = "Файл bin\\winws2.exe скачан из интернета и помечен Zone.Identifier: откройте свойства файла → «Разблокировать» (или выполните Unblock-File) и повторите запуск. Если файл уже в карантине антивируса/Defender/античита — добавьте папку Flowseal (bin\\winws2.exe) и WinDivert в исключения и восстановите файл. Трей сам настройки антивируса не меняет.";
+        public const string StartupReasonUnresponsive = "процесс winws2 есть, но не отвечает";
+        public const string StartupHintUnresponsive = "Процесс winws2 запущен, но не отвечает (завис или заблокирован). Завершите его вручную в Диспетчере задач и запустите ALT заново; если повторяется — проверьте исключения антивируса/Defender/античита для папки Flowseal (bin\\winws2.exe) и WinDivert.";
+        public const string StartupReasonServiceInstalledNoProcess = "служба zapret установлена, процесса winws2 нет";
+        public const string StartupHintServiceInstalledNoProcess = "Служба zapret установлена, но процесса winws2 нет: служба запущена без процесса обхода или процесс завершился. Трей службу не запускает и не останавливает — проверьте её вручную (services.msc).";
+        public const string StartupHintServiceInstalledStoppedNoProcess = "Служба zapret установлена, но процесса winws2 нет: служба остановлена. Трей её не запускает и не останавливает — запустите службу вручную или удалите её, чтобы запускать ALT из трея.";
+        public const string StartupReasonServiceNotInstalled = "служба zapret не установлена";
+        public const string StartupHintServiceNotInstalled = "Служба zapret не установлена — это нормально, если обход запускается вручную из трея; процесс winws2 сейчас не запущен.";
+        public const string LaunchNotStartedHint = "Если процесс winws2 не стартует: проверьте исключения антивируса/Defender/античита — добавьте папку Flowseal (bin\\winws2.exe) и WinDivert; при метке Zone.Identifier у bin\\winws2.exe откройте свойства файла → «Разблокировать». Трей сам настройки антивируса не меняет.";
+        public const string LaunchPossibleCauseFormat = "\n\nВозможная причина: {0}\n{1}";
+        public const string LaunchStartupDiagLogFormat = "Диагностика запуска: {0}; подсказка: {1}";
+        public const string CheckBypassUnresponsiveFormat = "{0}, PID {1} — не отвечает";
+        public const string CheckBypassNotRunningNoWinws2 = "не запущен: нет bin\\winws2.exe";
+        public const string CheckBypassNotRunningNoAdmin = "не запущен: нет прав администратора";
+        public const string CheckBypassNotRunningZoneBlocked = "не запущен: bin\\winws2.exe заблокирован (Zone.Identifier)";
+        public const string CheckBypassNotRunningServiceStopped = "не запущен: служба zapret установлена, процесса winws2 нет";
+        public const string CheckServiceNotInstalledHint = "Служба zapret не установлена — это нормально, если обход запускается вручную из трея.";
+        public const string CheckServiceInstalledNoProcessHint = "Служба zapret установлена, но процесса winws2 нет: служба остановлена или не запущена. Трей службу не запускает и не останавливает.";
+        public const string LabelStartupDiagnostics = "Диагностика запуска";
+
+        // ======================= 1.2.0: S03 — устаревший блок hosts и причина неудачи обновления =======================
+        public const string HostsStaleShortFormat = "блок hosts устарел: IP {0} не отвечает — обновите hosts кнопкой „Обновить hosts Flowseal“";
+        public const string HostsStaleHint = "Блок hosts устарел: IP из блока discord-media-pin не отвечает по HTTPS/TCP 443 к media.discordapp.net. Трей сам блок не меняет — нажмите «Обновить hosts Flowseal», чтобы штатный движок Flowseal обновил пины.";
+        public const string RemarkHostsStaleFormat = "Блок hosts устарел: IP {0} не отвечает для {1} — обновите hosts кнопкой «Обновить hosts Flowseal».";
+        public const string HostsStaleLogFormat = "Hosts: блок устарел — IP {0} не отвечает для {1} ({2}); предложено «Обновить hosts Flowseal».";
+        public const string HostsFreshLogFormat = "Hosts: блок отвечает — IP {0} для {1}; предупреждение об устаревании снято.";
+        public const string HostsUpdateFailedVpnFormat = "\n\nПричина неудачи: VPN/TUN ({0}) несёт маршрут по умолчанию — движок Flowseal не обновляет hosts при VPN (код 3). Выключите VPN или настройте его только на отдельные приложения и повторите.";
+        public const string HostsUpdateFailedRightsFormat = "\n\nПричина неудачи: права/доступ — скрипт движка завершился с кодом 1 (нет прав администратора, ошибка записи hosts или аргументов). Проверьте права и лог.";
+        public const string HostsUpdateFailedVpnRightsSuffixFormat = "\nVPN/TUN: {0} — проверьте маршрут по умолчанию.";
+        public const string HostsUpdateFailedScriptFormat = "\n\nПричина неудачи: скрипт движка не запустился или не выполнился: {0}";
+        public const string HostsUpdateFailedCodeFormat = "\n\nПричина неудачи: скрипт движка завершился с кодом {0}.";
+        public const string HostsUpdateFailedReasonVpnLogFormat = "Hosts: причина неудачи обновления — VPN/TUN ({0}) несёт маршрут по умолчанию (код 3)";
+        public const string HostsUpdateFailedReasonRightsLogFormat = "Hosts: причина неудачи обновления — права/доступ (код 1)";
+        public const string HostsUpdateFailedReasonScriptLogFormat = "Hosts: причина неудачи обновления — скрипт не запустился: {0}";
+        public const string HostsUpdateFailedReasonCodeLogFormat = "Hosts: причина неудачи обновления — скрипт завершился с кодом {0}";
+
+        // ======================= 1.2.0: S14 — экспорт диагностики =======================
+        public const string MenuSaveDiagnostics = "Сохранить диагностику";
+        public const string MenuCopyDiagnostics = "Скопировать диагностику";
+        public const string ButtonSaveDiagnostics = "Сохранить диагностику";
+        public const string ButtonCopyDiagnostics = "Скопировать";
+        public const string AccessibleSaveDiagnostics = "Сохранить текстовую диагностику в файл (без сети)";
+        public const string AccessibleCopyDiagnostics = "Скопировать текстовую диагностику в буфер обмена (без сети)";
+        public const string HintSaveDiagnostics = "Соберёт текст диагностики (версии, окружение, hosts, сеть, настройки без секретов, последние пробы, хвост app.log) и предложит сохранить файл. Без сети, данные не меняются.";
+        public const string HintCopyDiagnostics = "Скопирует текст диагностики в буфер обмена. Без сети, данные не меняются.";
+        public const string DiagnosticsSaveDialogTitle = "Сохранить диагностику Zapret Tray";
+        public const string DiagnosticsFileFilter = "Текстовый файл (*.txt)|*.txt|Все файлы (*.*)|*.*";
+        public const string DiagnosticsSavedTitle = "Диагностика сохранена";
+        public const string DiagnosticsSavedFormat = "Файл диагностики сохранён:\n\n{0}";
+        public const string DiagnosticsSaveErrorTitle = "Не удалось сохранить диагностику";
+        public const string DiagnosticsSaveErrorFormat = "Не удалось записать файл: {0}";
+        public const string DiagnosticsCopiedTitle = "Диагностика скопирована";
+        public const string DiagnosticsCopiedBalloonFormat = "Текст диагностики ({0} символов) скопирован в буфер обмена. Сеть не использовалась.";
+        public const string DiagnosticsCopyErrorTitle = "Не удалось скопировать диагностику";
+        public const string DiagnosticsCopyErrorFormat = "Буфер обмена недоступен: {0}. Сохраните диагностику в файл кнопкой «Сохранить диагностику».";
+        public const string DiagnosticsDisclaimerYoutube = "YouTube: проверяются сайт (www.youtube.com), превью (i.ytimg.com) и видео-хост (redirector.googlevideo.com); воспроизведение видео, media-чанки и rtmps не проверяются — «тест зелёный» не гарантирует, что видео играет.";
+        public const string DiagnosticsDisclaimerVoice = "Голос Discord: проверяются только DNS discord.media и TCP-порты 2053, 2083, 2087, 2096, 8443; UDP и медиа-сессия не проверяются — «тест зелёный» не гарантирует, что звонок работает.";
+        public const string DiagnosticsDisclaimerHosts = "hosts: проверяются только блок discord-media-pin, проблемные записи вне блока и (при наличии сети) ответ IP блока по HTTPS/TCP 443 к media.discordapp.net.";
+        public const string DiagnosticsDisclaimerNetwork = "Сборка диагностики не делает сетевых запросов: используются уже сохранённые результаты последних проверок и чтение локальных файлов.";
     }
 }

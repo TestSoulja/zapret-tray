@@ -108,18 +108,21 @@ namespace ZapretTray.Tests
             Check("065 overview svg ascii tray raccoon", overview.Contains("иконка в трее") &&
                 overview.Contains("fill=\"#121821\"") && overview.Contains("fill=\"#36CC86\"") && overview.Contains("ASCII-енот"));
 
-            // ---------- README: логотип под заголовком, упоминание ASCII-енота, версия 0.6.5.
+            // ---------- README (компактный с 1.2.0) и docs/features.md: ASCII-енот, версия, логотип.
             string readme = File.ReadAllText(Path.Combine(_root, "README.md"), Encoding.UTF8);
+            string featuresDoc = File.ReadAllText(Path.Combine(docsDir, "features.md"), Encoding.UTF8);
+            string checklistsDoc = File.ReadAllText(Path.Combine(docsDir, "checklists.md"), Encoding.UTF8);
             Match logoImg = Regex.Match(readme, "<img[^>]*docs/zapret-tray-logo\\.svg[^>]*>", RegexOptions.IgnoreCase);
             Check("066 readme logo image removed 068", !logoImg.Success && readme.Contains("docs/zapret-tray-overview.svg"), logoImg.Value);
-            Check("065 readme mentions green ascii raccoon", readme.Contains("ASCII-енот") && readme.Contains("зелёный ASCII-енот"));
+            Check("065 readme mentions green ascii raccoon", featuresDoc.Contains("ASCII-енот") && featuresDoc.Contains("зелёный ASCII-енот"));
             Check("065 readme overview kept", readme.Contains("docs/zapret-tray-overview.svg"));
-            Check("066 readme version 100", readme.Contains("**Статус:** 1.1.0") && readme.Contains("Ручной чек-лист 1.1.0") &&
-                readme.Contains("версия 1.1.0"));
+            Check("066 readme version 100", readme.Contains("**1.1.0**") && readme.Contains("e27918f") &&
+                featuresDoc.Contains("**Статус:** 1.2.0") && featuresDoc.Contains("версия 1.2.0") &&
+                checklistsDoc.Contains("Ручной чек-лист 1.2.0") && checklistsDoc.Contains("Ручной чек-лист 1.1.0"));
             Check("065 readme old shield text removed", !readme.Contains("щит с молнией") && !readme.Contains("точка-индикатор иконки трея") &&
                 !readme.Contains("сам щит-логотип") && !readme.Contains("прежняя иконка") && !readme.Contains("старая иконка"));
-            Check("065 readme tray section ascii raccoon", readme.Contains("Иконки трея") &&
-                readme.Contains("#121821") && readme.Contains("цветом статуса"));
+            Check("065 readme tray section ascii raccoon", featuresDoc.Contains("Иконка трея") &&
+                featuresDoc.Contains("#121821") && featuresDoc.Contains("цвет енота"));
 
             // ---------- CHANGELOG и история.
             string changelog = File.ReadAllText(Path.Combine(_root, "CHANGELOG.md"), Encoding.UTF8);

@@ -175,6 +175,16 @@ namespace ZapretTray.Core
             // 0.5.0: пояснение автозапуска/отказа («закреплённый ALT не работает», «автоподбор отменён»).
             string flowNotice = (s.FlowNotice ?? "").Trim();
             if (flowNotice.Length > 0) remarks.Add(flowNotice);
+            // 1.2.0: S10 — конфликт драйверов (WinDivert + VPN) только текстом, без действий.
+            string driverWarning = (s.DriverConflictWarning ?? "").Trim();
+            if (driverWarning.Length > 0) remarks.Add(driverWarning);
+            // 1.2.0: S03 — устаревший блок hosts: предупреждение и предложение штатного обновления.
+            HostsFreshnessResult freshness = s.HostsFreshness ?? new HostsFreshnessResult();
+            bool hostsStale = freshness.IsStale && s.Hosts != null && s.Hosts.Available && s.Hosts.HasBlock;
+            if (hostsStale)
+                remarks.Add(string.Format(Strings.RemarkHostsStaleFormat,
+                    string.IsNullOrEmpty(freshness.TestedIp) ? "?" : freshness.TestedIp,
+                    string.IsNullOrEmpty(freshness.Host) ? HostsFreshnessProbe.TestHost : freshness.Host));
 
             int procCount = s.Processes == null ? 0 : s.Processes.Count;
             bool running = procCount > 0;
@@ -470,6 +480,18 @@ namespace ZapretTray.Core
                 return;
             }
 
+            // --- 10c. 1.2.0 (S03): блок hosts устарел — жёлтое предупреждение и предложение обновления ---
+            if (hostsStale)
+            {
+                v.Color = StatusColor.Yellow;
+                v.IconKind = TrayIconKind.KnownWarning;
+                v.Tooltip = ClampTooltip(string.Format(Strings.HostsStaleShortFormat,
+                    string.IsNullOrEmpty(freshness.TestedIp) ? "?" : freshness.TestedIp));
+                FinishYellow(v);
+                Apply(s, v);
+                return;
+            }
+
             // --- 11. Всё чисто ---
             v.Color = StatusColor.Green;
             v.IconKind = TrayIconKind.Running;
@@ -534,12 +556,50 @@ namespace ZapretTray.Core
                     : string.Format(Strings.CheckBypassConflictFormat, procCount);
                 return MakeRow("bypass", Strings.CheckBypass, CheckMark.Fail, status, time);
             }
-            if (procCount == 0) return MakeRow("bypass", Strings.CheckBypass, CheckMark.Fail, Strings.CheckBypassNotRunning, time);
+            if (procCount == 0)
+            {
+                // 1.2.0 (S10): различаем причины, почему процесс winws2 не запущен.
+                if (!s.Winws2Exists)
+                {
+                    CheckRow noExe = MakeRow("bypass", Strings.CheckBypass, CheckMark.Fail, Strings.CheckBypassNotRunningNoWinws2, time);
+                    noExe.Hint = string.IsNullOrEmpty(s.StartupHint) ? Strings.StartupHintNoWinws2 : s.StartupHint;
+                    return noExe;
+                }
+                if (!s.IsAdministrator)
+                {
+                    CheckRow noAdmin = MakeRow("bypass", Strings.CheckBypass, CheckMark.Fail, Strings.CheckBypassNotRunningNoAdmin, time);
+                    noAdmin.Hint = string.IsNullOrEmpty(s.StartupHint) ? Strings.StartupHintNotAdmin : s.StartupHint;
+                    return noAdmin;
+                }
+                if (s.Winws2BlockedZone)
+                {
+                    CheckRow zone = MakeRow("bypass", Strings.CheckBypass, CheckMark.Fail, Strings.CheckBypassNotRunningZoneBlocked, time);
+                    zone.Hint = string.IsNullOrEmpty(s.StartupHint) ? Strings.StartupHintZoneBlocked : s.StartupHint;
+                    return zone;
+                }
+                if (s.InstalledZapretService)
+                {
+                    CheckRow svc = MakeRow("bypass", Strings.CheckBypass, CheckMark.Fail, Strings.CheckBypassNotRunningServiceStopped, time);
+                    svc.Hint = string.Equals(s.ZapretServiceState, "Running", StringComparison.OrdinalIgnoreCase)
+                        ? Strings.StartupHintServiceInstalledNoProcess : Strings.StartupHintServiceInstalledStoppedNoProcess;
+                    return svc;
+                }
+                CheckRow off = MakeRow("bypass", Strings.CheckBypass, CheckMark.Fail, Strings.CheckBypassNotRunning, time);
+                if (!string.IsNullOrEmpty(s.StartupHint)) off.Hint = s.StartupHint;
+                return off;
+            }
             BypassProcessInfo p = s.Processes[0];
             if (serviceManaged)
             {
                 return MakeRow("bypass", Strings.CheckBypass, CheckMark.Warn,
                     string.Format(Strings.CheckBypassServiceFormat, p.Name, p.Pid, serviceName), time);
+            }
+            if (p != null && (!p.Responding || s.HasUnresponsiveProcess))
+            {
+                CheckRow hung = MakeRow("bypass", Strings.CheckBypass, CheckMark.Warn,
+                    string.Format(Strings.CheckBypassUnresponsiveFormat, p.Name, p.Pid), time);
+                hung.Hint = string.IsNullOrEmpty(s.StartupHint) ? Strings.StartupHintUnresponsive : s.StartupHint;
+                return hung;
             }
             return MakeRow("bypass", Strings.CheckBypass, CheckMark.Ok, string.Format(Strings.CheckBypassSingleFormat, p.Name, p.Pid), time);
         }
@@ -585,13 +645,21 @@ namespace ZapretTray.Core
         {
             string time = localNow.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
             if (!s.InstalledZapretService)
-                return MakeRow("service", Strings.CheckService, CheckMark.Ok, Strings.CheckServiceNotInstalled, time);
+            {
+                CheckRow notInstalled = MakeRow("service", Strings.CheckService, CheckMark.Ok, Strings.CheckServiceNotInstalled, time);
+                notInstalled.Hint = Strings.CheckServiceNotInstalledHint;
+                return notInstalled;
+            }
             bool running = string.Equals(s.ZapretServiceState, "Running", StringComparison.OrdinalIgnoreCase);
             string status;
             if (serviceManaged) status = string.Format(Strings.CheckServiceRunningBypassFormat, s.ZapretServiceProcessId > 0 ? s.ZapretServiceProcessId : s.ZapretServiceProcessId);
             else if (running) status = string.Format(Strings.CheckServiceInstalledRunningFormat, s.ZapretServiceProcessId);
             else status = Strings.CheckServiceInstalledStopped;
-            return MakeRow("service", Strings.CheckService, CheckMark.Warn, status, time);
+            CheckRow row = MakeRow("service", Strings.CheckService, CheckMark.Warn, status, time);
+            // 1.2.0 (S10): служба установлена, но процесса winws2 нет — подсказка без действий.
+            if (s.Processes == null || s.Processes.Count == 0)
+                row.Hint = running ? Strings.StartupHintServiceInstalledNoProcess : Strings.StartupHintServiceInstalledStoppedNoProcess;
+            return row;
         }
 
         private static CheckRow BuildHostsCheck(AppState s, DateTime localNow)
@@ -600,6 +668,11 @@ namespace ZapretTray.Core
             HostsBlockStatus h = s.Hosts ?? new HostsBlockStatus();
             if (!h.Available)
                 return MakeRow("hosts", Strings.CheckHosts, CheckMark.Fail, string.Format(Strings.CheckHostsUnavailableFormat, h.Error ?? ""), time);
+            // 1.2.0 (S03): блок есть, но IP из него не отвечает — предупреждение «блок hosts устарел».
+            HostsFreshnessResult freshness = s.HostsFreshness ?? new HostsFreshnessResult();
+            bool staleBlock = freshness.IsStale && h.HasBlock;
+            string staleShort = staleBlock ? string.Format(Strings.HostsStaleShortFormat,
+                string.IsNullOrEmpty(freshness.TestedIp) ? "?" : freshness.TestedIp) : "";
             // 1.1.0: проблемные записи вне блока движка (raw.githubusercontent.com, чужие пины ytimg/ggpht) — предупреждение.
             if (h.HasProblems)
             {
@@ -617,12 +690,19 @@ namespace ZapretTray.Core
                         : string.Format(Strings.CheckHostsFoundFormat, h.HostLineCount, addressesWithProblems);
                     text = string.Format(Strings.HostsBlockAndProblemsFormat, block, problems);
                 }
+                if (staleBlock) text = text + "; " + staleShort;
                 CheckRow problemRow = MakeRow("hosts", Strings.CheckHosts, CheckMark.Warn, text, time);
-                problemRow.Hint = Strings.HostsProblemsHint;
+                problemRow.Hint = staleBlock ? (Strings.HostsProblemsHint + " " + Strings.HostsStaleHint) : Strings.HostsProblemsHint;
                 return problemRow;
             }
             if (!h.HasBlock)
                 return MakeRow("hosts", Strings.CheckHosts, CheckMark.Ok, Strings.CheckHostsNotFound, time);
+            if (staleBlock)
+            {
+                CheckRow staleRow = MakeRow("hosts", Strings.CheckHosts, CheckMark.Warn, staleShort, time);
+                staleRow.Hint = Strings.HostsStaleHint;
+                return staleRow;
+            }
             int addresses = h.Addresses == null ? 0 : h.Addresses.Count;
             string status = h.BlockCount > 1
                 ? string.Format(Strings.CheckHostsFoundMultipleFormat, h.BlockCount, h.HostLineCount, addresses)

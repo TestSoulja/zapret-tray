@@ -23,14 +23,14 @@ namespace ZapretTray.Tests
             string readme = File.ReadAllText(Path.Combine(_root, "README.md"), Encoding.UTF8);
 
             // ---------- Версия 0.6.7.
-            Eq("067 app version", "1.1.0", AppInfo.Version);
+            Eq("067 app version", "1.2.0", AppInfo.Version);
             string appDir = Path.Combine(Path.Combine(_root, "src"), "ZapretTray");
             string manifest = File.ReadAllText(Path.Combine(appDir, "app.manifest"), Encoding.UTF8);
             string program = File.ReadAllText(Path.Combine(appDir, "Program.cs"), Encoding.UTF8);
-            Check("067 manifest version", manifest.Contains("version=\"1.1.0.0\""));
-            Check("067 program version", program.Contains("AssemblyVersion(\"1.1.0.0\")") &&
-                program.Contains("AssemblyFileVersion(\"1.1.0.0\")") &&
-                program.Contains("AssemblyInformationalVersion(\"1.1.0\")"), program);
+            Check("067 manifest version", manifest.Contains("version=\"1.2.0.0\""));
+            Check("067 program version", program.Contains("AssemblyVersion(\"1.2.0.0\")") &&
+                program.Contains("AssemblyFileVersion(\"1.2.0.0\")") &&
+                program.Contains("AssemblyInformationalVersion(\"1.2.0\")"), program);
 
             // ---------- SVG: никаких textLength/lengthAdjust, натуральный шаг моноширинного шрифта.
             Check("067 logo svg no textLength", svg.IndexOf("textLength", StringComparison.OrdinalIgnoreCase) < 0);
@@ -112,7 +112,10 @@ namespace ZapretTray.Tests
             Check("067 logo svg colors and border", svg.Contains("fill=\"#121821\"") && svg.Contains("stroke=\"#283445\"") &&
                 svg.Contains("fill=\"#36CC86\"") && !svg.Contains("rx=") && !svg.Contains("ry="));
 
-            // ---------- README: лого 640, версия 0.6.7, честное описание скриншотов.
+            // ---------- README (компактный с 1.2.0) и docs/: лого 640, версия, честное описание скриншотов.
+            string featuresDoc = File.ReadAllText(Path.Combine(docsDir, "features.md"), Encoding.UTF8);
+            string checklistsDoc = File.ReadAllText(Path.Combine(docsDir, "checklists.md"), Encoding.UTF8);
+            string screenshotsDoc = File.ReadAllText(Path.Combine(docsDir, "screenshots.md"), Encoding.UTF8);
             Match logoImg = Regex.Match(readme, "<img[^>]*docs/zapret-tray-logo\\.svg[^>]*>", RegexOptions.IgnoreCase);
             int imgW = 0;
             if (logoImg.Success)
@@ -121,11 +124,11 @@ namespace ZapretTray.Tests
                 if (wm.Success) int.TryParse(wm.Groups[1].Value, out imgW);
             }
             Check("067 readme logo removed in 068", !logoImg.Success && readme.Contains("docs/zapret-tray-overview.svg"), logoImg.Value + " w=" + imgW);
-            Check("067 readme version 100", readme.Contains("**Статус:** 1.1.0") && readme.Contains("Ручной чек-лист 1.1.0") &&
-                readme.Contains("версия 1.1.0") && readme.Contains("(0.6.5–1.1.0)"));
-            int ssStart = readme.IndexOf("## Скриншоты", StringComparison.Ordinal);
-            int ssEnd = readme.IndexOf("## Ручной чек-лист", StringComparison.Ordinal);
-            string ss = ssStart >= 0 && ssEnd > ssStart ? readme.Substring(ssStart, ssEnd - ssStart) : "";
+            Check("067 readme version 100", readme.Contains("**1.1.0**") && readme.Contains("e27918f") &&
+                featuresDoc.Contains("**Статус:** 1.2.0") && featuresDoc.Contains("версия 1.2.0") &&
+                checklistsDoc.Contains("Ручной чек-лист 1.2.0") && checklistsDoc.Contains("Ручной чек-лист 1.1.0") &&
+                featuresDoc.Contains("#121821"));
+            string ss = screenshotsDoc;
             Check("067 readme screenshots current 068", ss.Length > 500 && ss.Contains("0.6.8") &&
                 ss.Contains("about-100.png") && ss.Contains("about-150.png") &&
                 ss.Contains("39") && !ss.Contains("0.6.2") && !ss.Contains("0.6.5") && !ss.Contains("0.6.6") && !ss.Contains("0.6.7") && !ss.Contains("прежн") && !ss.Contains("щит"));

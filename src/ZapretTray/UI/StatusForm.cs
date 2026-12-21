@@ -114,6 +114,9 @@ namespace ZapretTray.UI
         private readonly FlatButton _fixHostsButton;
         private readonly FlatButton _restoreHostsButton;
         private readonly FlatButton _updateHostsButton;
+        // 1.2.0 (S14): экспорт текстовой диагностики (без сети, только по явному действию).
+        private readonly FlatButton _saveDiagnosticsButton;
+        private readonly FlatButton _copyDiagnosticsButton;
 
         private readonly Font _cardTitleFont;
         private readonly Font _bodyFont;
@@ -150,6 +153,8 @@ namespace ZapretTray.UI
         public event EventHandler FixHostsRequested;
         public event EventHandler RestoreHostsRequested;
         public event EventHandler UpdateHostsRequested;
+        public event EventHandler SaveDiagnosticsRequested;
+        public event EventHandler CopyDiagnosticsRequested;
         public event EventHandler RestartDiscordRequested;
         public event EventHandler RemovePinsRequested;
         public event EventHandler ChooseFolderRequested;
@@ -189,6 +194,8 @@ namespace ZapretTray.UI
         public FlatButton FixHostsButton { get { return _fixHostsButton; } }
         public FlatButton RestoreHostsButton { get { return _restoreHostsButton; } }
         public FlatButton UpdateHostsButton { get { return _updateHostsButton; } }
+        public FlatButton SaveDiagnosticsButton { get { return _saveDiagnosticsButton; } }
+        public FlatButton CopyDiagnosticsButton { get { return _copyDiagnosticsButton; } }
         public string AutostartStatusText { get { return _autostartStatus.Text; } }
         public string LaunchNoticeText { get { return _launchNotice.Visible ? _launchNotice.Text : ""; } }
         public string ChainProgressText { get { return _chainProgress.Visible ? _chainProgress.Text : ""; } }
@@ -543,6 +550,13 @@ namespace ZapretTray.UI
             _restoreHostsButton.Click += delegate { Raise(RestoreHostsRequested); };
             _updateHostsButton = NewButton(Strings.ButtonUpdateHostsFlowseal, FlatButtonStyle.Secondary);
             _updateHostsButton.Click += delegate { Raise(UpdateHostsRequested); };
+            // 1.2.0 (S14): сохранить/скопировать один текстовый файл диагностики.
+            _saveDiagnosticsButton = NewButton(Strings.ButtonSaveDiagnostics, FlatButtonStyle.Secondary);
+            _saveDiagnosticsButton.AccessibleName = Strings.AccessibleSaveDiagnostics;
+            _saveDiagnosticsButton.Click += delegate { Raise(SaveDiagnosticsRequested); };
+            _copyDiagnosticsButton = NewButton(Strings.ButtonCopyDiagnostics, FlatButtonStyle.Secondary);
+            _copyDiagnosticsButton.AccessibleName = Strings.AccessibleCopyDiagnostics;
+            _copyDiagnosticsButton.Click += delegate { Raise(CopyDiagnosticsRequested); };
 
             _actionsCard.Controls.Add(_actionsHeader);
             FlatButton[] allButtons = new FlatButton[]
@@ -550,7 +564,8 @@ namespace ZapretTray.UI
                 _autoSelectButton, _startButton, _stopButton, _probeButton,
                 _restartDiscordButton, _removePinsButton, _chooseFolderButton,
                 _openFolderButton, _openLogButton,
-                _fixHostsButton, _restoreHostsButton, _updateHostsButton
+                _fixHostsButton, _restoreHostsButton, _updateHostsButton,
+                _saveDiagnosticsButton, _copyDiagnosticsButton
             };
             foreach (FlatButton b in allButtons) _actionsCard.Controls.Add(b);
             _actionsCard.Controls.Add(_cancelAutoSelectButton);
@@ -606,6 +621,8 @@ namespace ZapretTray.UI
             _fixHostsButton.TabIndex = 22;
             _restoreHostsButton.TabIndex = 23;
             _updateHostsButton.TabIndex = 24;
+            _saveDiagnosticsButton.TabIndex = 25;
+            _copyDiagnosticsButton.TabIndex = 26;
 
             _selectedConfigRow.Combo.SelectedIndexChanged += delegate
             {
@@ -918,6 +935,7 @@ namespace ZapretTray.UI
                 actionRows.Add(new ButtonRow(_restartDiscordButton, _removePinsButton, _chooseFolderButton));
                 actionRows.Add(new ButtonRow(_fixHostsButton, _restoreHostsButton, _updateHostsButton));
                 actionRows.Add(new ButtonRow(_openFolderButton, _openLogButton));
+                actionRows.Add(new ButtonRow(_saveDiagnosticsButton, _copyDiagnosticsButton));
                 if (_cancelAutoSelectButton.Visible) actionRows.Add(new ButtonRow(_cancelAutoSelectButton));
                 int buttonsH = LayoutButtonRows(innerLeftPad, actionsPadTop, innerW, actionRows.ToArray());
                 int actionsH = actionsPadTop + buttonsH + cardPad;
@@ -1406,6 +1424,8 @@ namespace ZapretTray.UI
                 SetButton(_openFolderButton, s.CanOpenZapretFolder,
                     s.CanOpenZapretFolder ? "" : Strings.OpenFolderMissing);
                 SetButton(_openLogButton, true, Strings.AccessibleOpenLog);
+                SetButton(_saveDiagnosticsButton, true, Strings.HintSaveDiagnostics);
+                SetButton(_copyDiagnosticsButton, true, Strings.HintCopyDiagnostics);
                 bool flowEnabled = s.CanCheckFlowseal || s.CanCheckUpdates;
                 string flowBlocked = !string.IsNullOrEmpty(s.CheckFlowsealBlockedReason)
                     ? s.CheckFlowsealBlockedReason : (s.CheckUpdatesBlockedReason ?? "");

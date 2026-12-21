@@ -109,13 +109,29 @@ namespace ZapretTray.Tests
                     "10.0.0.1 media.discordapp.net\r\n" +
                     "# <<< discord-media-pin (auto) <<<\r\n";
                 HostsBlockStatus oldScan = HostsInspector.InspectText(oldBlock);
-                Check("scn S03 old block detected but IP freshness not checked (gap)", oldScan.Available && oldScan.HasBlock &&
-                    oldScan.HostLineCount == 1 && !oldScan.HasProblems, oldScan.HostLineCount + "/" + oldScan.ProblemCount);
+                Check("scn S03 old block detected (freshness checked read-only)", oldScan.Available && oldScan.HasBlock &&
+                    oldScan.HostLineCount == 1 && !oldScan.HasProblems && oldScan.Addresses.Contains("10.0.0.1"),
+                    oldScan.HostLineCount + "/" + oldScan.ProblemCount);
                 AppState hostState = KnownState();
                 hostState.Hosts = oldScan;
                 StatusEvaluator.Evaluate(hostState);
                 Check("scn S03 block in hosts is info not error", CheckRowById(hostState.Verdict, "hosts").Mark == CheckMark.Info &&
                     hostState.Verdict.Color == StatusColor.Green);
+                hostState.HostsFreshness = new HostsFreshnessResult
+                {
+                    State = HostsFreshnessState.Stale,
+                    TestedIp = "10.0.0.1",
+                    Host = "media.discordapp.net",
+                    Detail = "нет соединения (код 7)"
+                };
+                StatusEvaluator.Evaluate(hostState);
+                CheckRow staleRow = CheckRowById(hostState.Verdict, "hosts");
+                Check("scn S03 stale ip warns and offers hosts update", staleRow.Mark == CheckMark.Warn &&
+                    staleRow.Status.Contains("блок hosts устарел") && staleRow.Status.Contains("10.0.0.1") &&
+                    staleRow.Hint.Contains("Обновить hosts Flowseal") && staleRow.Hint.Contains("сам блок не меняет") &&
+                    hostState.Verdict.Color == StatusColor.Yellow && hostState.Verdict.Remarks.Any(delegate (string x)
+                    { return x.Contains("Блок hosts устарел") && x.Contains("Обновить hosts Flowseal"); }),
+                    staleRow.Status + "|" + hostState.Verdict.Color);
                 Check("scn S03 engine never passes -IgnoreVpn (gap)", !EngineCommands.RemovePins().Contains("-IgnoreVpn") &&
                     !EngineCommands.UpdateHosts().Contains("-IgnoreVpn") && !EngineCommands.LaunchAlt("C:\\zapret", "general.bat").Contains("-IgnoreVpn"));
             }
@@ -221,8 +237,37 @@ namespace ZapretTray.Tests
                     CheckRowById(installed.Verdict, "service").Mark == CheckMark.Warn &&
                     CheckRowById(installed.Verdict, "service").Status.Contains("777"),
                     CheckRowById(installed.Verdict, "service").Status);
-                Check("scn S10 no Defender/antivirus/quarantine hints (gap)", !stringsSrc.Contains("Defender") &&
-                    !stringsSrc.Contains("антивирус") && !stringsSrc.Contains("карантин"));
+                AppState missing = KnownState();
+                missing.Processes.Clear();
+                missing.BypassKind = BypassKind.NotRunning;
+                missing.Winws2Exists = false;
+                StatusEvaluator.Evaluate(missing);
+                CheckRow missRow = CheckRowById(missing.Verdict, "bypass");
+                Check("scn S10 missing winws2 gives Defender/antivirus/quarantine hints", missRow.Status == Strings.CheckBypassNotRunningNoWinws2 &&
+                    missRow.Hint.Contains("Defender") && missRow.Hint.Contains("антивирус") &&
+                    missRow.Hint.Contains("античит") && missRow.Hint.Contains("карантин") &&
+                    missRow.Hint.Contains("WinDivert") && missRow.Hint.Contains("исключения") &&
+                    stringsSrc.Contains("Defender") && stringsSrc.Contains("антивирус") && stringsSrc.Contains("карантин"),
+                    missRow.Status + "|" + missRow.Hint);
+                AppState zoned = KnownState();
+                zoned.Processes.Clear();
+                zoned.BypassKind = BypassKind.NotRunning;
+                zoned.Winws2BlockedZone = true;
+                StatusEvaluator.Evaluate(zoned);
+                Check("scn S10 zone identifier suggests unblock", CheckRowById(zoned.Verdict, "bypass").Hint.Contains("Разблокировать") &&
+                    CheckRowById(zoned.Verdict, "bypass").Status == Strings.CheckBypassNotRunningZoneBlocked);
+                AppState hung = KnownState();
+                hung.Processes[0].Responding = false;
+                hung.HasUnresponsiveProcess = true;
+                StatusEvaluator.Evaluate(hung);
+                Check("scn S10 unresponsive process diagnosed", CheckRowById(hung.Verdict, "bypass").Status.Contains("не отвечает") &&
+                    CheckRowById(hung.Verdict, "bypass").Mark == CheckMark.Warn);
+                AppState conflictDrv = KnownState();
+                conflictDrv.DriverConflictWarning = string.Format(Strings.DriverConflictWarningFormat, "mullvad-split-tunnel.sys");
+                StatusEvaluator.Evaluate(conflictDrv);
+                Check("scn S10 driver conflict warning text only", conflictDrv.Verdict.Remarks.Any(delegate (string x)
+                    { return x.Contains("mullvad-split-tunnel.sys") && x.Contains("только текстовое предупреждение"); }) &&
+                    conflictDrv.Verdict.Color == StatusColor.Green && conflictDrv.CanStart);
             }
 
             // ---------- S11. VPN/WARP/Exitlag: только предупреждение, без действий с адаптерами.
@@ -282,8 +327,20 @@ namespace ZapretTray.Tests
                 Check("scn S14 state collects hosts/vpn/network/config fields", c.State.Hosts != null &&
                     c.State.Network != null && c.State.Configs != null && c.State.Verdict.Checks.Count >= 8,
                     "checks=" + (c.State.Verdict.Checks == null ? 0 : c.State.Verdict.Checks.Count));
-                Check("scn S14 no diagnostics export in 1.1.0 (gap)", !stringsSrc.Contains("Экспорт") &&
-                    !stringsSrc.Contains("экспорт") && !stringsSrc.Contains("пакет диагностики"));
+                DiagnosticsReport report = c.BuildDiagnosticsReport();
+                string reportText = report.Text ?? "";
+                Check("scn S14 diagnostics export builds one text report", reportText.Length > 500 &&
+                    reportText.Contains("Zapret Tray — диагностика") && reportText.Contains("Zapret Tray: " + AppInfo.Version) &&
+                    reportText.Contains("Движок (встроенный): " + EngineInfo.Version) &&
+                    reportText.Contains("Папка Flowseal: не выбрана") &&
+                    reportText.Contains("Служба zapret: не установлена") &&
+                    reportText.Contains("Хвост app.log") && report.SuggestedFileName.EndsWith(".txt") &&
+                    report.DefaultDirectory == Path.Combine(Path.Combine(h.LocalAppData, "ZapretTray"), "logs"),
+                    reportText.Length + "|" + report.DefaultDirectory);
+                Check("scn S14 export explains green test is not proof", reportText.Contains("Что проверка НЕ доказывает") &&
+                    reportText.Contains("воспроизведение видео") && reportText.Contains("UDP и медиа-сессия не проверяются") &&
+                    reportText.Contains("не делает сетевых запросов") &&
+                    stringsSrc.Contains("Сохранить диагностику") && stringsSrc.Contains("Скопировать"));
             }
         }
 

@@ -100,6 +100,9 @@ namespace ZapretTray.UI
         private ToolStripMenuItem _menuCancelChain;
         private ToolStripMenuItem _menuCancelAutoSelect;
         private ToolStripMenuItem _menuChooseFolder;
+        // 1.2.0 (S14): экспорт текстовой диагностики из меню трея.
+        private ToolStripMenuItem _menuSaveDiagnostics;
+        private ToolStripMenuItem _menuCopyDiagnostics;
         private ToolStripMenuItem _menuAbout;
         private ToolStripMenuItem _menuExit;
         private string _configMenuSignature = "";
@@ -142,6 +145,8 @@ namespace ZapretTray.UI
             _statusForm.FixHostsRequested += delegate { ConfirmAndFixHosts(); };
             _statusForm.RestoreHostsRequested += delegate { ConfirmAndRestoreHosts(); };
             _statusForm.UpdateHostsRequested += delegate { ConfirmAndUpdateHosts(); };
+            _statusForm.SaveDiagnosticsRequested += delegate { SaveDiagnostics(); };
+            _statusForm.CopyDiagnosticsRequested += delegate { CopyDiagnostics(); };
             _statusForm.RepairAutostartRequested += delegate { ToggleAutostart(true); };
             _statusForm.VisibleChanged += delegate { UpdatePollInterval(); };
             _statusForm.RestartDiscordRequested += delegate { ConfirmAndRestartDiscord(); };
@@ -535,6 +540,72 @@ namespace ZapretTray.UI
             _controller.TryRefreshFlowsealHosts();
         }
 
+        // ======================= 1.2.0: экспорт диагностики (без сети) =======================
+
+        private void SaveDiagnostics()
+        {
+            if (_exiting) return;
+            DiagnosticsReport report;
+            try { report = _controller.BuildDiagnosticsReport(); }
+            catch (Exception ex)
+            {
+                ShowWarning(Strings.DiagnosticsSaveErrorTitle, string.Format(Strings.DiagnosticsSaveErrorFormat, ex.Message));
+                return;
+            }
+            string chosenPath = null;
+            using (SaveFileDialog dialog = new SaveFileDialog())
+            {
+                dialog.Title = Strings.DiagnosticsSaveDialogTitle;
+                dialog.Filter = Strings.DiagnosticsFileFilter;
+                dialog.DefaultExt = "txt";
+                dialog.AddExtension = true;
+                dialog.OverwritePrompt = true;
+                dialog.FileName = report.SuggestedFileName ?? "zapret-tray-diagnostics.txt";
+                try
+                {
+                    if (!string.IsNullOrEmpty(report.DefaultDirectory))
+                    {
+                        if (!Directory.Exists(report.DefaultDirectory)) Directory.CreateDirectory(report.DefaultDirectory);
+                        dialog.InitialDirectory = report.DefaultDirectory;
+                    }
+                }
+                catch (Exception) { }
+                if (DialogOnTop.ShowSaveFile(dialog, OwnerWindow()) != DialogResult.OK) return;
+                chosenPath = dialog.FileName;
+            }
+            if (string.IsNullOrEmpty(chosenPath)) return;
+            try
+            {
+                DiagnosticsExporter.Save(chosenPath, report.Text);
+                ShowInfo(Strings.DiagnosticsSavedTitle, string.Format(Strings.DiagnosticsSavedFormat, chosenPath));
+            }
+            catch (Exception ex)
+            {
+                ShowWarning(Strings.DiagnosticsSaveErrorTitle, string.Format(Strings.DiagnosticsSaveErrorFormat, ex.Message));
+            }
+        }
+
+        private void CopyDiagnostics()
+        {
+            if (_exiting) return;
+            DiagnosticsReport report;
+            try { report = _controller.BuildDiagnosticsReport(); }
+            catch (Exception ex)
+            {
+                ShowWarning(Strings.DiagnosticsCopyErrorTitle, string.Format(Strings.DiagnosticsCopyErrorFormat, ex.Message));
+                return;
+            }
+            try
+            {
+                Clipboard.SetText(report.Text ?? "");
+                ShowInfo(Strings.DiagnosticsCopiedTitle, string.Format(Strings.DiagnosticsCopiedBalloonFormat, (report.Text ?? "").Length));
+            }
+            catch (Exception ex)
+            {
+                ShowWarning(Strings.DiagnosticsCopyErrorTitle, string.Format(Strings.DiagnosticsCopyErrorFormat, ex.Message));
+            }
+        }
+
         private void CheckFlowseal()
         {
             if (_exiting || !_controller.State.CanCheckFlowseal) return;
@@ -634,6 +705,8 @@ namespace ZapretTray.UI
             // Группа 3: папка, лог, обновления, справка
             _menuOpenFolder = CreateAction(Strings.MenuOpenFolder, delegate { OpenZapretFolder(); });
             _menuOpenLog = CreateAction(Strings.MenuOpenLog, delegate { OpenLog(); });
+            _menuSaveDiagnostics = CreateAction(Strings.MenuSaveDiagnostics, delegate { SaveDiagnostics(); });
+            _menuCopyDiagnostics = CreateAction(Strings.MenuCopyDiagnostics, delegate { CopyDiagnostics(); });
             _menuAutostart = CreateAction(Strings.MenuAutostart, delegate { ToggleAutostart(!_controller.State.AutostartEnabled); });
             _menuCheckFlowseal = CreateAction(Strings.MenuCheckFlowseal, delegate { CheckFlowseal(); });
             _menuCheckTrayUpdate = CreateAction(Strings.MenuCheckTrayUpdate, delegate { CheckTrayUpdate(); });
@@ -664,6 +737,8 @@ namespace ZapretTray.UI
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(_menuOpenFolder);
             _menu.Items.Add(_menuOpenLog);
+            _menu.Items.Add(_menuSaveDiagnostics);
+            _menu.Items.Add(_menuCopyDiagnostics);
             _menu.Items.Add(_menuAutostart);
             _menu.Items.Add(_menuCheckFlowseal);
             _menu.Items.Add(_menuCheckTrayUpdate);
@@ -707,6 +782,10 @@ namespace ZapretTray.UI
                 ApplyMenuAction(_menuOpenFolder, s.CanOpenZapretFolder,
                     s.CanOpenZapretFolder ? "" : Strings.OpenFolderMissing);
                 ApplyMenuAction(_menuOpenLog, true, "");
+                ApplyMenuAction(_menuSaveDiagnostics, true, Strings.HintSaveDiagnostics);
+                _menuSaveDiagnostics.ToolTipText = Strings.HintSaveDiagnostics;
+                ApplyMenuAction(_menuCopyDiagnostics, true, Strings.HintCopyDiagnostics);
+                _menuCopyDiagnostics.ToolTipText = Strings.HintCopyDiagnostics;
                 ApplyMenuAction(_menuAutostart, s.CanToggleAutostart, s.AutostartBlockedReason);
                 _menuAutostart.Checked = s.AutostartEnabled;
                 if (!s.CanToggleAutostart && !string.IsNullOrEmpty(s.AutostartBlockedReason))

@@ -168,6 +168,16 @@ namespace ZapretTray.Core
         public bool CanUpdateHostsFlowseal { get; set; }
         public string UpdateHostsFlowsealBlockedReason { get; set; }
         public string HostsProblemsText { get; set; }
+        // 1.2.0: S03 — свежесть IP из блока discord-media-pin (read-only проверка, без сети — Unknown).
+        public HostsFreshnessResult HostsFreshness { get; set; }
+        // 1.2.0: S10 — диагностика запуска (read-only, без действий).
+        public bool Winws2Exists { get; set; }
+        public bool Winws2BlockedZone { get; set; }
+        public bool IsAdministrator { get; set; }
+        public bool HasUnresponsiveProcess { get; set; }
+        public string DriverConflictWarning { get; set; }
+        public string StartupReason { get; set; }
+        public string StartupHint { get; set; }
         public string LaunchNotice { get; set; }
         public string AutostartErrorText { get; set; }
         public bool CanCheckFlowseal { get; set; }
@@ -220,6 +230,14 @@ namespace ZapretTray.Core
             HostsBackupName = "";
             UpdateHostsFlowsealBlockedReason = "";
             HostsProblemsText = "";
+            HostsFreshness = new HostsFreshnessResult();
+            Winws2Exists = true;
+            Winws2BlockedZone = false;
+            IsAdministrator = true;
+            HasUnresponsiveProcess = false;
+            DriverConflictWarning = "";
+            StartupReason = "";
+            StartupHint = "";
             AutoSelectProgressText = "";
             CancelAutoSelectBlockedReason = "";
             ProbeBlockedReason = "";
@@ -281,8 +299,16 @@ namespace ZapretTray.Core
             return message + "\n\n" + "Лог: " + logPath;
         }
 
+        private static string WithStartupNote(string message, string reason, string hint)
+        {
+            if (string.IsNullOrEmpty(hint)) return message;
+            if (string.IsNullOrEmpty(reason)) return message + "\n\n" + hint;
+            return message + string.Format(Strings.LaunchPossibleCauseFormat, reason, hint);
+        }
+
         public static OperationOutcome BuildLaunch(EngineRunResult result, string config, bool pidChanged,
-            bool configClaimed, int liveProcessCount, bool conflictOrService, string activeSaveError)
+            bool configClaimed, int liveProcessCount, bool conflictOrService, string activeSaveError,
+            string startupHint = null, string startupReason = null)
         {
             OperationOutcome o = new OperationOutcome();
             o.Kind = OperationKind.LaunchAlt;
@@ -293,7 +319,7 @@ namespace ZapretTray.Core
                 o.IsError = true;
                 o.Title = Strings.LaunchStartFailedTitle;
                 string err = result == null ? "неизвестная ошибка" : (result.LaunchError ?? "");
-                o.Message = string.Format(Strings.LaunchStartFailedMessageFormat, err, log);
+                o.Message = WithStartupNote(string.Format(Strings.LaunchStartFailedMessageFormat, err, log), startupReason, startupHint);
                 o.LogPath = log;
                 return o;
             }
@@ -320,7 +346,7 @@ namespace ZapretTray.Core
                 {
                     o.IsError = true;
                     o.Title = Strings.LaunchNoProcessTitle;
-                    o.Message = string.Format(Strings.LaunchNoProcessMessage, log);
+                    o.Message = WithStartupNote(string.Format(Strings.LaunchNoProcessMessage, log), startupReason, startupHint);
                     o.LogPath = log;
                     return o;
                 }
@@ -354,7 +380,7 @@ namespace ZapretTray.Core
                 {
                     o.IsError = true;
                     o.Title = Strings.LaunchCode2Title;
-                    o.Message = string.Format(Strings.LaunchCode2NoProcessMessage, log);
+                    o.Message = WithStartupNote(string.Format(Strings.LaunchCode2NoProcessMessage, log), startupReason, startupHint);
                 }
                 o.LogPath = log;
                 return o;
@@ -364,15 +390,15 @@ namespace ZapretTray.Core
             {
                 o.IsError = true;
                 o.Title = Strings.LaunchCode1Title;
-                o.Message = string.Format(Strings.LaunchCode1Message, log);
+                o.Message = WithStartupNote(string.Format(Strings.LaunchCode1Message, log), startupReason, startupHint);
                 o.LogPath = log;
                 return o;
             }
 
             o.IsError = true;
             o.Title = string.Format(Strings.LaunchOtherCodeTitleFormat, result.ExitCode);
-            o.Message = string.Format(Strings.LaunchOtherCodeMessageFormat, result.ExitCode,
-                liveProcessCount > 0 ? Strings.LaunchOtherCodeLiveNote : "", log);
+            o.Message = WithStartupNote(string.Format(Strings.LaunchOtherCodeMessageFormat, result.ExitCode,
+                liveProcessCount > 0 ? Strings.LaunchOtherCodeLiveNote : "", log), startupReason, startupHint);
             o.LogPath = log;
             return o;
         }
@@ -435,25 +461,27 @@ namespace ZapretTray.Core
         }
 
         /// <summary>1.1.0: штатное обновление hosts движком Flowseal (-NoLaunch, без перезапуска Discord).</summary>
-        public static OperationOutcome BuildHostsUpdate(EngineRunResult result)
+        public static OperationOutcome BuildHostsUpdate(EngineRunResult result, string vpnAdapter = null)
         {
             OperationOutcome o = new OperationOutcome();
             o.Kind = OperationKind.UpdateHostsFlowseal;
             string log = result == null ? "" : (result.LogPath ?? "");
             o.LogPath = log;
+            string vpn = string.IsNullOrEmpty(vpnAdapter) ? "VPN/TUN" : vpnAdapter;
             if (result == null || !result.Started)
             {
                 o.IsError = true;
                 o.Title = Strings.LaunchStartFailedTitle;
                 string err = result == null ? "неизвестная ошибка" : (result.LaunchError ?? "");
-                o.Message = string.Format(Strings.LaunchStartFailedMessageFormat, err, log);
+                o.Message = string.Format(Strings.LaunchStartFailedMessageFormat, err, log) +
+                    string.Format(Strings.HostsUpdateFailedScriptFormat, err);
                 return o;
             }
             if (result.ExitCode == 3)
             {
                 o.IsError = true;
                 o.Title = Strings.LaunchCode3Title;
-                o.Message = string.Format(Strings.Code3VpnMessage, log);
+                o.Message = string.Format(Strings.Code3VpnMessage, log) + string.Format(Strings.HostsUpdateFailedVpnFormat, vpn);
                 return o;
             }
             if (result.ExitCode == 0)
@@ -466,20 +494,39 @@ namespace ZapretTray.Core
             {
                 o.IsError = true;
                 o.Title = Strings.LaunchCode1Title;
-                o.Message = string.Format(Strings.LaunchCode1Message, log);
+                string rights = string.Format(Strings.LaunchCode1Message, log) + Strings.HostsUpdateFailedRightsFormat;
+                if (!string.IsNullOrEmpty(vpnAdapter)) rights += string.Format(Strings.HostsUpdateFailedVpnRightsSuffixFormat, vpnAdapter);
+                o.Message = rights;
                 return o;
             }
             if (result.ExitCode == 2)
             {
                 o.IsError = true;
                 o.Title = Strings.LaunchCode2Title;
-                o.Message = string.Format(Strings.RemoveCode2MessageFormat, log);
+                o.Message = string.Format(Strings.RemoveCode2MessageFormat, log) + string.Format(Strings.HostsUpdateFailedCodeFormat, 2);
                 return o;
             }
             o.IsError = true;
             o.Title = string.Format(Strings.LaunchOtherCodeTitleFormat, result.ExitCode);
-            o.Message = string.Format(Strings.LaunchOtherCodeMessageFormat, result.ExitCode, "", log);
+            o.Message = string.Format(Strings.LaunchOtherCodeMessageFormat, result.ExitCode, "", log) +
+                string.Format(Strings.HostsUpdateFailedCodeFormat, result.ExitCode);
             return o;
+        }
+
+        /// <summary>1.2.0 (S03): причина неудачи обновления hosts для app.log (пусто при успехе).</summary>
+        public static string DescribeHostsUpdateFailureForLog(EngineRunResult result, string vpnAdapter = null)
+        {
+            if (result == null || !result.Started)
+            {
+                string err = result == null ? "неизвестная ошибка" : (result.LaunchError ?? "");
+                return string.Format(Strings.HostsUpdateFailedReasonScriptLogFormat, err);
+            }
+            if (result.ExitCode == 0) return "";
+            if (result.ExitCode == 3)
+                return string.Format(Strings.HostsUpdateFailedReasonVpnLogFormat,
+                    string.IsNullOrEmpty(vpnAdapter) ? "VPN/TUN" : vpnAdapter);
+            if (result.ExitCode == 1) return Strings.HostsUpdateFailedReasonRightsLogFormat;
+            return string.Format(Strings.HostsUpdateFailedReasonCodeLogFormat, result.ExitCode);
         }
 
         public static OperationOutcome BuildStop(StopResult result)
@@ -725,6 +772,14 @@ namespace ZapretTray.Core
         private readonly IDiscordWatchdogProbe _watchdogProbe;
         private readonly DiscordWatchdog _watchdog;
         private volatile bool _watchdogChecking;
+        // 1.2.0: read-only пробы окружения запуска (S10) и свежести блока hosts (S03).
+        private readonly IStartupEnvironmentProbe _startupProbe;
+        private readonly IHostsFreshnessProbe _hostsFreshnessProbe;
+        private HostsFreshnessResult _hostsFreshness;
+        private string _hostsFreshnessIp;
+        private DateTime _lastHostsFreshnessUtc;
+        private volatile bool _hostsFreshnessChecking;
+        private static readonly TimeSpan HostsFreshnessInterval = TimeSpan.FromMinutes(5);
         private AutostartStatus _autostartStatus;
         private volatile bool _chainCancelRequested;
         private volatile int _chainStep;
@@ -807,7 +862,8 @@ namespace ZapretTray.Core
             IProbeService probeService = null, IUpdateCheckService updateCheckService = null,
             IFlowsealUpdateService flowsealUpdateService = null, ISelfUpdateService selfUpdateService = null,
             IAutostartManager autostartManager = null, ChainCoordinator chainCoordinator = null,
-            IConsoleWindowHider consoleWindowHider = null, IDiscordWatchdogProbe watchdogProbe = null)
+            IConsoleWindowHider consoleWindowHider = null, IDiscordWatchdogProbe watchdogProbe = null,
+            IStartupEnvironmentProbe startupProbe = null, IHostsFreshnessProbe hostsFreshnessProbe = null)
         {
             if (settingsStore == null) throw new ArgumentNullException("settingsStore");
             if (activeStore == null) throw new ArgumentNullException("activeStore");
@@ -843,6 +899,12 @@ namespace ZapretTray.Core
             _watchdog = new DiscordWatchdog();
             _watchdogProbe = watchdogProbe ?? new SystemDiscordWatchdogProbe(engineHost.LogDirectory, null, null, null, _utcNow);
             _watchdogChecking = false;
+            _startupProbe = startupProbe ?? new StartupEnvironmentProbe();
+            _hostsFreshnessProbe = hostsFreshnessProbe ?? new HostsFreshnessProbe(new CurlProcessRunner());
+            _hostsFreshness = new HostsFreshnessResult();
+            _hostsFreshnessIp = "";
+            _lastHostsFreshnessUtc = DateTime.MinValue;
+            _hostsFreshnessChecking = false;
             _chainCancelRequested = false;
             _chainStep = 0;
             _chainStepText = "";
@@ -1123,6 +1185,7 @@ namespace ZapretTray.Core
                 // 1.1.0: копии hosts.bak-* читаются тем же TTL, что и hosts (не каждые 2 с).
                 _hostsBackupPath = HostsRepair.LatestBackupPath(_hostsInspector.HostsPath);
             }
+            MaybeStartHostsFreshnessCheck();
         }
 
         /// <summary>
@@ -1144,9 +1207,10 @@ namespace ZapretTray.Core
                     for (int i = 0; i < snap.Processes.Count; i++)
                     {
                         BypassProcessInfo p = snap.Processes[i];
-                        sb.Append(';').Append(p == null ? "" : (p.Name ?? "") + ":" + p.Pid);
+                        sb.Append(';').Append(p == null ? "" : (p.Name ?? "") + ":" + p.Pid + ":" + (p.Responding ? "1" : "0"));
                     }
                 }
+                sb.Append("|ur:").Append(snap.HasUnresponsiveProcess ? '1' : '0');
             }
             NetworkStatus net = _network;
             if (net == null) sb.Append("|net:null");
@@ -1172,6 +1236,9 @@ namespace ZapretTray.Core
                 sb.Append("|hb:").Append(_hostsBackupPath ?? "");
                 sb.Append("|hr:").Append(_hostsPromptDismissed ? '1' : '0');
             }
+            HostsFreshnessResult fresh = _hostsFreshness;
+            if (fresh == null) sb.Append("|hf:null");
+            else sb.Append("|hf:").Append((int)fresh.State).Append(':').Append(fresh.TestedIp ?? "").Append(':').Append(fresh.Detail ?? "");
             ActiveRun active = _active;
             sb.Append("|a:").Append(active == null ? "" : (active.Config ?? "") + ":" + (active.Source ?? ""));
             return sb.ToString();
@@ -1254,6 +1321,7 @@ namespace ZapretTray.Core
             copy.Name = source.Name;
             copy.Pid = source.Pid;
             copy.StartTimeUtc = source.StartTimeUtc;
+            copy.Responding = source.Responding;
             return copy;
         }
 
@@ -1340,6 +1408,25 @@ namespace ZapretTray.Core
 
             s.Network = _network ?? new NetworkStatus();
             s.Hosts = _hosts ?? new HostsBlockStatus();
+            s.HostsFreshness = _hostsFreshness ?? new HostsFreshnessResult();
+            s.HasUnresponsiveProcess = _snapshot != null && _snapshot.HasUnresponsiveProcess;
+
+            // 1.2.0: S10 — read-only диагностика запуска (права, bin\winws2.exe, Zone.Identifier, драйверы).
+            StartupEnvironmentInfo env;
+            try { env = _startupProbe.Probe(s.ZapretDir); }
+            catch (Exception) { env = null; }
+            if (env != null)
+            {
+                s.Winws2Exists = env.Winws2Exists;
+                s.Winws2BlockedZone = env.Winws2BlockedZone;
+                s.IsAdministrator = env.IsAdministrator;
+            }
+            StartupDiagnosticText startupDiag = StartupDiagnostics.Describe(s.Configured, s.InstalledZapretService,
+                string.Equals(s.ZapretServiceState, "Running", StringComparison.OrdinalIgnoreCase),
+                s.Processes.Count, s.HasUnresponsiveProcess, env);
+            s.StartupReason = startupDiag.Reason ?? "";
+            s.StartupHint = startupDiag.Hint ?? "";
+            s.DriverConflictWarning = startupDiag.DriverWarning ?? "";
 
             s.IsBusy = _busyKind != OperationKind.None;
             s.BusyKind = _busyKind;
@@ -1883,9 +1970,13 @@ namespace ZapretTray.Core
             RebuildState();
 
             bool conflictOrService = _snapshot.Kind == BypassKind.Conflict || _snapshot.Kind == BypassKind.ServiceManaged;
+            string startupHint = _state == null ? "" : (_state.StartupHint ?? "");
+            string startupReason = _state == null ? "" : (_state.StartupReason ?? "");
             OperationOutcome outcome = OutcomeBuilder.BuildLaunch(result, config, pidChanged, claimed,
-                _snapshot.Processes.Count, conflictOrService, activeSaveError);
+                _snapshot.Processes.Count, conflictOrService, activeSaveError, startupHint, startupReason);
             LogFiles.AppendAppLog(LogDirectory, FormatEngineResultLog("запуск ALT", result, _snapshot.Processes.Count));
+            if ((!result.Started || (result.ExitCode != 0 && result.ExitCode != 2)) && !string.IsNullOrEmpty(startupHint))
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.LaunchStartupDiagLogFormat, startupReason, startupHint));
             if (result.Started && (result.ExitCode == 0 || result.ExitCode == 2) && ShouldAutoProbeAfterLaunch()) RequestAutoProbe();
             RaiseCompleted(outcome);
         }
@@ -2245,14 +2336,23 @@ namespace ZapretTray.Core
             info.LaunchError = result.LaunchError ?? "";
             _lastEngine = info;
 
+            // 1.2.0 (S03): после штатного обновления hosts перепроверяем свежесть IP заново.
+            _hostsFreshness = new HostsFreshnessResult();
+            _hostsFreshnessIp = "";
+            _lastHostsFreshnessUtc = DateTime.MinValue;
             RefreshRaw(true, true, false);
             RefreshActiveMatching();
             EndBusy();
             RebuildState();
 
-            OperationOutcome outcome = OutcomeBuilder.BuildHostsUpdate(result);
+            string vpnAdapter = "";
+            if (_network != null && _network.Kind == NetworkStatusKind.VpnDefault)
+                vpnAdapter = string.IsNullOrEmpty(_network.AdapterNames) ? "VPN/TUN" : _network.AdapterNames;
+            OperationOutcome outcome = OutcomeBuilder.BuildHostsUpdate(result, vpnAdapter);
             LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.HostsUpdateLogFormat,
                 FormatEngineResultLog("обновление hosts", result, _snapshot.Processes.Count)));
+            string failureReason = OutcomeBuilder.DescribeHostsUpdateFailureForLog(result, vpnAdapter);
+            if (failureReason.Length > 0) LogFiles.AppendAppLog(LogDirectory, failureReason);
             RaiseCompleted(outcome);
         }
 
@@ -4158,6 +4258,94 @@ namespace ZapretTray.Core
                 catch (Exception) { }
             }
             _watchdogChecking = false;
+        }
+
+        // ======================= 1.2.0: S03 — свежесть блока hosts (read-only, в фоне) =======================
+
+        public bool IsHostsFreshnessChecking { get { return _hostsFreshnessChecking; } }
+
+        private void MaybeStartHostsFreshnessCheck()
+        {
+            if (_hostsFreshnessProbe == null) return;
+            bool eligible = _hosts != null && _hosts.Available && _hosts.HasBlock
+                && _network != null && _network.HasNetwork;
+            if (!eligible)
+            {
+                // Без сети/блока не шумим: результат сбрасывается в Unknown без записи в лог.
+                if (_hostsFreshness != null && _hostsFreshness.State != HostsFreshnessState.Unknown)
+                {
+                    _hostsFreshness = new HostsFreshnessResult();
+                    _hostsFreshnessIp = "";
+                    _lastHostsFreshnessUtc = DateTime.MinValue;
+                }
+                return;
+            }
+            if (_hostsFreshnessChecking) return;
+            string ip = _hosts.Addresses != null && _hosts.Addresses.Count > 0
+                ? (_hosts.Addresses[0] ?? "").Trim() : "";
+            if (ip.Length == 0) return;
+            DateTime now = _utcNow();
+            if (_hostsFreshness != null && _hostsFreshness.Checked
+                && string.Equals(_hostsFreshnessIp, ip, StringComparison.OrdinalIgnoreCase)
+                && now >= _lastHostsFreshnessUtc && (now - _lastHostsFreshnessUtc) < HostsFreshnessInterval)
+                return;
+
+            _hostsFreshnessChecking = true;
+            HostsBlockStatus hostsSnapshot = _hosts;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                HostsFreshnessResult result;
+                try { result = _hostsFreshnessProbe.Check(hostsSnapshot, true); }
+                catch (Exception) { result = new HostsFreshnessResult(); }
+                if (result == null) result = new HostsFreshnessResult();
+                PostToUi(delegate { CompleteHostsFreshnessCheck(ip, result); });
+            });
+        }
+
+        private void CompleteHostsFreshnessCheck(string ip, HostsFreshnessResult result)
+        {
+            _hostsFreshnessChecking = false;
+            _lastHostsFreshnessUtc = _utcNow();
+            _hostsFreshnessIp = ip ?? "";
+            HostsFreshnessResult previous = _hostsFreshness ?? new HostsFreshnessResult();
+            bool changed = previous.State != result.State
+                || !string.Equals(previous.TestedIp ?? "", result.TestedIp ?? "", StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(previous.Detail ?? "", result.Detail ?? "", StringComparison.Ordinal);
+            // Сначала пишем в лог, потом публикуем результат: иначе фоновый RefreshRaw
+            // может пересобрать состояние со Stale раньше, чем появится строка лога.
+            if (changed && result.State == HostsFreshnessState.Stale)
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.HostsStaleLogFormat,
+                    result.TestedIp ?? "", result.Host ?? HostsFreshnessProbe.TestHost, result.Detail ?? ""));
+            else if (changed && result.State == HostsFreshnessState.Fresh)
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.HostsFreshLogFormat,
+                    result.TestedIp ?? "", result.Host ?? HostsFreshnessProbe.TestHost));
+            _hostsFreshness = result;
+            if (!changed) return;
+            RebuildState();
+        }
+
+        // ======================= 1.2.0: S14 — экспорт диагностики (без сети) =======================
+
+        /// <summary>
+        /// Собирает один текстовый отчёт из текущего состояния и локальных файлов.
+        /// Сетевых запросов не делает, настройки/hosts/active.json не меняет.
+        /// </summary>
+        public DiagnosticsReport BuildDiagnosticsReport()
+        {
+            DiagnosticsContext ctx = new DiagnosticsContext();
+            ctx.Settings = _settings ?? new AppSettings();
+            string dir = _settings == null ? "" : (_settings.ZapretDir ?? "");
+            try { ctx.FlowsealVersion = UpdateCheckService.ReadFlowsealVersion(dir); }
+            catch (Exception) { ctx.FlowsealVersion = ""; }
+            ctx.HostsPath = _hostsInspector.HostsPath ?? "";
+            ctx.ActiveRun = _active;
+            ctx.ActiveFilePath = _activeStore.FilePath ?? "";
+            ctx.LocalAppData = _localAppData ?? "";
+            ctx.LogDirectory = LogDirectory ?? "";
+            ctx.GeneratedAtLocal = _utcNow().ToLocalTime();
+            ctx.AppLogTail = DiagnosticsExporter.ReadAppLogTail(LogDirectory, DiagnosticsExporter.AppLogTailLines);
+            ctx.DefaultDirectory = DiagnosticsExporter.DefaultDirectory(_localAppData);
+            return DiagnosticsExporter.Build(_state ?? new AppState(), ctx);
         }
     }
 }

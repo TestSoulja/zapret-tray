@@ -12,6 +12,13 @@ namespace ZapretTray.Core
         public string Name { get; set; }
         public int Pid { get; set; }
         public DateTime StartTimeUtc { get; set; }
+        // 1.2.0: процесс отвечает на запросы (по умолчанию true; BypassProcessApi.List ставит process.Responding).
+        public bool Responding { get; set; }
+
+        public BypassProcessInfo()
+        {
+            Responding = true;
+        }
     }
 
     public enum BypassKind
@@ -108,6 +115,8 @@ namespace ZapretTray.Core
                             info.Name = process.ProcessName;
                             info.Pid = process.Id;
                             info.StartTimeUtc = process.StartTime.ToUniversalTime();
+                            try { info.Responding = process.Responding; }
+                            catch (Exception) { info.Responding = true; }
                             result.Add(info);
                         }
                         catch (Exception)
@@ -368,6 +377,8 @@ namespace ZapretTray.Core
         public bool InstalledZapretService { get; set; }
         public string ZapretServiceState { get; set; }
         public int ZapretServiceProcessId { get; set; }
+        // 1.2.0: среди процессов winws/winws2 есть неотвечающий (Responding = false).
+        public bool HasUnresponsiveProcess { get; set; }
 
         public BypassSnapshot()
         {
@@ -461,6 +472,7 @@ namespace ZapretTray.Core
             BypassSnapshot snapshot = new BypassSnapshot();
             snapshot.Processes = (processes ?? new List<BypassProcessInfo>()).OrderBy(p => p.Pid).ToList();
             snapshot.ServiceByPid = BypassServiceMap.Build(snapshot.Processes, services);
+            snapshot.HasUnresponsiveProcess = snapshot.Processes.Any(p => p != null && !p.Responding);
 
             ServiceEntry zapret = BypassServiceMap.FindService(services, "zapret");
             if (zapret != null)

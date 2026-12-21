@@ -62,6 +62,49 @@ namespace ZapretTray.Tests
         }
     }
 
+    // 1.2.0: фейковая read-only проба окружения запуска (S10).
+    internal sealed class FakeStartupEnvironmentProbe : IStartupEnvironmentProbe
+    {
+        public StartupEnvironmentInfo Info = new StartupEnvironmentInfo();
+        public int Calls;
+        public string LastZapretDir = "";
+
+        public StartupEnvironmentInfo Probe(string zapretDir)
+        {
+            Calls++;
+            LastZapretDir = zapretDir ?? "";
+            StartupEnvironmentInfo copy = new StartupEnvironmentInfo();
+            copy.IsAdministrator = Info.IsAdministrator;
+            copy.Winws2Exists = Info.Winws2Exists;
+            copy.Winws2BlockedZone = Info.Winws2BlockedZone;
+            copy.DriverConflict = Info.DriverConflict;
+            copy.DriversDirectory = Info.DriversDirectory;
+            return copy;
+        }
+    }
+
+    // 1.2.0: фейковая проба свежести IP блока hosts (S03), без сети.
+    internal sealed class FakeHostsFreshnessProbe : IHostsFreshnessProbe
+    {
+        public HostsFreshnessResult Result = new HostsFreshnessResult();
+        public int Calls;
+        public string LastIp = "";
+        public bool LastHasNetwork;
+
+        public HostsFreshnessResult Check(HostsBlockStatus hosts, bool hasNetwork)
+        {
+            Calls++;
+            LastHasNetwork = hasNetwork;
+            LastIp = hosts != null && hosts.Addresses != null && hosts.Addresses.Count > 0 ? (hosts.Addresses[0] ?? "") : "";
+            HostsFreshnessResult copy = new HostsFreshnessResult();
+            copy.State = Result.State;
+            copy.TestedIp = Result.TestedIp;
+            copy.Host = Result.Host;
+            copy.Detail = Result.Detail;
+            return copy;
+        }
+    }
+
     internal sealed class FakeServiceProbe : IServiceProbe
     {
         public ServiceSnapshot Snapshot = new ServiceSnapshot();
@@ -511,6 +554,9 @@ namespace ZapretTray.Tests
         public FakeDiscordController Discord = new FakeDiscordController();
         public FakeProbeService Probe = new FakeProbeService();
         public FakeDiscordWatchdogProbe Watchdog = new FakeDiscordWatchdogProbe();
+        // 1.2.0: фейковые read-only пробы S10/S03 (по умолчанию без сети и без вмешательства).
+        public FakeStartupEnvironmentProbe StartupEnv = new FakeStartupEnvironmentProbe();
+        public FakeHostsFreshnessProbe HostsFreshness = new FakeHostsFreshnessProbe();
         public FakeUpdateCheckService Updates = new FakeUpdateCheckService();
         public IFlowsealUpdateService Flowseal;
         public ISelfUpdateService SelfUpdate;
@@ -563,7 +609,7 @@ namespace ZapretTray.Tests
             BypassMonitor monitor = new BypassMonitor(Processes, Services, Network, clock, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30));
             Stopper = new BypassStopper(Processes, Services, TimeSpan.FromMilliseconds(200), 5, delegate (int ms) { });
             Controller = new AppController(Settings, Active, Engine, monitor, Stopper, Hosts, Discord, LocalAppData, clock, null, Probe, Updates,
-                Flowseal, SelfUpdate, Autostart, Chain, ConsoleHider, Watchdog);
+                Flowseal, SelfUpdate, Autostart, Chain, ConsoleHider, Watchdog, StartupEnv, HostsFreshness);
             Controller.OperationCompleted += delegate (object s, OperationOutcomeEventArgs e)
             {
                 LastOutcome = e.Outcome;
@@ -693,6 +739,7 @@ namespace ZapretTray.Tests
             RunGroup("release-100", TestRelease100);
             RunGroup("release-110", TestRelease110);
                 RunGroup("scenarios", TestScenarios);
+                RunGroup("v120", TestV120);
             }
             catch (Exception ex)
             {
