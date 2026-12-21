@@ -124,8 +124,12 @@ opt-in watchdog обрывов Discord, диагностика и починка
   переснимались; новые строка голоса и чекбокс watchdog на них не показаны).
 - `THIRD-PARTY-NOTICES` и движок `fix-discord-media.ps1` v1.12.0 не изменялись.
 
-**Сборка:** `dist\ZapretTray.exe` 1.1.0 — 805 376 Б, SHA-256
-`12A6858C7570DAF37A7BB5F7DC336D30694F05E62705E76450FCFC5DBA75D696`, FileVersion 1.1.0.0.
+**Сборка:** локальная сборка из рабочего дерева — `dist\ZapretTray.exe` 1.1.0, 805 376 Б,
+SHA-256 `12A6858C7570DAF37A7BB5F7DC336D30694F05E62705E76450FCFC5DBA75D696`, FileVersion
+1.1.0.0 (в релиз не попала). **Ассет Release `v1.1.0`** (тег `v1.1.0` на `e27918f`, пересобран
+из тега 21.12.2026): `ZapretTray.exe` — 805 376 Б, SHA-256
+`1F5A4B2DF818FFCB0A43741ED96B3CB3BB1A427EB05575CF456F68985E234BCB`, FileVersion 1.1.0.0;
+`SHA256SUMS.txt` — та же сумма.
 Автотесты: 3253 проверки (3253 выполнено, 0 падений, 1 SKIP — живые процессы `winws`/`winws2`
 на машине; условный SKIP контракта `-ShowConfigs` при VPN по умолчанию не сработал — VPN не
 активен). Добавлены hosts-тесты (temp-only: raw/ytimg, «Нет», бэкап, откат, «не напоминать»,
