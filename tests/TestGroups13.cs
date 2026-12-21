@@ -92,7 +92,7 @@ namespace ZapretTray.Tests
             int logoW = 0;
             int.TryParse(wAttr, out logoW);
             Check("066 logo svg width 640-660", logoW >= 640 && logoW <= 660, "width=" + wAttr);
-            Check("066 logo svg bold 16 dense", logoSvg.Contains("font-weight=\"700\"") && logoSvg.Contains("font-size=\"16\"") &&
+            Check("066 logo svg bold 16-17 dense", logoSvg.Contains("font-weight=\"700\"") && (logoSvg.Contains("font-size=\"16\"") || logoSvg.Contains("font-size=\"17\"")) &&
                 logoSvg.Contains("Consolas") && logoSvg.Contains("Cascadia Mono") && logoSvg.Contains("Courier New") &&
                 logoSvg.Contains("monospace") && logoSvg.Contains("fill=\"#121821\"") &&
                 logoSvg.Contains("stroke=\"#283445\"") && logoSvg.Contains("fill=\"#36CC86\""));
@@ -127,12 +127,12 @@ namespace ZapretTray.Tests
                 if (wm.Success) int.TryParse(wm.Groups[1].Value, out imgW);
             }
             Check("066 readme logo width 620-660", logoImg.Success && imgW >= 620 && imgW <= 660, logoImg.Value + " w=" + imgW);
-            Check("066 readme version 066", readme.Contains("**Статус:** 0.6.6") && readme.Contains("Ручной чек-лист 0.6.6") &&
-                readme.Contains("версия 0.6.6"));
+            Check("066 readme version 067", readme.Contains("**Статус:** 0.6.7") && readme.Contains("Ручной чек-лист 0.6.7") &&
+                readme.Contains("версия 0.6.7"));
             int ssStart = readme.IndexOf("## Скриншоты", StringComparison.Ordinal);
             int ssEnd = readme.IndexOf("## Ручной чек-лист", StringComparison.Ordinal);
             string ss = ssStart >= 0 && ssEnd > ssStart ? readme.Substring(ssStart, ssEnd - ssStart) : "";
-            Check("066 readme screenshots section only 066", ss.Length > 500 && ss.Contains("0.6.6") && ss.Contains("39") &&
+            Check("066 readme screenshots section current", ss.Length > 500 && ss.Contains("0.6.7") && ss.Contains("0.6.6") && ss.Contains("39") &&
                 !ss.Contains("0.6.2") && !ss.Contains("0.6.5") && !ss.Contains("прежн") && !ss.Contains("щит"));
             Check("066 readme old icon wording removed", !readme.Contains("щит с молнией") &&
                 !readme.Contains("прежняя иконка") && !readme.Contains("старая иконка"));

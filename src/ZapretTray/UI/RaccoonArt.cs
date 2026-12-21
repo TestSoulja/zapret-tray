@@ -85,37 +85,60 @@ namespace ZapretTray.UI
             DrawAsciiArt(g, inner, ink, true, 0.9f);
         }
 
-        /// <summary>Рисует 30 строк чистого ASCII-арта (5 тонов) моноширинным шрифтом (Consolas / Cascadia Mono / monospace).</summary>
+        /// <summary>
+        /// Рисует 30 строк чистого ASCII-арта (5 тонов) моноширинным шрифтом (Consolas / Cascadia Mono / monospace).
+        /// 0.6.7: символы идут натуральным шагом шрифта (без растяжки и подгонки межсимвольного интервала);
+        /// размер шрифта подбирается по натуральной ширине строки из 64 знакомест и центрируется по ней же.
+        /// </summary>
         public static void DrawAsciiArt(Graphics g, RectangleF inner, Color ink, bool bold, float lineStepRatio)
         {
             if (g == null || inner.Width <= 0 || inner.Height <= 0) return;
-            const float charAdvance = 0.55f; // Consolas: 1126 / 2048 em
-            float emByWidth = inner.Width / (AsciiColumns * charAdvance);
+            const float charAdvance = 0.55f; // Consolas: 1126 / 2048 em (только начальная оценка размера)
             float emByHeight = inner.Height / (AsciiRows * lineStepRatio);
-            float em = Math.Min(emByWidth, emByHeight);
+            float em = Math.Min(inner.Width / (AsciiColumns * charAdvance), emByHeight);
             if (em < 1f) em = 1f;
-            float step = em * lineStepRatio;
-            float textWidth = AsciiColumns * charAdvance * em;
-            float totalHeight = AsciiRows * step;
-            float x = inner.X + (inner.Width - textWidth) / 2f;
-            float y = inner.Y + (inner.Height - totalHeight) / 2f;
             GraphicsState state = g.Save();
             try
             {
                 g.TextRenderingHint = TextRenderingHint.AntiAlias;
-                using (Font font = new Font("Consolas", em, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel))
-                using (SolidBrush brush = new SolidBrush(ink))
                 using (StringFormat sf = StringFormat.GenericTypographic)
                 {
                     sf.FormatFlags = sf.FormatFlags | StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces;
-                    for (int i = 0; i < AsciiRows; i++)
-                        g.DrawString(AsciiLines[i], font, brush, x, y + i * step, sf);
+                    // Натуральная ширина строки при текущем размере шрифта: если не влезает, уменьшаем кегль,
+                    // но не растягиваем и не сжимаем шаг символов.
+                    float textWidth;
+                    using (Font probe = new Font("Consolas", em, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel))
+                    {
+                        textWidth = MeasureNaturalLineWidth(g, probe, sf);
+                        if (textWidth > inner.Width && textWidth > 0f)
+                        {
+                            em = Math.Max(1f, em * (inner.Width / textWidth));
+                        }
+                    }
+                    float step = em * lineStepRatio;
+                    using (Font font = new Font("Consolas", em, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel))
+                    using (SolidBrush brush = new SolidBrush(ink))
+                    {
+                        textWidth = MeasureNaturalLineWidth(g, font, sf);
+                        float totalHeight = AsciiRows * step;
+                        float x = inner.X + (inner.Width - textWidth) / 2f;
+                        float y = inner.Y + (inner.Height - totalHeight) / 2f;
+                        for (int i = 0; i < AsciiRows; i++)
+                            g.DrawString(AsciiLines[i], font, brush, x, y + i * step, sf);
+                    }
                 }
             }
             finally
             {
                 g.Restore(state);
             }
+        }
+
+        /// <summary>0.6.7: натуральная ширина строки из AsciiColumns знакомест (моноширинный шрифт, без растяжки).</summary>
+        private static float MeasureNaturalLineWidth(Graphics g, Font font, StringFormat sf)
+        {
+            string probe = new string('M', AsciiColumns);
+            return g.MeasureString(probe, font, PointF.Empty, sf).Width;
         }
 
         /// <summary>

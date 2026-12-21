@@ -87,7 +87,7 @@ namespace ZapretTray.Tests
             Check("065 logo svg colors and font", logoSvg.Contains("#121821") && logoSvg.Contains("#36CC86") &&
                 logoSvg.Contains("#283445") && logoSvg.Contains("Consolas") && logoSvg.Contains("Cascadia Mono") &&
                 logoSvg.Contains("Courier New") && logoSvg.Contains("monospace") &&
-                logoSvg.Contains("font-weight=\"700\"") && logoSvg.Contains("font-size=\"16\""));
+                logoSvg.Contains("font-weight=\"700\"") && (logoSvg.Contains("font-size=\"16\"") || logoSvg.Contains("font-size=\"17\"")));
             Check("065 logo svg straight corners", !logoSvg.Contains("rx=\"") && !logoSvg.Contains("ry=\"") && !logoSvg.Contains("rounded"));
 
             // ---------- Обзорная схема: вместо щита с молнией — мини-ASCII енот на тёмной подложке.
@@ -115,8 +115,8 @@ namespace ZapretTray.Tests
             Check("066 readme logo image width 620-660", readmeLogo, logoImg.Value);
             Check("065 readme mentions green ascii raccoon", readme.Contains("ASCII-енот") && readme.Contains("зелёный ASCII-енот"));
             Check("065 readme overview kept", readme.Contains("docs/zapret-tray-overview.svg"));
-            Check("066 readme version 066", readme.Contains("**Статус:** 0.6.6") && readme.Contains("Ручной чек-лист 0.6.6") &&
-                readme.Contains("версия 0.6.6"));
+            Check("066 readme version 067", readme.Contains("**Статус:** 0.6.7") && readme.Contains("Ручной чек-лист 0.6.7") &&
+                readme.Contains("версия 0.6.7"));
             Check("065 readme old shield text removed", !readme.Contains("щит с молнией") && !readme.Contains("точка-индикатор иконки трея") &&
                 !readme.Contains("сам щит-логотип") && !readme.Contains("прежняя иконка") && !readme.Contains("старая иконка"));
             Check("065 readme tray section ascii raccoon", readme.Contains("Иконки трея") &&

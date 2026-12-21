@@ -1,38 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="648" height="478" viewBox="0 0 648 478" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="648" height="498" viewBox="0 0 648 498" role="img" aria-labelledby="title desc">
   <title id="title">Zapret Tray — зелёный ASCII-енот</title>
-  <desc id="desc">Логотип Zapret Tray: чистый енот из ASCII-символов 64×30 в 5 тонах (символы « » . + % @), жирный моноширинный 16 px, цвет #36CC86 на тёмной подложке #121821.</desc>
-  <rect width="648" height="478" fill="#121821"/>
-  <rect x="0.5" y="0.5" width="647" height="477" fill="none" stroke="#283445" stroke-width="1"/>
-  <g font-family="Consolas, 'Cascadia Mono', 'Courier New', monospace" font-weight="700" font-size="16" fill="#36CC86" xml:space="preserve">
-    <text x="26.4" y="32.0" textLength="595.2" lengthAdjust="spacing">                                                                </text>
-    <text x="26.4" y="47.0" textLength="595.2" lengthAdjust="spacing">                                                                </text>
-    <text x="26.4" y="62.0" textLength="595.2" lengthAdjust="spacing">                                                                </text>
-    <text x="26.4" y="77.0" textLength="595.2" lengthAdjust="spacing">          .%%%++..                            ..++%%+.          </text>
-    <text x="26.4" y="92.0" textLength="595.2" lengthAdjust="spacing">          %%%   . ....                    .... .   +++          </text>
-    <text x="26.4" y="107.0" textLength="595.2" lengthAdjust="spacing">         .%%+ .+...  ..++%%%%@@@@@@%%%+++..  ...+. .++          </text>
-    <text x="26.4" y="122.0" textLength="595.2" lengthAdjust="spacing">          %%+  ..++%%@@@@@@%%%%%%%%%%%%%%%%%%+...  +++          </text>
-    <text x="26.4" y="137.0" textLength="595.2" lengthAdjust="spacing">          ++. +%%%@@@@%%%%%%%%%%%%%%%%%@@@@@@%%%%. .++          </text>
-    <text x="26.4" y="152.0" textLength="595.2" lengthAdjust="spacing">            +%%%@@@@@@@@@%%%%%%%%%%@@@@@@%%%%@@@%%%+            </text>
-    <text x="26.4" y="167.0" textLength="595.2" lengthAdjust="spacing">           %%%%@@@@@@@@@@@@@@%%%%%%%%%%%%%%%%%%%%%%%+           </text>
-    <text x="26.4" y="182.0" textLength="595.2" lengthAdjust="spacing">          %%  ...++++++%%%%%%%%%%%%%%%%%++++++....  ++          </text>
-    <text x="26.4" y="197.0" textLength="595.2" lengthAdjust="spacing">         +%%%             ..+%%%%%%+..             +%%+         </text>
-    <text x="26.4" y="212.0" textLength="595.2" lengthAdjust="spacing">        .%%%%%                 ++                 +%%%%.        </text>
-    <text x="26.4" y="227.0" textLength="595.2" lengthAdjust="spacing">        %%%%%%%+                                +%%%%%%+        </text>
-    <text x="26.4" y="242.0" textLength="595.2" lengthAdjust="spacing">        %%%%%%%%   .++. +++.        .++ .+++.   %%%%%%%+        </text>
-    <text x="26.4" y="257.0" textLength="595.2" lengthAdjust="spacing">       .%%%%%%%+  .%@@+..%@%.      .%@%..+@@%.  +%%%++++.       </text>
-    <text x="26.4" y="272.0" textLength="595.2" lengthAdjust="spacing">       +%%%%%%%+               ++               ++++++++.       </text>
-    <text x="26.4" y="287.0" textLength="595.2" lengthAdjust="spacing">       +%%%%%%%%.              ..              .++++++++.       </text>
-    <text x="26.4" y="302.0" textLength="595.2" lengthAdjust="spacing">       .%%%%%%%%%+           .+..             .+++++++++.       </text>
-    <text x="26.4" y="317.0" textLength="595.2" lengthAdjust="spacing">        %%%%%%%%%%@@%++++%@@%      %@@%++++%@@%+++++++++        </text>
-    <text x="26.4" y="332.0" textLength="595.2" lengthAdjust="spacing">         %%%%%%%%@@@@@@@@@@@@@%..%@@@@@@@%+@@@%++++++++         </text>
-    <text x="26.4" y="347.0" textLength="595.2" lengthAdjust="spacing">          +%%%%%%%@@@@@@@%+%%%+..%@@@@@%+.++@@%+++++++          </text>
-    <text x="26.4" y="362.0" textLength="595.2" lengthAdjust="spacing">           .+%%%%%@@@@@@@@@%%%%@@%++..+%@@@@@%++++++.           </text>
-    <text x="26.4" y="377.0" textLength="595.2" lengthAdjust="spacing">             .++%%%%@@@@@@@@@@@@@@@@%@@@@@@@%++++..             </text>
-    <text x="26.4" y="392.0" textLength="595.2" lengthAdjust="spacing">                 .++%%%@@@@@@@@@@@@@@@@@@%%++..                 </text>
-    <text x="26.4" y="407.0" textLength="595.2" lengthAdjust="spacing">                      ..++%%%@@@@@@%%%+...                      </text>
-    <text x="26.4" y="422.0" textLength="595.2" lengthAdjust="spacing">                                                                </text>
-    <text x="26.4" y="437.0" textLength="595.2" lengthAdjust="spacing">                                                                </text>
-    <text x="26.4" y="452.0" textLength="595.2" lengthAdjust="spacing">                                                                </text>
-    <text x="26.4" y="467.0" textLength="595.2" lengthAdjust="spacing">                                                                </text>
+  <desc id="desc">Логотип Zapret Tray: чистый енот из ASCII-символов 64×30 в 5 тонах (символы « » . + % @), жирный моноширинный 17 px с натуральным шагом символов (без растяжки), шаг строк 15 px, цвет #36CC86 на тёмной подложке #121821.</desc>
+  <rect width="648" height="498" fill="#121821"/>
+  <rect x="0.5" y="0.5" width="647" height="497" fill="none" stroke="#283445" stroke-width="1"/>
+  <g font-family="Consolas, 'Cascadia Mono', 'Courier New', monospace" font-weight="700" font-size="17" letter-spacing="0" fill="#36CC86">
+    <text x="24.8" y="36.5" xml:space="preserve" style="white-space:pre">                                                                </text>
+    <text x="24.8" y="51.5" xml:space="preserve" style="white-space:pre">                                                                </text>
+    <text x="24.8" y="66.5" xml:space="preserve" style="white-space:pre">                                                                </text>
+    <text x="24.8" y="81.5" xml:space="preserve" style="white-space:pre">          .%%%++..                            ..++%%+.          </text>
+    <text x="24.8" y="96.5" xml:space="preserve" style="white-space:pre">          %%%   . ....                    .... .   +++          </text>
+    <text x="24.8" y="111.5" xml:space="preserve" style="white-space:pre">         .%%+ .+...  ..++%%%%@@@@@@%%%+++..  ...+. .++          </text>
+    <text x="24.8" y="126.5" xml:space="preserve" style="white-space:pre">          %%+  ..++%%@@@@@@%%%%%%%%%%%%%%%%%%+...  +++          </text>
+    <text x="24.8" y="141.5" xml:space="preserve" style="white-space:pre">          ++. +%%%@@@@%%%%%%%%%%%%%%%%%@@@@@@%%%%. .++          </text>
+    <text x="24.8" y="156.5" xml:space="preserve" style="white-space:pre">            +%%%@@@@@@@@@%%%%%%%%%%@@@@@@%%%%@@@%%%+            </text>
+    <text x="24.8" y="171.5" xml:space="preserve" style="white-space:pre">           %%%%@@@@@@@@@@@@@@%%%%%%%%%%%%%%%%%%%%%%%+           </text>
+    <text x="24.8" y="186.5" xml:space="preserve" style="white-space:pre">          %%  ...++++++%%%%%%%%%%%%%%%%%++++++....  ++          </text>
+    <text x="24.8" y="201.5" xml:space="preserve" style="white-space:pre">         +%%%             ..+%%%%%%+..             +%%+         </text>
+    <text x="24.8" y="216.5" xml:space="preserve" style="white-space:pre">        .%%%%%                 ++                 +%%%%.        </text>
+    <text x="24.8" y="231.5" xml:space="preserve" style="white-space:pre">        %%%%%%%+                                +%%%%%%+        </text>
+    <text x="24.8" y="246.5" xml:space="preserve" style="white-space:pre">        %%%%%%%%   .++. +++.        .++ .+++.   %%%%%%%+        </text>
+    <text x="24.8" y="261.5" xml:space="preserve" style="white-space:pre">       .%%%%%%%+  .%@@+..%@%.      .%@%..+@@%.  +%%%++++.       </text>
+    <text x="24.8" y="276.5" xml:space="preserve" style="white-space:pre">       +%%%%%%%+               ++               ++++++++.       </text>
+    <text x="24.8" y="291.5" xml:space="preserve" style="white-space:pre">       +%%%%%%%%.              ..              .++++++++.       </text>
+    <text x="24.8" y="306.5" xml:space="preserve" style="white-space:pre">       .%%%%%%%%%+           .+..             .+++++++++.       </text>
+    <text x="24.8" y="321.5" xml:space="preserve" style="white-space:pre">        %%%%%%%%%%@@%++++%@@%      %@@%++++%@@%+++++++++        </text>
+    <text x="24.8" y="336.5" xml:space="preserve" style="white-space:pre">         %%%%%%%%@@@@@@@@@@@@@%..%@@@@@@@%+@@@%++++++++         </text>
+    <text x="24.8" y="351.5" xml:space="preserve" style="white-space:pre">          +%%%%%%%@@@@@@@%+%%%+..%@@@@@%+.++@@%+++++++          </text>
+    <text x="24.8" y="366.5" xml:space="preserve" style="white-space:pre">           .+%%%%%@@@@@@@@@%%%%@@%++..+%@@@@@%++++++.           </text>
+    <text x="24.8" y="381.5" xml:space="preserve" style="white-space:pre">             .++%%%%@@@@@@@@@@@@@@@@%@@@@@@@%++++..             </text>
+    <text x="24.8" y="396.5" xml:space="preserve" style="white-space:pre">                 .++%%%@@@@@@@@@@@@@@@@@@%%++..                 </text>
+    <text x="24.8" y="411.5" xml:space="preserve" style="white-space:pre">                      ..++%%%@@@@@@%%%+...                      </text>
+    <text x="24.8" y="426.5" xml:space="preserve" style="white-space:pre">                                                                </text>
+    <text x="24.8" y="441.5" xml:space="preserve" style="white-space:pre">                                                                </text>
+    <text x="24.8" y="456.5" xml:space="preserve" style="white-space:pre">                                                                </text>
+    <text x="24.8" y="471.5" xml:space="preserve" style="white-space:pre">                                                                </text>
   </g>
 </svg>
