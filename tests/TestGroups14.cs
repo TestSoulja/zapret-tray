@@ -23,14 +23,14 @@ namespace ZapretTray.Tests
             string readme = File.ReadAllText(Path.Combine(_root, "README.md"), Encoding.UTF8);
 
             // ---------- Версия 0.6.7.
-            Eq("067 app version", "0.6.7", AppInfo.Version);
+            Eq("067 app version", "0.6.8", AppInfo.Version);
             string appDir = Path.Combine(Path.Combine(_root, "src"), "ZapretTray");
             string manifest = File.ReadAllText(Path.Combine(appDir, "app.manifest"), Encoding.UTF8);
             string program = File.ReadAllText(Path.Combine(appDir, "Program.cs"), Encoding.UTF8);
-            Check("067 manifest version", manifest.Contains("version=\"0.6.7.0\""));
-            Check("067 program version", program.Contains("AssemblyVersion(\"0.6.7.0\")") &&
-                program.Contains("AssemblyFileVersion(\"0.6.7.0\")") &&
-                program.Contains("AssemblyInformationalVersion(\"0.6.7\")"), program);
+            Check("067 manifest version", manifest.Contains("version=\"0.6.8.0\""));
+            Check("067 program version", program.Contains("AssemblyVersion(\"0.6.8.0\")") &&
+                program.Contains("AssemblyFileVersion(\"0.6.8.0\")") &&
+                program.Contains("AssemblyInformationalVersion(\"0.6.8\")"), program);
 
             // ---------- SVG: никаких textLength/lengthAdjust, натуральный шаг моноширинного шрифта.
             Check("067 logo svg no textLength", svg.IndexOf("textLength", StringComparison.OrdinalIgnoreCase) < 0);
@@ -120,15 +120,15 @@ namespace ZapretTray.Tests
                 Match wm = Regex.Match(logoImg.Value, "width\\s*=\\s*[\"']?(\\d+)", RegexOptions.IgnoreCase);
                 if (wm.Success) int.TryParse(wm.Groups[1].Value, out imgW);
             }
-            Check("067 readme logo width 640", logoImg.Success && imgW == 640, logoImg.Value + " w=" + imgW);
-            Check("067 readme version 067", readme.Contains("**Статус:** 0.6.7") && readme.Contains("Ручной чек-лист 0.6.7") &&
-                readme.Contains("версия 0.6.7") && readme.Contains("(0.6.5–0.6.7)"));
+            Check("067 readme logo removed in 068", !logoImg.Success && readme.Contains("docs/zapret-tray-overview.svg"), logoImg.Value + " w=" + imgW);
+            Check("067 readme version 068", readme.Contains("**Статус:** 0.6.8") && readme.Contains("Ручной чек-лист 0.6.8") &&
+                readme.Contains("версия 0.6.8") && readme.Contains("(0.6.5–0.6.8)"));
             int ssStart = readme.IndexOf("## Скриншоты", StringComparison.Ordinal);
             int ssEnd = readme.IndexOf("## Ручной чек-лист", StringComparison.Ordinal);
             string ss = ssStart >= 0 && ssEnd > ssStart ? readme.Substring(ssStart, ssEnd - ssStart) : "";
-            Check("067 readme screenshots honest about 067", ss.Length > 500 && ss.Contains("0.6.7") && ss.Contains("0.6.6") &&
-                ss.Contains("about-100.png") && ss.Contains("about-150.png") && ss.Contains("натуральным шагом") &&
-                ss.Contains("39") && !ss.Contains("0.6.2") && !ss.Contains("0.6.5") && !ss.Contains("прежн") && !ss.Contains("щит"));
+            Check("067 readme screenshots current 068", ss.Length > 500 && ss.Contains("0.6.8") &&
+                ss.Contains("about-100.png") && ss.Contains("about-150.png") &&
+                ss.Contains("39") && !ss.Contains("0.6.2") && !ss.Contains("0.6.5") && !ss.Contains("0.6.6") && !ss.Contains("0.6.7") && !ss.Contains("прежн") && !ss.Contains("щит"));
 
             // ---------- «О программе»: ширина строки измеряется по натуральному шагу шрифта, без растяжки.
             string artSource = File.ReadAllText(Path.Combine(Path.Combine(appDir, "UI"), "RaccoonArt.cs"), Encoding.UTF8);

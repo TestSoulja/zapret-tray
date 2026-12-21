@@ -126,14 +126,14 @@ namespace ZapretTray.Tests
                 Match wm = Regex.Match(logoImg.Value, "width\\s*=\\s*[\"']?(\\d+)", RegexOptions.IgnoreCase);
                 if (wm.Success) int.TryParse(wm.Groups[1].Value, out imgW);
             }
-            Check("066 readme logo width 620-660", logoImg.Success && imgW >= 620 && imgW <= 660, logoImg.Value + " w=" + imgW);
-            Check("066 readme version 067", readme.Contains("**Статус:** 0.6.7") && readme.Contains("Ручной чек-лист 0.6.7") &&
-                readme.Contains("версия 0.6.7"));
+            Check("066 readme logo removed 068", !logoImg.Success && readme.Contains("docs/zapret-tray-overview.svg"), logoImg.Value + " w=" + imgW);
+            Check("066 readme version 068", readme.Contains("**Статус:** 0.6.8") && readme.Contains("Ручной чек-лист 0.6.8") &&
+                readme.Contains("версия 0.6.8"));
             int ssStart = readme.IndexOf("## Скриншоты", StringComparison.Ordinal);
             int ssEnd = readme.IndexOf("## Ручной чек-лист", StringComparison.Ordinal);
             string ss = ssStart >= 0 && ssEnd > ssStart ? readme.Substring(ssStart, ssEnd - ssStart) : "";
-            Check("066 readme screenshots section current", ss.Length > 500 && ss.Contains("0.6.7") && ss.Contains("0.6.6") && ss.Contains("39") &&
-                !ss.Contains("0.6.2") && !ss.Contains("0.6.5") && !ss.Contains("прежн") && !ss.Contains("щит"));
+            Check("066 readme screenshots section current", ss.Length > 500 && ss.Contains("0.6.8") && ss.Contains("39") &&
+                !ss.Contains("0.6.2") && !ss.Contains("0.6.5") && !ss.Contains("0.6.6") && !ss.Contains("0.6.7") && !ss.Contains("прежн") && !ss.Contains("щит"));
             Check("066 readme old icon wording removed", !readme.Contains("щит с молнией") &&
                 !readme.Contains("прежняя иконка") && !readme.Contains("старая иконка"));
 

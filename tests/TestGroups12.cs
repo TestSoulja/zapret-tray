@@ -111,12 +111,11 @@ namespace ZapretTray.Tests
             // ---------- README: логотип под заголовком, упоминание ASCII-енота, версия 0.6.5.
             string readme = File.ReadAllText(Path.Combine(_root, "README.md"), Encoding.UTF8);
             Match logoImg = Regex.Match(readme, "<img[^>]*docs/zapret-tray-logo\\.svg[^>]*>", RegexOptions.IgnoreCase);
-            bool readmeLogo = logoImg.Success && Regex.IsMatch(logoImg.Value, "width\\s*=\\s*[\"']?(6[2-5][0-9]|660)", RegexOptions.IgnoreCase);
-            Check("066 readme logo image width 620-660", readmeLogo, logoImg.Value);
+            Check("066 readme logo image removed 068", !logoImg.Success && readme.Contains("docs/zapret-tray-overview.svg"), logoImg.Value);
             Check("065 readme mentions green ascii raccoon", readme.Contains("ASCII-енот") && readme.Contains("зелёный ASCII-енот"));
             Check("065 readme overview kept", readme.Contains("docs/zapret-tray-overview.svg"));
-            Check("066 readme version 067", readme.Contains("**Статус:** 0.6.7") && readme.Contains("Ручной чек-лист 0.6.7") &&
-                readme.Contains("версия 0.6.7"));
+            Check("066 readme version 068", readme.Contains("**Статус:** 0.6.8") && readme.Contains("Ручной чек-лист 0.6.8") &&
+                readme.Contains("версия 0.6.8"));
             Check("065 readme old shield text removed", !readme.Contains("щит с молнией") && !readme.Contains("точка-индикатор иконки трея") &&
                 !readme.Contains("сам щит-логотип") && !readme.Contains("прежняя иконка") && !readme.Contains("старая иконка"));
             Check("065 readme tray section ascii raccoon", readme.Contains("Иконки трея") &&

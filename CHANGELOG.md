@@ -6,6 +6,40 @@
 по [Semantic Versioning](https://semver.org/lang/ru/). Полные исторические описания версий,
 старые чек-листы и списки скриншотов перенесены в архив [docs/history](docs/history/README.md).
 
+## [0.6.8] - 2026-12-21
+
+### Removed
+- Лого-картинка ASCII-енота из README (`<img src="docs/zapret-tray-logo.svg" ... width="640">`
+  под заголовком) убрана: README начинается с «# Zapret Tray», краткого описания и
+  overview-схемы `docs/zapret-tray-overview.svg`; ASCII-лого в README больше не показывается.
+  Пункт «Главное» переписан — речь только об иконке-еноте в трее, «О программе» и
+  приложении, без лого в README. Ссылка на логотип из «Ссылок» убрана; файл
+  `docs/zapret-tray-logo.svg` оставлен в docs.
+
+### Changed
+- ASCII-арт енота оставлен прежним — чистый 5-тоновый арт 0.6.6/0.6.7 (64×30, ` .+%@`,
+  `zapret-tray-raccoon-ascii-clean.txt`): `RaccoonArt.cs`, `docs/zapret-tray-logo.svg`
+  (648×498, жирный моноширинный 17 px, шаг строк 15 px, `letter-spacing="0"`, без
+  `textLength`/`lengthAdjust`, `xml:space="preserve"` и `style="white-space:pre"` на каждом
+  `<text>`), `docs/zapret-tray-overview.svg` (мини-енот блока трея, 233 прямоугольника) и
+  `Resources/app.ico` (8 PNG-кадров 16–256) — тот же арт; иконки трея 16/20/24/32 — статус
+  окрашивает всего енота, форма одна, альфа-маска на 16 и 32 px совпадает.
+- Пересняты все 39 скриншотов в `docs/screenshots` на сборке 0.6.8 (PrintWindow, полное
+  окно; в футере статуса и «О программе» — версия 0.6.8, в заголовках, баннерах,
+  «О программе» и листе иконок — чистый ASCII-енот; `chain-done-notification.png` —
+  настоящий Windows toast, снятый с экрана).
+- README (версия 0.6.8, чек-лист 0.6.8, раздел скриншотов только 0.6.8), `CHANGELOG.md`,
+  `docs/history/0.6.8.md`, `docs/history/README.md`.
+- Тесты: новая группа `bugfix-068` (версия 0.6.8; арт совпадает с чистым 5-тоновым
+  `zapret-tray-raccoon-ascii-clean.txt`; SVG-логотип из того же арта без растяжки;
+  отсутствие лого-картинки в README; overview из того же арта; все 39 скриншотов 0.6.8
+  с sha256; `app.ico` и иконки трея); обновлены проверки версии, README и логотипа.
+
+**Сборка:** `dist\ZapretTray.exe` — 736 256 Б, SHA-256
+`3D2CB881267E729B6981D0BE417665E82AB42D8F0DEE6EFCB5EC588F4D5CFA61`. Автотесты: 2869 проверок.
+
+Подробнее: [docs/history/0.6.8.md](docs/history/0.6.8.md).
+
 ## [0.6.7] - 2026-12-21
 
 ### Fixed
