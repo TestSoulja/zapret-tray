@@ -85,10 +85,12 @@ namespace ZapretTray.UI
         private readonly FlatButton _checkTrayUpdateButton;
         private readonly FlatButton _runChainButton;
         private readonly FlatButton _cancelChainButton;
+        private readonly FlatButton _cancelAutoSelectButton;
         private readonly FlatButton _repairAutostartButton;
         private readonly FlatCheckBox _autostartCheck;
         private readonly Label _autostartStatus;
         private readonly Label _chainProgress;
+        private readonly Label _autoSelectProgress;
 
         private readonly CardPanel _actionsCard;
         private readonly Label _actionsHeader;
@@ -114,6 +116,7 @@ namespace ZapretTray.UI
         private bool _updatesHintShown;
         private AppState _state;
         private int _contentHeight;
+        private int _contentWidth;
         private int _bannerHeight;
 
         public bool AllowClose { get; set; }
@@ -127,6 +130,7 @@ namespace ZapretTray.UI
         public event EventHandler CheckTrayUpdateRequested;
         public event EventHandler RunChainRequested;
         public event EventHandler CancelChainRequested;
+        public event EventHandler CancelAutoSelectRequested;
         public event EventHandler RepairAutostartRequested;
         public Action<bool> AutostartToggleRequested;
         public event EventHandler RestartDiscordRequested;
@@ -152,6 +156,9 @@ namespace ZapretTray.UI
         public FlatButton CheckTrayUpdateButton { get { return _checkTrayUpdateButton; } }
         public FlatButton RunChainButton { get { return _runChainButton; } }
         public FlatButton CancelChainButton { get { return _cancelChainButton; } }
+        public FlatButton CancelAutoSelectButton { get { return _cancelAutoSelectButton; } }
+        public string AutoSelectProgressText { get { return _autoSelectProgress.Visible ? _autoSelectProgress.Text : ""; } }
+        public bool AutoSelectProgressVisible { get { return _autoSelectProgress.Visible; } }
         public FlatButton RepairAutostartButton { get { return _repairAutostartButton; } }
         public FlatCheckBox AutostartCheck { get { return _autostartCheck; } }
         public FlatCheckBox AutostartCheckBox { get { return _autostartCheck; } }
@@ -169,6 +176,19 @@ namespace ZapretTray.UI
         public string UpdatesTrayText { get { return _updatesTray.Text; } }
         public int ContentHeight { get { return _contentHeight; } }
         public int ViewportHeight { get { return _scroll.ClientSize.Height; } }
+        /// <summary>Текущее смещение прокрутки по вертикали (0 — верх). Для тестов и скриншотов.</summary>
+        public int ScrollY
+        {
+            get { return Math.Max(0, -_scroll.AutoScrollPosition.Y); }
+            set
+            {
+                int max = MaxScrollY;
+                if (value < 0) value = 0;
+                if (value > max) value = max;
+                _scroll.AutoScrollPosition = new Point(0, value);
+            }
+        }
+        public int MaxScrollY { get { return Math.Max(0, _contentHeight - _scroll.ClientSize.Height); } }
 
         public string CheckTitleAt(int index)
         {
@@ -275,7 +295,6 @@ namespace ZapretTray.UI
             _scroll.BackColor = Theme.PageBackground;
             _scroll.AccessibleName = Strings.AccessibleBackdrop;
             _scroll.Resize += delegate { LayoutContent(); };
-            _scroll.MouseWheel += delegate { };
 
             _content = new Panel();
             _content.BackColor = Theme.PageBackground;
@@ -348,6 +367,9 @@ namespace ZapretTray.UI
             _cancelChainButton = NewButton(Strings.ButtonCancelChain, FlatButtonStyle.Danger);
             _cancelChainButton.Click += delegate { Raise(CancelChainRequested); };
             _cancelChainButton.Visible = false;
+            _cancelAutoSelectButton = NewButton(Strings.ButtonCancelAutoSelect, FlatButtonStyle.Danger);
+            _cancelAutoSelectButton.Click += delegate { Raise(CancelAutoSelectRequested); };
+            _cancelAutoSelectButton.Visible = false;
             _repairAutostartButton = NewButton(Strings.AutostartRepairButton, FlatButtonStyle.Secondary);
             _repairAutostartButton.Click += delegate { Raise(RepairAutostartRequested); };
             _repairAutostartButton.Visible = false;
@@ -366,6 +388,8 @@ namespace ZapretTray.UI
             _autostartStatus.Visible = false;
             _chainProgress = NewLabel("", _bodyBoldFont, Theme.AccentButton, ContentAlignment.MiddleLeft, true);
             _chainProgress.Visible = false;
+            _autoSelectProgress = NewLabel("", _bodyBoldFont, Theme.AccentButton, ContentAlignment.MiddleLeft, true);
+            _autoSelectProgress.Visible = false;
 
             _updatesCard.Controls.Add(_updatesHeader);
             _updatesCard.Controls.Add(_updatesTime);
@@ -375,6 +399,7 @@ namespace ZapretTray.UI
             _updatesCard.Controls.Add(_autostartCheck);
             _updatesCard.Controls.Add(_autostartStatus);
             _updatesCard.Controls.Add(_repairAutostartButton);
+            _updatesCard.Controls.Add(_autoSelectProgress);
             _updatesCard.Controls.Add(_chainProgress);
             _updatesCard.Controls.Add(_checkUpdatesButton);
             _updatesCard.Controls.Add(_checkTrayUpdateButton);
@@ -413,14 +438,16 @@ namespace ZapretTray.UI
                 _openFolderButton, _openLogButton
             };
             foreach (FlatButton b in allButtons) _actionsCard.Controls.Add(b);
+            _actionsCard.Controls.Add(_cancelAutoSelectButton);
             _content.Controls.Add(_actionsCard);
 
             _scroll.Controls.Add(_content);
 
             // Порядок добавления: Fill-панель первой, нижняя панель — последней.
+            // Шаг 4: без BringToFront у футера — иначе Fill-панель занимает всю высоту и низ
+            // содержимого уезжает под футер (порядок добавления задаёт порядок докинга).
             Controls.Add(_scroll);
             Controls.Add(_footer);
-            _footer.BringToFront();
 
             // Размеры окна зависят от DPI (масштаб уже известен).
             _footer.Height = Px(FooterLogicalHeight);
@@ -447,6 +474,7 @@ namespace ZapretTray.UI
             _autostartCheck.TabIndex = 14;
             _cancelChainButton.TabIndex = 15;
             _repairAutostartButton.TabIndex = 16;
+            _cancelAutoSelectButton.TabIndex = 17;
 
             _selectedConfigRow.Combo.SelectedIndexChanged += delegate
             {
@@ -671,6 +699,8 @@ namespace ZapretTray.UI
             _inLayout = true;
             try
             {
+                // Шаг 4: запоминаем позицию прокрутки до пересборки — иначе каждые 2 с она прыгает вверх.
+                Point savedScroll = _scroll.AutoScrollPosition;
                 int formW = _scroll.ClientSize.Width;
                 if (formW < Px(320)) formW = Px(BaseWidth);
                 int pad = Px(20);
@@ -785,6 +815,7 @@ namespace ZapretTray.UI
                 int autoStatusH = _autostartStatus.Visible
                     ? MeasureTextHeight(_autostartStatus.Text, _smallFont, Math.Max(1, innerW - Px(4))) + Px(2) : 0;
                 int repairH = _repairAutostartButton.Visible ? Px(34) + Px(8) : 0;
+                int autoProgressH = _autoSelectProgress.Visible ? Px(26) + Px(2) : 0;
                 int chainH = _chainProgress.Visible ? Px(26) + Px(2) : 0;
                 int updTop = cardPad + headerH + Px(4);
                 int uy = updTop;
@@ -810,6 +841,11 @@ namespace ZapretTray.UI
                     _repairAutostartButton.SetBounds(innerLeftPad, uy, repairW, Px(34));
                     uy += repairH;
                 }
+                if (_autoSelectProgress.Visible)
+                {
+                    _autoSelectProgress.SetBounds(innerLeftPad, uy, innerW, Px(24));
+                    uy += autoProgressH + Px(4);
+                }
                 if (_chainProgress.Visible)
                 {
                     _chainProgress.SetBounds(innerLeftPad, uy, innerW, Px(24));
@@ -829,22 +865,42 @@ namespace ZapretTray.UI
                 // ---------- «Действия» ----------
                 int actionsPadTop = cardPad + headerH + Px(4);
                 _actionsHeader.SetBounds(innerLeftPad, cardPad, innerW, headerH);
-                ButtonRow[] rows = new ButtonRow[]
-                {
-                    new ButtonRow(_autoSelectButton, _startButton, _stopButton, _probeButton),
-                    new ButtonRow(_restartDiscordButton, _removePinsButton, _chooseFolderButton),
-                    new ButtonRow(_openFolderButton, _openLogButton)
-                };
-                int buttonsH = LayoutButtonRows(innerLeftPad, actionsPadTop, innerW, rows);
+                List<ButtonRow> actionRows = new List<ButtonRow>();
+                actionRows.Add(new ButtonRow(_autoSelectButton, _startButton, _stopButton, _probeButton));
+                actionRows.Add(new ButtonRow(_restartDiscordButton, _removePinsButton, _chooseFolderButton));
+                actionRows.Add(new ButtonRow(_openFolderButton, _openLogButton));
+                if (_cancelAutoSelectButton.Visible) actionRows.Add(new ButtonRow(_cancelAutoSelectButton));
+                int buttonsH = LayoutButtonRows(innerLeftPad, actionsPadTop, innerW, actionRows.ToArray());
                 int actionsH = actionsPadTop + buttonsH + cardPad;
                 _actionsCard.SetBounds(cardX, y, cardW, actionsH);
                 // Кнопки — дочерние элементы карточки, поэтому их координаты относительно неё.
                 y += actionsH + pad;
 
-                _contentHeight = y;
-                _content.SetBounds(0, 0, formW, y);
-                int minH = _scroll.ClientSize.Height;
-                _scroll.AutoScrollMinSize = new Size(0, Math.Max(0, y));
+                int newW = formW;
+                int newH = y;
+                Size wantedMin = new Size(0, Math.Max(0, newH));
+                bool sizeChanged = newW != _contentWidth || newH != _contentHeight;
+                _contentHeight = newH;
+                _contentWidth = newW;
+                // Восстанавливаем сохранённую позицию прокрутки (и ограничиваем её новым низом).
+                int targetX = Math.Max(0, -savedScroll.X);
+                int targetY = Math.Max(0, -savedScroll.Y);
+                int maxY = Math.Max(0, newH - _scroll.ClientSize.Height);
+                if (targetY > maxY) targetY = maxY;
+                // Если размеры не изменились — не трогаем bounds вовсе (иначе AutoScrollPosition сбрасывается).
+                if (sizeChanged || _content.Width != newW || _content.Height != newH
+                    || _scroll.AutoScrollMinSize != wantedMin)
+                {
+                    // Ребёнок AutoScroll-панели должен стоять в прокрученных координатах:
+                    // SetBounds(0, 0, …) при ненулевом скролле раздувает DisplayRectangle на величину скролла.
+                    _content.SetBounds(-targetX, -targetY, newW, newH);
+                    _scroll.AutoScrollMinSize = wantedMin;
+                }
+                Point current = _scroll.AutoScrollPosition;
+                int currentX = Math.Max(0, -current.X);
+                int currentY = Math.Max(0, -current.Y);
+                if (currentX != targetX || currentY != targetY)
+                    _scroll.AutoScrollPosition = new Point(targetX, targetY);
                 _content.Invalidate(true);
             }
             finally
@@ -1067,6 +1123,14 @@ namespace ZapretTray.UI
                 bool cancelEnabled = s.ChainRunning && s.CanCancelChain;
                 SetButton(_cancelChainButton, cancelEnabled,
                     cancelEnabled ? "" : (s.CancelChainBlockedReason ?? ""));
+
+                // ---------- Ход комбинированного автоподбора ----------
+                _autoSelectProgress.Visible = s.AutoSelectRunning;
+                _autoSelectProgress.Text = s.AutoSelectRunning ? (s.AutoSelectProgressText ?? "") : "";
+                _cancelAutoSelectButton.Visible = s.AutoSelectRunning;
+                bool cancelAutoEnabled = s.AutoSelectRunning && s.CanCancelAutoSelect;
+                SetButton(_cancelAutoSelectButton, cancelAutoEnabled,
+                    cancelAutoEnabled ? "" : (s.CancelAutoSelectBlockedReason ?? ""));
 
                 // ---------- Кнопки ----------
                 string selectedDisplay = string.IsNullOrEmpty(s.SelectedConfig) ? "—" : s.SelectedConfig;

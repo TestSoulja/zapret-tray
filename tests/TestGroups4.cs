@@ -67,7 +67,8 @@ namespace ZapretTray.Tests
                 Check("auto ok last engine", s.LastEngine != null && s.LastEngine.Kind == OperationKind.AutoSelect && s.LastEngine.Started && s.LastEngine.ExitCode == 0 && s.LastLaunch == s.LastEngine);
                 ActiveRun run = h.Active.Load();
                 Check("auto ok active", run != null && run.Config == "general (ALT 10).bat" && run.Source == "auto" && run.Processes.Count == 1 && run.Processes[0].Pid == 200);
-                EqInt("auto ok auto probe event", 1, h.AutoProbeCount);
+                // Шаг 4: проба выполняется внутри автоподбора, отдельное событие AutoProbeRequested не нужно.
+                EqInt("auto ok auto probe event", 0, h.AutoProbeCount);
                 EqInt("auto ok probe calls", 1, h.Probe.Calls);
                 Check("auto ok probe fresh", s.Probe != null && s.Probe.Completed && !s.ProbeStale);
                 Check("auto ok verdict green", s.Verdict.Color == StatusColor.Green && s.IconKind == TrayIconKind.Running, s.Verdict.Color + "/" + s.IconKind);
@@ -110,7 +111,8 @@ namespace ZapretTray.Tests
                 Check("auto replace success", h.LastOutcome.IsSuccess && c.State.ClaimedConfig == "general (ALT 2).bat" && c.State.ClaimedSource == "auto");
                 ActiveRun run = h.Active.Load();
                 Check("auto replace active", run != null && run.Config == "general (ALT 2).bat" && run.Source == "auto" && run.Processes.Count == 1 && run.Processes[0].Pid == 200);
-                Check("auto replace green", c.State.Verdict.Color == StatusColor.Green && h.AutoProbeCount == 1, c.State.Verdict.Color + "/" + h.AutoProbeCount);
+                Check("auto replace green", c.State.Verdict.Color == StatusColor.Green && h.AutoProbeCount == 0 && h.Probe.Calls == 1,
+                    c.State.Verdict.Color + "/" + h.AutoProbeCount + "/" + h.Probe.Calls);
             }
 
             // Code 0 without a live process is an error, no claim, no auto probe.
@@ -243,7 +245,7 @@ namespace ZapretTray.Tests
                 Check("auto throw resumed", !c.State.IsBusy && c.State.CanExit);
             }
 
-            // YouTube limited/failed does NOT change the auto-select outcome (criterion is Discord media).
+            // Шаг 4: YouTube limited/failed на всех ALT -> перебор остальных ALT и жёлтый итог с возвратом первого Discord-OK.
             {
                 Harness h = new Harness(tmp, "auto-yt-limited");
                 h.SaveSettings("general.bat");
@@ -251,11 +253,16 @@ namespace ZapretTray.Tests
                 FakeAutoSelectEngine(h, 0, 200, "general (ALT 2).bat");
                 AppController c = h.MakeController();
                 Check("auto yt limited op", h.RunOp(delegate { return c.TryAutoSelect(); }));
-                Check("auto yt limited still success", h.LastOutcome.IsSuccess && h.LastOutcome.Title == Strings.AutoSelectSuccessTitle && c.State.ClaimedConfig == "general (ALT 2).bat");
+                Check("auto yt limited fallback warning", h.LastOutcome.IsWarning && !h.LastOutcome.IsError &&
+                    h.LastOutcome.Title == Strings.AutoSelectYoutubeFailedTitle &&
+                    h.LastOutcome.Message.Contains("проверено: general (ALT 2).bat, general (ALT 10).bat, general.bat") &&
+                    c.State.ClaimedConfig == "general (ALT 2).bat", h.LastOutcome.Title + "|" + h.LastOutcome.Message);
                 AppState s = c.State;
                 Check("auto yt limited verdict yellow", s.Verdict.Color == StatusColor.Yellow && s.IconKind == TrayIconKind.YoutubeWarning, s.Verdict.Color + "/" + s.IconKind);
                 Eq("auto yt limited description", "YouTube: ограничен — HTTP 429", s.Verdict.Description);
-                EqInt("auto yt limited engine once", 1, h.Engine.Calls.Count);
+                // Кандидат ALT 2 + остальные ALT 10 и general.bat (движок не смог применить их — last-config остался ALT 2).
+                EqInt("auto yt limited engine calls", 3, h.Engine.Calls.Count);
+                EqInt("auto yt limited probe calls", 1, h.Probe.Calls);
                 Check("auto yt limited active written", File.Exists(h.Active.FilePath) && h.Active.Load().Config == "general (ALT 2).bat");
             }
             {
@@ -265,7 +272,8 @@ namespace ZapretTray.Tests
                 FakeAutoSelectEngine(h, 0, 200, "general (ALT 2).bat");
                 AppController c = h.MakeController();
                 Check("auto yt failed op", h.RunOp(delegate { return c.TryAutoSelect(); }));
-                Check("auto yt failed still success", h.LastOutcome.IsSuccess && c.State.ClaimedConfig == "general (ALT 2).bat");
+                Check("auto yt failed fallback warning", h.LastOutcome.IsWarning && h.LastOutcome.Title == Strings.AutoSelectYoutubeFailedTitle &&
+                    c.State.ClaimedConfig == "general (ALT 2).bat", h.LastOutcome.Title + "|" + h.LastOutcome.Message);
                 Check("auto yt failed verdict yellow", c.State.Verdict.Color == StatusColor.Yellow && c.State.Verdict.Description.Contains("YouTube (сайт): не отвечает"), c.State.Verdict.Description);
             }
 

@@ -41,12 +41,19 @@ namespace ZapretTray.Core
         public string Reason { get; set; }
         public List<int> BeforePids { get; set; }
         public EngineRunResult Result { get; set; }
+        // Шаг 4: комбинированный критерий Discord+YouTube.
+        public int TotalConfigs { get; set; }
+        public int CheckedCount { get; set; }
+        public List<string> CheckedConfigs { get; set; }
+        public bool YoutubeOk { get; set; }
+        public bool Cancelled { get; set; }
 
         public ChainAutoSelectInfo()
         {
             Winner = "";
             Reason = "";
             BeforePids = new List<int>();
+            CheckedConfigs = new List<string>();
         }
     }
 
@@ -193,7 +200,8 @@ namespace ZapretTray.Core
         {
             if (probe == null || probe.Youtube == null) return Strings.ChainYoutubeUnknown;
             string state = probe.Youtube.State ?? "";
-            if (string.Equals(state, ProbeConstants.StateOk, StringComparison.Ordinal)) return Strings.ChainYoutubeOk;
+            if (string.Equals(state, ProbeConstants.StateOk, StringComparison.Ordinal))
+                return probe.Youtube.ViaDoh ? Strings.ChainYoutubeOkDoh : Strings.ChainYoutubeOk;
             if (string.IsNullOrEmpty(state)) return Strings.ChainYoutubeUnknown;
             string detail = !string.IsNullOrEmpty(probe.Youtube.Reason)
                 ? ProbeText.DescribeReason(probe.Youtube.Reason) : StatusEvaluator.YoutubeShortState(state);
@@ -542,43 +550,102 @@ namespace ZapretTray.Core
                     {
                         auto.Ran = true;
                         auto.BeforePids = snap.Processes.Select(p => p.Pid).OrderBy(p => p).ToList();
-                        EngineRunResult run;
-                        try
-                        {
-                            run = _engine.Run(EngineCommands.AutoSelect(dir),
-                                callbacks.EngineLine != null ? callbacks.EngineLine : (Action<string>)null);
-                        }
+                        AutoSelectFlow flow = new AutoSelectFlow(_engine, _probe,
+                            delegate { return _monitor.GetBypassSnapshot(true); },
+                            _localAppData, _logDirectory, dir,
+                            callbacks.EngineLine,
+                            null,
+                            isCancelled,
+                            _utcNow);
+                        AutoSelectFlowResult fr;
+                        try { fr = flow.Run(auto.BeforePids); }
                         catch (Exception ex)
                         {
-                            run = new EngineRunResult();
-                            run.Started = false;
-                            run.ExitCode = -1;
-                            run.LaunchError = ex.Message;
+                            fr = new AutoSelectFlowResult();
+                            fr.Outcome = AutoSelectFlowOutcome.EarlyEngineFailure;
+                            EngineRunResult err = new EngineRunResult();
+                            err.Started = false;
+                            err.ExitCode = -1;
+                            err.LaunchError = ex.Message ?? "";
+                            err.LogPath = "";
+                            fr.FirstResult = err;
+                            fr.EngineResult = err;
                         }
-                        if (run == null)
+                        auto.Result = fr.EngineResult ?? fr.FirstResult;
+                        auto.TotalConfigs = fr.TotalConfigs;
+                        auto.CheckedCount = fr.CheckedCount;
+                        auto.CheckedConfigs = new List<string>(fr.CheckedConfigs);
+
+                        if (fr.Outcome == AutoSelectFlowOutcome.EarlyEngineFailure)
                         {
-                            run = new EngineRunResult();
-                            run.Started = false;
-                            run.ExitCode = -1;
-                            run.LaunchError = "нет результата";
+                            string reason = EvaluateAutoSelect(dir, fr.FirstResult, auto);
+                            if (string.IsNullOrEmpty(reason))
+                            {
+                                auto.LeftLive = true;
+                                auto.YoutubeOk = false;
+                                altPart = string.Format(Strings.ChainAltFormat, auto.Winner);
+                                result.SelectedConfig = auto.Winner;
+                                Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect,
+                                    "победитель " + auto.Winner));
+                            }
+                            else
+                            {
+                                auto.LeftLive = false;
+                                auto.Reason = string.Format(Strings.ChainAutoSelectFailedFormat, reason);
+                                altPart = auto.Reason;
+                                result.Warnings.Add(auto.Reason);
+                                Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect, auto.Reason));
+                            }
                         }
-                        auto.Result = run;
-                        string reason = EvaluateAutoSelect(dir, run, auto);
-                        if (string.IsNullOrEmpty(reason))
+                        else if (fr.Outcome == AutoSelectFlowOutcome.Cancelled)
+                        {
+                            auto.Cancelled = true;
+                            auto.LeftLive = true;
+                            auto.Winner = fr.FirstDiscordOk;
+                            auto.YoutubeOk = false;
+                            result.SelectedConfig = fr.FirstDiscordOk;
+                            result.Probe = fr.Probe ?? result.Probe;
+                            string cancelledText = string.Format(Strings.ChainAutoSelectCancelledFormat, fr.CheckedCount, fr.TotalConfigs);
+                            Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect, cancelledText));
+                            return FinishCancelled(result, flowsealPart, trayPart, cancelledText, cancelledText);
+                        }
+                        else if (fr.Outcome == AutoSelectFlowOutcome.Success)
                         {
                             auto.LeftLive = true;
-                            altPart = string.Format(Strings.ChainAltFormat, auto.Winner);
-                            result.SelectedConfig = auto.Winner;
+                            auto.Winner = fr.Winner;
+                            auto.YoutubeOk = true;
+                            result.SelectedConfig = fr.Winner;
+                            result.Probe = fr.Probe;
+                            altPart = string.Format(Strings.ChainAutoSelectYoutubeOkFormat, fr.Winner, fr.CheckedCount, fr.TotalConfigs);
                             Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect,
-                                "победитель " + auto.Winner));
+                                "победитель " + fr.Winner + " (Discord + YouTube OK, проверено " + fr.CheckedCount + " из " + fr.TotalConfigs + ")"));
+                        }
+                        else if (fr.Outcome == AutoSelectFlowOutcome.DiscordOnly)
+                        {
+                            auto.LeftLive = true;
+                            auto.Winner = fr.FirstDiscordOk;
+                            auto.YoutubeOk = false;
+                            result.SelectedConfig = fr.FirstDiscordOk;
+                            result.Probe = fr.Probe ?? fr.FirstProbe ?? result.Probe;
+                            string note = string.Format(Strings.AutoSelectFallbackNoteFormat, fr.TotalConfigs, fr.CheckedNames);
+                            altPart = string.Format(Strings.ChainAutoSelectYoutubeFailedFormat, fr.FirstDiscordOk, fr.TotalConfigs);
+                            if (!result.Warnings.Contains(note)) result.Warnings.Add(note);
+                            if (!fr.RestoreVerifiedDiscord)
+                                result.Warnings.Add(string.Format(Strings.AutoSelectRestoreFailedNoteFormat, fr.FirstDiscordOk));
+                            Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect,
+                                altPart + "; " + note));
                         }
                         else
                         {
-                            auto.LeftLive = false;
-                            auto.Reason = string.Format(Strings.ChainAutoSelectFailedFormat, reason);
-                            altPart = auto.Reason;
-                            result.Warnings.Add(auto.Reason);
-                            Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect, auto.Reason));
+                            // CandidateDiscordNotOk: Discord не OK уже на первом кандидате — без перебора.
+                            auto.LeftLive = true;
+                            auto.Winner = fr.Winner;
+                            auto.YoutubeOk = false;
+                            result.SelectedConfig = fr.Winner;
+                            result.Probe = fr.Probe;
+                            altPart = string.Format(Strings.ChainAltFormat, fr.Winner);
+                            Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect,
+                                "победитель " + fr.Winner + " (Discord не OK — перебор YouTube не запускался)"));
                         }
                     }
                 }
@@ -726,6 +793,23 @@ namespace ZapretTray.Core
                         string reason = string.Format(Strings.ChainReasonDiscordNotOkFormat, DiscordReason(result.Probe));
                         if (!result.Warnings.Contains(reason)) result.Warnings.Add(reason);
                         Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepLaunch, reason));
+                    }
+                }
+                // Критерий шага 4: YouTube OK обязателен для зелёного итога; иначе — жёлтая оговорка без перебора.
+                if (result.Probe != null && result.Probe.Youtube != null
+                    && !string.Equals(result.Probe.Youtube.State, ProbeConstants.StateOk, StringComparison.Ordinal))
+                {
+                    bool youtubeWarned = false;
+                    for (int wi = 0; wi < result.Warnings.Count; wi++)
+                    {
+                        string w = result.Warnings[wi] ?? "";
+                        if (w.IndexOf("YouTube", StringComparison.OrdinalIgnoreCase) >= 0) { youtubeWarned = true; break; }
+                    }
+                    if (!youtubeWarned)
+                    {
+                        string ytReason = string.Format(Strings.ChainReasonYoutubeNotOkFormat, YoutubeSummary(result.Probe));
+                        result.Warnings.Add(ytReason);
+                        Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepLaunch, ytReason));
                     }
                 }
                 if (string.IsNullOrEmpty(altPart)) altPart = Strings.ChainAltNotNeeded;

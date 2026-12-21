@@ -431,7 +431,9 @@ namespace ZapretTray.Core
             v.Color = StatusColor.Green;
             v.IconKind = TrayIconKind.Running;
             v.Title = Strings.VerdictGreenTitle;
-            v.Description = string.Format(Strings.VerdictGreenDescriptionFormat, sourceLabel, shortName);
+            bool viaDoh = youtube != null && youtube.ViaDoh;
+            v.Description = string.Format(viaDoh ? Strings.VerdictGreenDescriptionDohFormat : Strings.VerdictGreenDescriptionFormat,
+                sourceLabel, shortName);
             v.Tooltip = ClampTooltip(string.Format(Strings.TooltipRunningFullFormat, shortName));
             Apply(s, v);
         }
@@ -600,9 +602,9 @@ namespace ZapretTray.Core
             switch (state)
             {
                 case ProbeConstants.StateOk:
-                    return MakeRow("youtube", Strings.CheckYoutube, CheckMark.Ok, string.Format(Strings.CheckYoutubeOkFormat, code, secs), time);
+                    return MakeRow("youtube", Strings.CheckYoutube, CheckMark.Ok, string.Format(y.ViaDoh ? Strings.CheckYoutubeOkDohFormat : Strings.CheckYoutubeOkFormat, code, secs), time);
                 case ProbeConstants.StateLimited:
-                    return MakeRow("youtube", Strings.CheckYoutube, CheckMark.Warn, string.Format(Strings.CheckYoutubeLimitedFormat, code, secs), time);
+                    return MakeRow("youtube", Strings.CheckYoutube, CheckMark.Warn, string.Format(y.ViaDoh ? Strings.CheckYoutubeLimitedDohFormat : Strings.CheckYoutubeLimitedFormat, code, secs), time);
                 case ProbeConstants.StateFailed:
                     return MakeRow("youtube", Strings.CheckYoutube, CheckMark.Fail, string.Format(Strings.CheckYoutubeFailedFormat, reason, secs), time);
                 default:

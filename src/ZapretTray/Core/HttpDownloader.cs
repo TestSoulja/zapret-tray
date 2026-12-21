@@ -31,6 +31,12 @@ namespace ZapretTray.Core
 
     public sealed class HttpDownloader : IHttpDownloader
     {
+        static HttpDownloader()
+        {
+            // В exe без app.config .NET Framework оставляет Ssl3|Tls; GitHub требует TLS 1.2+.
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+        }
+
         public const int MaxRedirects = 5;
         public const int BufferSize = 65536;
         public const long DefaultMaxBytes = 256L * 1024 * 1024;

@@ -115,6 +115,12 @@ namespace ZapretTray.Core
         public string ChooseFolderBlockedReason { get; set; }
         public bool CanAutoSelect { get; set; }
         public string AutoSelectBlockedReason { get; set; }
+        // Шаг 4: ход и отмена комбинированного автоподбора.
+        public bool AutoSelectRunning { get; set; }
+        public string AutoSelectProgressText { get; set; }
+        public bool AutoSelectCancelPending { get; set; }
+        public bool CanCancelAutoSelect { get; set; }
+        public string CancelAutoSelectBlockedReason { get; set; }
         public bool CanProbe { get; set; }
         public string ProbeBlockedReason { get; set; }
         public bool CanCheckUpdates { get; set; }
@@ -169,6 +175,8 @@ namespace ZapretTray.Core
             ExitBlockedReason = "";
             ChooseFolderBlockedReason = "";
             AutoSelectBlockedReason = "";
+            AutoSelectProgressText = "";
+            CancelAutoSelectBlockedReason = "";
             ProbeBlockedReason = "";
             CheckUpdatesBlockedReason = "";
             Autostart = new AutostartStatus();
@@ -616,6 +624,8 @@ namespace ZapretTray.Core
         private volatile int _chainStep;
         private volatile string _chainStepText;
         private volatile string _chainSummary;
+        private volatile bool _autoSelectCancelRequested;
+        private volatile string _autoSelectProgress;
         private readonly string _localAppData;
         private readonly Func<DateTime> _utcNow;
         private readonly SynchronizationContext _uiContext;
@@ -705,6 +715,8 @@ namespace ZapretTray.Core
             _chainStep = 0;
             _chainStepText = "";
             _chainSummary = "";
+            _autoSelectCancelRequested = false;
+            _autoSelectProgress = "";
             _configs = new List<string>();
             _selectedConfig = "";
             _busyKind = OperationKind.None;
@@ -1065,6 +1077,33 @@ namespace ZapretTray.Core
                 s.ChainProgressText = "";
                 s.CanCancelChain = false;
                 s.CancelChainBlockedReason = Strings.ChainCancelNotAvailable;
+            }
+
+            // ----- Шаг 4: ход и отмена комбинированного автоподбора -----
+            bool autoSelectRunning = _busyKind == OperationKind.AutoSelect;
+            s.AutoSelectRunning = autoSelectRunning;
+            s.AutoSelectCancelPending = _autoSelectCancelRequested;
+            if (autoSelectRunning)
+            {
+                string progress = _autoSelectProgress ?? "";
+                s.AutoSelectProgressText = progress.Length == 0 ? ""
+                    : (progress + " · " + StatusEvaluator.FormatElapsed(s.BusyElapsed));
+                if (_autoSelectCancelRequested)
+                {
+                    s.CanCancelAutoSelect = false;
+                    s.CancelAutoSelectBlockedReason = Strings.AutoSelectCancelPending;
+                }
+                else
+                {
+                    s.CanCancelAutoSelect = true;
+                    s.CancelAutoSelectBlockedReason = "";
+                }
+            }
+            else
+            {
+                s.AutoSelectProgressText = "";
+                s.CanCancelAutoSelect = false;
+                s.CancelAutoSelectBlockedReason = Strings.AutoSelectCancelNotAvailable;
             }
 
             StatusEvaluator.Evaluate(s);
@@ -1517,7 +1556,10 @@ namespace ZapretTray.Core
             RebuildState();
         }
 
-        /// <summary>Автоподбор конфига движком: без -Config, с -RestartZapret -NoPrompt.</summary>
+        /// <summary>
+        /// Комбинированный автоподбор (шаг 4): кандидат движка (без -Config), проверка Discord+YouTube;
+        /// при Discord OK и YouTube не OK — перебор остальных ALT в естественном порядке.
+        /// </summary>
         public bool TryAutoSelect()
         {
             if (_busyKind != OperationKind.None) return false;
@@ -1529,38 +1571,222 @@ namespace ZapretTray.Core
 
             string dir = _settings.ZapretDir;
             List<int> beforePids = _snapshot.Processes.Select(p => p.Pid).OrderBy(p => p).ToList();
+            _autoSelectCancelRequested = false;
+            _autoSelectProgress = Strings.AutoSelectProgressCandidate;
 
             BeginBusy(OperationKind.AutoSelect, Strings.OpAutoSelect);
             ThreadPool.QueueUserWorkItem(delegate
             {
-                EngineRunResult result;
+                AutoSelectFlowResult flowResult;
                 try
                 {
-                    result = _engineHost.Run(EngineCommands.AutoSelect(dir),
-                        delegate (string line) { _lastEngineLine = line ?? ""; });
+                    AutoSelectFlow flow = new AutoSelectFlow(_engineHost, _probe,
+                        delegate { return _monitor.GetBypassSnapshot(true); },
+                        _localAppData, LogDirectory, dir,
+                        delegate (string line) { _lastEngineLine = line ?? ""; },
+                        delegate (int idx, int total, string name)
+                        {
+                            _autoSelectProgress = string.Format(Strings.AutoSelectProgressFormat, idx, total, name);
+                            PostToUi(delegate { if (_busyKind == OperationKind.AutoSelect) RebuildState(); });
+                        },
+                        delegate { return _autoSelectCancelRequested; },
+                        _utcNow);
+                    flowResult = flow.Run(beforePids);
                 }
                 catch (Exception ex)
                 {
-                    result = new EngineRunResult();
-                    result.Started = false;
-                    result.ExitCode = -1;
-                    result.LaunchError = ex.Message;
-                    result.LogPath = "";
-                    result.FinishedAtUtc = _utcNow();
+                    flowResult = new AutoSelectFlowResult();
+                    EngineRunResult none = new EngineRunResult();
+                    none.Started = false;
+                    none.ExitCode = -1;
+                    none.LaunchError = ex.Message ?? "";
+                    none.LogPath = "";
+                    none.FinishedAtUtc = _utcNow();
+                    flowResult.Outcome = AutoSelectFlowOutcome.EarlyEngineFailure;
+                    flowResult.FirstResult = none;
+                    flowResult.EngineResult = none;
                 }
-                PostToUi(delegate { CompleteAutoSelect(beforePids, result); });
+                PostToUi(delegate { CompleteAutoSelect(beforePids, flowResult); });
             });
             return true;
         }
 
-        private void CompleteAutoSelect(List<int> beforePids, EngineRunResult result)
+        /// <summary>Отмена автоподбора: перебор прерывается между конфигами; текущая проверка доводится до конца.</summary>
+        public bool TryCancelAutoSelect()
         {
+            if (_busyKind != OperationKind.AutoSelect || _autoSelectCancelRequested) return false;
+            _autoSelectCancelRequested = true;
+            LogFiles.AppendAppLog(LogDirectory, Strings.AutoSelectLogCancel);
+            RebuildState();
+            return true;
+        }
+
+        private string ClaimAutoConfig(string config)
+        {
+            string found = FlowsealConfigs.FindIgnoreCase(_configs, config);
+            if (found == null) return "конфиг не найден";
+            _selectedConfig = found;
+            if (_settings != null)
+            {
+                _settings.SelectedConfig = found;
+                TrySaveSettings();
+            }
+            ActiveRun run = new ActiveRun();
+            run.Config = found;
+            run.Source = "auto";
+            run.StartedAtUtc = _utcNow();
+            foreach (BypassProcessInfo process in _snapshot.Processes)
+            {
+                ActiveProcessInfo item = new ActiveProcessInfo();
+                item.Name = process.Name;
+                item.Pid = process.Pid;
+                item.StartTimeUtc = process.StartTimeUtc;
+                run.Processes.Add(item);
+            }
+            try
+            {
+                _activeStore.Save(run);
+                _active = run;
+                _previousActiveFileExists = true;
+                return "";
+            }
+            catch (Exception ex)
+            {
+                _active = null;
+                _previousActiveFileExists = File.Exists(_activeStore.FilePath);
+                return ex.Message ?? "ошибка";
+            }
+        }
+
+        private void CompleteAutoSelect(List<int> beforePids, AutoSelectFlowResult flow)
+        {
+            if (flow == null)
+            {
+                flow = new AutoSelectFlowResult();
+                EngineRunResult none = new EngineRunResult();
+                none.Started = false;
+                none.ExitCode = -1;
+                none.LaunchError = "нет результата";
+                none.LogPath = "";
+                none.FinishedAtUtc = _utcNow();
+                flow.Outcome = AutoSelectFlowOutcome.EarlyEngineFailure;
+                flow.FirstResult = none;
+                flow.EngineResult = none;
+            }
+            EngineRunResult first = flow.FirstResult ?? flow.EngineResult;
+            EngineRunResult result = flow.Outcome == AutoSelectFlowOutcome.EarlyEngineFailure
+                ? (flow.FirstResult ?? flow.EngineResult)
+                : (flow.EngineResult ?? flow.FirstResult);
             if (result == null)
             {
                 result = new EngineRunResult();
                 result.Started = false;
                 result.ExitCode = -1;
                 result.LaunchError = "нет результата";
+                result.LogPath = "";
+                result.FinishedAtUtc = _utcNow();
+            }
+            if (first == null) first = result;
+
+            RefreshRaw(true, true, true);
+            List<int> afterPids = _snapshot.Processes.Select(p => p.Pid).OrderBy(p => p).ToList();
+            bool pidChanged = !SetEquals(beforePids ?? new List<int>(), afterPids);
+            string lastChoiceRaw = FlowsealConfigs.ReadLastChoice(_localAppData);
+            bool conflictOrService = _snapshot.Kind == BypassKind.Conflict || _snapshot.Kind == BypassKind.ServiceManaged;
+
+            string winner = "";
+            bool configClaimed = false;
+            string activeSaveError = "";
+            OperationOutcome outcome;
+            bool requestAutoProbe = false;
+            bool hasFinalProbe = false;
+            ProbeResults finalProbe = flow.Probe ?? flow.FirstProbe;
+
+            if (flow.Outcome == AutoSelectFlowOutcome.EarlyEngineFailure)
+            {
+                outcome = OutcomeBuilder.BuildAutoSelect(first, "", pidChanged, false, _snapshot.Processes.Count,
+                    conflictOrService, "", lastChoiceRaw);
+                requestAutoProbe = first.Started && (first.ExitCode == 0 || first.ExitCode == 2) && ShouldAutoProbeAfterLaunch();
+            }
+            else
+            {
+                winner = flow.Winner ?? "";
+                if (!string.IsNullOrEmpty(winner))
+                {
+                    string found = FlowsealConfigs.FindIgnoreCase(_configs, winner);
+                    if (found != null)
+                    {
+                        winner = found;
+                        activeSaveError = ClaimAutoConfig(found);
+                        configClaimed = activeSaveError.Length == 0;
+                    }
+                    else
+                    {
+                        winner = "";
+                    }
+                }
+                hasFinalProbe = finalProbe != null;
+                string log = result.LogPath ?? "";
+                string logSuffix = log.Length > 0 ? "\n\nЛог: " + log : "";
+                string notConfirmedMessage = activeSaveError.Length > 0
+                    ? string.Format(Strings.LaunchActiveSaveFailedMessage, activeSaveError, log)
+                    : string.Format(Strings.AutoSelectNoWinnerMessageFormat,
+                        string.IsNullOrEmpty(lastChoiceRaw) ? Strings.AutoSelectLastChoiceEmpty : lastChoiceRaw, log);
+
+                outcome = new OperationOutcome();
+                outcome.Kind = OperationKind.AutoSelect;
+                outcome.LogPath = log;
+                if (flow.Outcome == AutoSelectFlowOutcome.CandidateDiscordNotOk)
+                {
+                    if (configClaimed)
+                    {
+                        outcome.Title = Strings.AutoSelectSuccessTitle;
+                        outcome.Message = string.Format(Strings.AutoSelectSuccessDiscordNotOkMessageFormat, winner);
+                    }
+                    else
+                    {
+                        outcome.IsWarning = true;
+                        outcome.Title = Strings.AutoSelectNotConfirmedTitle;
+                        outcome.Message = notConfirmedMessage;
+                    }
+                }
+                else if (flow.Outcome == AutoSelectFlowOutcome.Success)
+                {
+                    if (configClaimed)
+                    {
+                        outcome.Title = Strings.AutoSelectSuccessTitle;
+                        outcome.Message = string.Format(Strings.AutoSelectSuccessMessageFormat, winner, flow.CheckedCount, flow.TotalConfigs);
+                    }
+                    else
+                    {
+                        outcome.IsWarning = true;
+                        outcome.Title = Strings.AutoSelectNotConfirmedTitle;
+                        outcome.Message = notConfirmedMessage;
+                    }
+                }
+                else if (flow.Outcome == AutoSelectFlowOutcome.DiscordOnly)
+                {
+                    outcome.IsWarning = true;
+                    outcome.Title = Strings.AutoSelectYoutubeFailedTitle;
+                    string message = string.Format(Strings.AutoSelectYoutubeFailedMessageFormat,
+                        flow.TotalConfigs, flow.CheckedNames, winner);
+                    if (!flow.RestoreVerifiedDiscord)
+                        message += "\n" + string.Format(Strings.AutoSelectRestoreFailedNoteFormat, winner);
+                    outcome.Message = message + logSuffix;
+                }
+                else
+                {
+                    outcome.IsWarning = true;
+                    outcome.Title = Strings.AutoSelectCancelledTitle;
+                    string message = string.IsNullOrEmpty(winner)
+                        ? string.Format(Strings.AutoSelectCancelledNoWinnerFormat,
+                            flow.CheckedCount, flow.TotalConfigs, flow.CheckedNames)
+                        : string.Format(Strings.AutoSelectCancelledMessageFormat,
+                            flow.CheckedCount, flow.TotalConfigs, flow.CheckedNames, winner);
+                    if (!flow.RestoreVerifiedDiscord && !string.IsNullOrEmpty(winner))
+                        message += "\n" + string.Format(Strings.AutoSelectRestoreFailedNoteFormat, winner);
+                    outcome.Message = message + logSuffix;
+                }
             }
 
             LastEngineInfo info = new LastEngineInfo();
@@ -1574,70 +1800,30 @@ namespace ZapretTray.Core
             _lastEngine = info;
             _lastLaunch = info;
 
-            RefreshRaw(true, true, true);
-            List<int> afterPids = _snapshot.Processes.Select(p => p.Pid).OrderBy(p => p).ToList();
-            bool pidChanged = !SetEquals(beforePids, afterPids);
-
-            string lastChoiceRaw = FlowsealConfigs.ReadLastChoice(_localAppData);
-            string winner = "";
-            bool configClaimed = false;
-            string activeSaveError = "";
-            bool conflictOrService = _snapshot.Kind == BypassKind.Conflict || _snapshot.Kind == BypassKind.ServiceManaged;
-
-            if (result.Started && result.ExitCode == 0 && !conflictOrService && pidChanged
-                && _snapshot.Kind == BypassKind.RunningManual && _snapshot.Processes.Count == 1)
-            {
-                string found = FlowsealConfigs.FindIgnoreCase(_configs, lastChoiceRaw);
-                if (found != null)
-                {
-                    winner = found;
-                    _selectedConfig = found;
-                    if (_settings != null)
-                    {
-                        _settings.SelectedConfig = found;
-                        TrySaveSettings();
-                    }
-                    ActiveRun run = new ActiveRun();
-                    run.Config = found;
-                    run.Source = "auto";
-                    run.StartedAtUtc = _utcNow();
-                    foreach (BypassProcessInfo process in _snapshot.Processes)
-                    {
-                        ActiveProcessInfo item = new ActiveProcessInfo();
-                        item.Name = process.Name;
-                        item.Pid = process.Pid;
-                        item.StartTimeUtc = process.StartTimeUtc;
-                        run.Processes.Add(item);
-                    }
-                    try
-                    {
-                        _activeStore.Save(run);
-                        _active = run;
-                        _previousActiveFileExists = true;
-                        configClaimed = true;
-                    }
-                    catch (Exception ex)
-                    {
-                        activeSaveError = ex.Message;
-                        _active = null;
-                        _previousActiveFileExists = File.Exists(_activeStore.FilePath);
-                    }
-                }
-            }
             if (!configClaimed) RefreshActiveMatching();
-            if (_probeResults != null) _probeStale = true;
 
+            if (flow.Outcome == AutoSelectFlowOutcome.EarlyEngineFailure)
+            {
+                if (_probeResults != null) _probeStale = true;
+            }
+            else if (hasFinalProbe)
+            {
+                _probeResults = finalProbe;
+                _probeStale = false;
+                _probeHadBypass = _snapshot != null && _snapshot.Processes.Count > 0;
+            }
+
+            _autoSelectCancelRequested = false;
+            _autoSelectProgress = "";
             EndBusy();
             RebuildState();
 
-            OperationOutcome outcome = OutcomeBuilder.BuildAutoSelect(result, winner, pidChanged, configClaimed,
-                _snapshot.Processes.Count, conflictOrService, activeSaveError, lastChoiceRaw);
             LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.EngineResultLogFormat,
                 "автоподбор", result.Started, result.Started ? result.ExitCode.ToString() : "нет",
                 _snapshot.Processes.Count, result.LogPath ?? ""));
             if (configClaimed && !string.IsNullOrEmpty(winner))
                 LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.ConfigSelectedLogFormat, winner));
-            if (result.Started && (result.ExitCode == 0 || result.ExitCode == 2) && ShouldAutoProbeAfterLaunch()) RequestAutoProbe();
+            if (requestAutoProbe) RequestAutoProbe();
             RaiseCompleted(outcome);
         }
 

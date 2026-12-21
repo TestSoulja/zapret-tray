@@ -23,6 +23,15 @@ namespace ZapretTray.Core
         public const int YoutubeMaxTimeSec = 8;
         public const int OverallLimitMs = 30000;
 
+        // Шаг 4: DoH-fallback для YouTube при отказе системного DNS (curl exit 6).
+        public const string DohGoogleUrl = "https://dns.google/dns-query";
+        public const string DohGoogleHost = "dns.google";
+        public const string DohGoogleIp = "8.8.8.8";
+        public const string DohCloudflareUrl = "https://cloudflare-dns.com/dns-query";
+        public const string DohCloudflareHost = "cloudflare-dns.com";
+        public const string DohCloudflareIp = "1.1.1.1";
+        public const int DohMaxTimeSec = 8;
+
         public const string StateOk = "ok";
         public const string StatePartial = "partial";
         public const string StateFailed = "failed";
@@ -33,6 +42,7 @@ namespace ZapretTray.Core
         public const string ReasonTimeout = "timeout";
         public const string ReasonTls = "tls";
         public const string ReasonDns = "dns";
+        public const string ReasonDnsBoth = "dns_system_and_doh";
         public const string ReasonRefused = "refused";
         public const string ReasonHttp403 = "http_403";
         public const string ReasonHttp421 = "http_421";
@@ -70,6 +80,7 @@ namespace ZapretTray.Core
                 case ProbeConstants.ReasonTimeout: return "таймаут";
                 case ProbeConstants.ReasonTls: return "TLS-ошибка";
                 case ProbeConstants.ReasonDns: return "DNS не разрешился";
+                case ProbeConstants.ReasonDnsBoth: return "DNS не разрешился (системный DNS и DoH)";
                 case ProbeConstants.ReasonRefused: return "соединение отклонено";
                 case ProbeConstants.ReasonHttp403: return "HTTP 403";
                 case ProbeConstants.ReasonHttp421: return "HTTP 421";
@@ -149,6 +160,33 @@ namespace ZapretTray.Core
         }
     }
 
+    /// <summary>Одна попытка проверки YouTube: системный DNS или DoH (с --resolve или без).</summary>
+    public sealed class YoutubeProbeAttempt
+    {
+        public string Path { get; set; }
+        public string Server { get; set; }
+        public bool ResolveUsed { get; set; }
+        public string ResolveIp { get; set; }
+        public string Arguments { get; set; }
+        public int ExitCode { get; set; }
+        public string HttpCode { get; set; }
+        public string State { get; set; }
+        public string Reason { get; set; }
+        public long ElapsedMs { get; set; }
+
+        public YoutubeProbeAttempt()
+        {
+            Path = "";
+            Server = "";
+            ResolveIp = "";
+            Arguments = "";
+            ExitCode = -1;
+            HttpCode = "";
+            State = "";
+            Reason = "";
+        }
+    }
+
     public sealed class YoutubeProbeStatus
     {
         public string State { get; set; }
@@ -156,6 +194,15 @@ namespace ZapretTray.Core
         public string HttpCode { get; set; }
         public int ExitCode { get; set; }
         public long ElapsedMs { get; set; }
+        /// <summary>Ответ получен через DoH (системный DNS не разрешил хост).</summary>
+        public bool ViaDoh { get; set; }
+        /// <summary>DoH-сервер, через который получен ответ: dns.google / cloudflare-dns.com.</summary>
+        public string DohServer { get; set; }
+        /// <summary>Для DoH-хоста дополнительно использован --resolve с IP.</summary>
+        public bool DohResolveUsed { get; set; }
+        /// <summary>И системный DNS, и все DoH-попытки завершились DNS-ошибкой.</summary>
+        public bool DnsBothFailed { get; set; }
+        public List<YoutubeProbeAttempt> Attempts { get; set; }
 
         public YoutubeProbeStatus()
         {
@@ -163,6 +210,20 @@ namespace ZapretTray.Core
             Reason = ProbeConstants.ReasonInternal;
             HttpCode = "";
             ExitCode = -1;
+            DohServer = "";
+            Attempts = new List<YoutubeProbeAttempt>();
+        }
+
+        /// <summary>Короткое описание пути для лога: system / doh:сервер(+resolve) / dns_system_and_doh.</summary>
+        public string PathLabel
+        {
+            get
+            {
+                if (ViaDoh) return "doh:" + (string.IsNullOrEmpty(DohServer) ? "?" : DohServer) + (DohResolveUsed ? "+resolve" : "");
+                if (DnsBothFailed) return "dns_system_and_doh";
+                if (Attempts != null && Attempts.Count > 1) return "system+doh_failed";
+                return "system";
+            }
         }
     }
 
@@ -424,8 +485,7 @@ namespace ZapretTray.Core
 
                 LogFiles.AppendAppLog(_logDirectory, string.Format(Strings.ProbeLogFormat,
                     results.Discord.State + "/" + results.Discord.Reason + " (" + results.Discord.HttpSummary + ")",
-                    results.Youtube.State + "/" + results.Youtube.Reason +
-                        (string.IsNullOrEmpty(results.Youtube.HttpCode) ? "" : " (" + results.Youtube.HttpCode + ")"),
+                    YoutubeLogSummary(results.Youtube),
                     results.DurationMs, results.OverallError));
                 return results;
             }
@@ -550,6 +610,24 @@ namespace ZapretTray.Core
             return r;
         }
 
+        /// <summary>Аргументы curl для YouTube через DoH; при DNS-отказе DoH-хоста добавляется --resolve.</summary>
+        public static string YoutubeDohArguments(string dohUrl, string resolveHost, string resolveIp)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("-s -o NUL -m ");
+            sb.Append(ProbeConstants.DohMaxTimeSec.ToString(CultureInfo.InvariantCulture));
+            sb.Append(" -w \"%{http_code}\" --doh-url ");
+            sb.Append(dohUrl);
+            if (!string.IsNullOrEmpty(resolveHost) && !string.IsNullOrEmpty(resolveIp))
+            {
+                sb.Append(" --resolve ");
+                sb.Append(resolveHost).Append(":443:").Append(resolveIp);
+            }
+            sb.Append(' ');
+            sb.Append(ProbeConstants.YoutubeUrl);
+            return sb.ToString();
+        }
+
         private YoutubeProbeStatus ProbeYoutube(Stopwatch overall, bool hasCurl)
         {
             YoutubeProbeStatus status = new YoutubeProbeStatus();
@@ -559,89 +637,185 @@ namespace ZapretTray.Core
                 status.Reason = ProbeConstants.ReasonNoCurl;
                 return status;
             }
+
+            // 1. Системный DNS — как раньше. DoH вызывается только при DNS-ошибке (curl exit 6).
+            YoutubeProbeAttempt system;
+            string error;
+            if (!RunYoutubeAttempt(overall, YoutubeArguments(), "system", "", "", false, out system, out error))
+            {
+                status.State = ProbeConstants.StateError;
+                status.Reason = error;
+                return status;
+            }
+            status.Attempts.Add(system);
+            ApplyYoutubeAttempt(status, system, false);
+            if (!(system.State == ProbeConstants.StateFailed && system.ExitCode == 6)) return status;
+
+            // 2. DoH-fallback: dns.google, затем cloudflare-dns.com.
+            //    Если сам DoH-хост не резолвится (exit 6 уже на DoH) — повтор с --resolve на IP.
+            string[] dohUrls = new string[] { ProbeConstants.DohGoogleUrl, ProbeConstants.DohCloudflareUrl };
+            string[] dohHosts = new string[] { ProbeConstants.DohGoogleHost, ProbeConstants.DohCloudflareHost };
+            string[] dohIps = new string[] { ProbeConstants.DohGoogleIp, ProbeConstants.DohCloudflareIp };
+            for (int i = 0; i < dohUrls.Length; i++)
+            {
+                YoutubeProbeAttempt plain;
+                string plainArgs = YoutubeDohArguments(dohUrls[i], null, null);
+                if (!RunYoutubeAttempt(overall, plainArgs, "doh", dohHosts[i], "", false, out plain, out error))
+                {
+                    status.Attempts.Add(plain);
+                    status.State = ProbeConstants.StateError;
+                    status.Reason = error;
+                    return status;
+                }
+                status.Attempts.Add(plain);
+                if (plain.State != ProbeConstants.StateFailed)
+                {
+                    ApplyYoutubeAttempt(status, plain, true);
+                    status.DohServer = dohHosts[i];
+                    status.DohResolveUsed = false;
+                    return status;
+                }
+                if (plain.ExitCode != 6) continue;
+
+                YoutubeProbeAttempt resolved;
+                string resolveArgs = YoutubeDohArguments(dohUrls[i], dohHosts[i], dohIps[i]);
+                if (!RunYoutubeAttempt(overall, resolveArgs, "doh-resolve", dohHosts[i], dohIps[i], true, out resolved, out error))
+                {
+                    status.Attempts.Add(resolved);
+                    status.State = ProbeConstants.StateError;
+                    status.Reason = error;
+                    return status;
+                }
+                status.Attempts.Add(resolved);
+                if (resolved.State != ProbeConstants.StateFailed)
+                {
+                    ApplyYoutubeAttempt(status, resolved, true);
+                    status.DohServer = dohHosts[i];
+                    status.DohResolveUsed = true;
+                    return status;
+                }
+            }
+
+            // 3. И системный DNS, и DoH не дали результата — честная причина.
+            YoutubeProbeAttempt last = status.Attempts[status.Attempts.Count - 1];
+            status.State = ProbeConstants.StateFailed;
+            status.Reason = ProbeConstants.ReasonDnsBoth;
+            status.DnsBothFailed = true;
+            status.HttpCode = "";
+            status.ExitCode = last.ExitCode;
+            status.ElapsedMs = last.ElapsedMs;
+            return status;
+        }
+
+        private bool RunYoutubeAttempt(Stopwatch overall, string arguments, string path, string server, string resolveIp,
+            bool resolveUsed, out YoutubeProbeAttempt attempt, out string errorReason)
+        {
+            attempt = new YoutubeProbeAttempt();
+            attempt.Path = path;
+            attempt.Server = server ?? "";
+            attempt.ResolveIp = resolveIp ?? "";
+            attempt.ResolveUsed = resolveUsed;
+            attempt.Arguments = arguments ?? "";
+            errorReason = "";
+
             int remaining = _overallLimitMs - (int)overall.ElapsedMilliseconds;
             if (remaining <= 0)
             {
-                status.State = ProbeConstants.StateError;
-                status.Reason = ProbeConstants.ReasonOverallTimeout;
-                return status;
+                errorReason = ProbeConstants.ReasonOverallTimeout;
+                return false;
             }
 
             ProbeProcessResult pr;
             try
             {
-                pr = _runner.Run(_curlPath, YoutubeArguments(), remaining);
+                pr = _runner.Run(_curlPath, arguments, remaining);
             }
             catch (Exception)
             {
-                status.State = ProbeConstants.StateError;
-                status.Reason = ProbeConstants.ReasonStartFailed;
-                return status;
+                errorReason = ProbeConstants.ReasonStartFailed;
+                return false;
             }
             if (pr == null)
             {
-                status.State = ProbeConstants.StateError;
-                status.Reason = ProbeConstants.ReasonStartFailed;
-                return status;
+                errorReason = ProbeConstants.ReasonStartFailed;
+                return false;
             }
-            status.ElapsedMs = pr.ElapsedMs;
-            status.ExitCode = pr.ExitCode;
+            attempt.ElapsedMs = pr.ElapsedMs;
+            attempt.ExitCode = pr.ExitCode;
             if (pr.TimedOut)
             {
-                status.State = ProbeConstants.StateError;
-                status.Reason = ProbeConstants.ReasonOverallTimeout;
-                return status;
+                errorReason = ProbeConstants.ReasonOverallTimeout;
+                return false;
             }
             if (!pr.Started)
             {
-                status.State = ProbeConstants.StateError;
-                status.Reason = ProbeConstants.ReasonStartFailed;
-                return status;
+                errorReason = ProbeConstants.ReasonStartFailed;
+                return false;
             }
 
-            status.HttpCode = ExtractHttpCode(pr.StandardOutput);
+            attempt.HttpCode = ExtractHttpCode(pr.StandardOutput);
             if (pr.ExitCode == 0)
             {
                 int code;
-                if (status.HttpCode.Length == 0 || !int.TryParse(status.HttpCode, NumberStyles.None, CultureInfo.InvariantCulture, out code))
+                if (attempt.HttpCode.Length == 0 || !int.TryParse(attempt.HttpCode, NumberStyles.None, CultureInfo.InvariantCulture, out code))
                 {
-                    status.State = ProbeConstants.StateFailed;
-                    status.Reason = ProbeConstants.ReasonNoHttpCode;
-                    return status;
+                    attempt.State = ProbeConstants.StateFailed;
+                    attempt.Reason = ProbeConstants.ReasonNoHttpCode;
+                    return true;
                 }
                 if (code >= 200 && code <= 399)
                 {
-                    status.State = ProbeConstants.StateOk;
-                    status.Reason = ProbeConstants.ReasonOk;
-                    return status;
+                    attempt.State = ProbeConstants.StateOk;
+                    attempt.Reason = ProbeConstants.ReasonOk;
+                    return true;
                 }
                 if (code == 429)
                 {
-                    status.State = ProbeConstants.StateLimited;
-                    status.Reason = ProbeConstants.ReasonHttp429;
-                    return status;
+                    attempt.State = ProbeConstants.StateLimited;
+                    attempt.Reason = ProbeConstants.ReasonHttp429;
+                    return true;
                 }
                 if (code >= 400 && code <= 499)
                 {
-                    status.State = ProbeConstants.StateLimited;
-                    status.Reason = ProbeConstants.ReasonHttp4xx;
-                    return status;
+                    attempt.State = ProbeConstants.StateLimited;
+                    attempt.Reason = ProbeConstants.ReasonHttp4xx;
+                    return true;
                 }
                 if (code >= 500 && code <= 599)
                 {
-                    status.State = ProbeConstants.StateLimited;
-                    status.Reason = ProbeConstants.ReasonHttp5xx;
-                    return status;
+                    attempt.State = ProbeConstants.StateLimited;
+                    attempt.Reason = ProbeConstants.ReasonHttp5xx;
+                    return true;
                 }
                 // 1xx и прочее — не считаем успехом.
-                status.State = ProbeConstants.StateFailed;
-                status.Reason = ProbeConstants.ReasonNoHttpCode;
-                return status;
+                attempt.State = ProbeConstants.StateFailed;
+                attempt.Reason = ProbeConstants.ReasonNoHttpCode;
+                return true;
             }
 
-            status.State = ProbeConstants.StateFailed;
-            status.Reason = ClassifyFailure(pr.ExitCode);
-            return status;
+            attempt.State = ProbeConstants.StateFailed;
+            attempt.Reason = ClassifyFailure(pr.ExitCode);
+            return true;
+        }
+
+        private static void ApplyYoutubeAttempt(YoutubeProbeStatus status, YoutubeProbeAttempt attempt, bool viaDoh)
+        {
+            status.State = attempt.State;
+            status.Reason = attempt.Reason;
+            status.HttpCode = attempt.HttpCode;
+            status.ExitCode = attempt.ExitCode;
+            status.ElapsedMs = attempt.ElapsedMs;
+            status.ViaDoh = viaDoh && attempt.State != ProbeConstants.StateError;
+        }
+
+        /// <summary>Строка YouTube для лога проверок: путь (system/DoH) и число попыток.</summary>
+        public static string YoutubeLogSummary(YoutubeProbeStatus y)
+        {
+            if (y == null) return "";
+            string s = (y.State ?? "") + "/" + (y.Reason ?? "") +
+                (string.IsNullOrEmpty(y.HttpCode) ? "" : " (" + y.HttpCode + ")") +
+                " [путь=" + y.PathLabel + ", попыток=" + (y.Attempts == null ? 0 : y.Attempts.Count) + "]";
+            return s;
         }
 
         public static string ClassifyFailure(int exitCode)

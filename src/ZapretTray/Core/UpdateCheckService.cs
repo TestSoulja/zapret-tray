@@ -42,6 +42,12 @@ namespace ZapretTray.Core
     /// <summary>Продакшн-клиент: только HTTPS GET, без повторов и без скачивания файлов.</summary>
     public sealed class WebRequestHttpClient : IHttpClient
     {
+        static WebRequestHttpClient()
+        {
+            // В exe без app.config .NET Framework оставляет Ssl3|Tls; GitHub требует TLS 1.2+.
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+        }
+
         public HttpResponse Get(string url, int timeoutMs)
         {
             HttpResponse result = new HttpResponse();

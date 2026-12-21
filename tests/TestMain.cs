@@ -565,6 +565,10 @@ namespace ZapretTray.Tests
                 RunGroup("controller-step3", TestControllerStep3);
                 RunGroup("ui-step3", TestUiStep3);
                 RunGroup("idle", TestIdle);
+                RunGroup("doh", TestDoh);
+                RunGroup("auto-step4", TestCombinedAuto);
+                RunGroup("chain-step4", TestCombinedChain);
+                RunGroup("ui-step4", TestUiStep4);
             }
             catch (Exception ex)
             {

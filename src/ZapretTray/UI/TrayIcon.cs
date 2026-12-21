@@ -72,6 +72,28 @@ namespace ZapretTray.UI
         private TrayIconKind? _currentIconKind;
         private bool _exiting;
         private bool _cleanedUp;
+        // Шаг 4: пункты меню создаются один раз и обновляются на месте — без Clear() при Opening (без мигания).
+        private ToolStripMenuItem _menuOpen;
+        private ToolStripMenuItem _menuStart;
+        private ToolStripMenuItem _menuStop;
+        private ToolStripMenuItem _menuConfig;
+        private ToolStripMenuItem _menuNoConfigs;
+        private ToolStripMenuItem _menuRestartDiscord;
+        private ToolStripMenuItem _menuRemovePins;
+        private ToolStripMenuItem _menuAutoSelect;
+        private ToolStripMenuItem _menuProbe;
+        private ToolStripMenuItem _menuOpenFolder;
+        private ToolStripMenuItem _menuOpenLog;
+        private ToolStripMenuItem _menuAutostart;
+        private ToolStripMenuItem _menuCheckFlowseal;
+        private ToolStripMenuItem _menuCheckTrayUpdate;
+        private ToolStripMenuItem _menuRunChain;
+        private ToolStripMenuItem _menuCancelChain;
+        private ToolStripMenuItem _menuCancelAutoSelect;
+        private ToolStripMenuItem _menuChooseFolder;
+        private ToolStripMenuItem _menuAbout;
+        private ToolStripMenuItem _menuExit;
+        private string _configMenuSignature = "";
 
         public TrayAppContext(AppController controller) : this(controller, null)
         {
@@ -99,6 +121,7 @@ namespace ZapretTray.UI
             _statusForm.CheckTrayUpdateRequested += delegate { CheckTrayUpdate(); };
             _statusForm.RunChainRequested += delegate { RunChain(false); };
             _statusForm.CancelChainRequested += delegate { if (!_exiting) _controller.TryCancelChain(); };
+            _statusForm.CancelAutoSelectRequested += delegate { if (!_exiting) _controller.TryCancelAutoSelect(); };
             _statusForm.AutostartToggleRequested += delegate (bool enabled) { ToggleAutostart(enabled); };
             _statusForm.RepairAutostartRequested += delegate { ToggleAutostart(true); };
             _statusForm.RestartDiscordRequested += delegate { ConfirmAndRestartDiscord(); };
@@ -113,11 +136,12 @@ namespace ZapretTray.UI
             _menu.ShowItemToolTips = true;
             _menu.Renderer = new TrayMenuRenderer();
             _menu.Font = Theme.Font(10f, FontStyle.Regular);
+            InitializeMenu();
             _menu.Opening += delegate
             {
                 if (_exiting) return;
                 _controller.RefreshBeforeMenu();
-                BuildMenu();
+                UpdateMenu(_controller.State);
             };
 
             _notifyIcon = new NotifyIcon();
@@ -205,6 +229,7 @@ namespace ZapretTray.UI
             _controller.AutoProbeRequested += OnAutoProbeRequested;
 
             ApplyState(_controller.State);
+            UpdateMenu(_controller.State);
         }
 
         private void OnAutoProbeRequested(object sender, EventArgs e)
@@ -363,100 +388,147 @@ namespace ZapretTray.UI
             _statusForm.BringToFront();
         }
 
-        private void BuildMenu()
-        {
-            _menu.Items.Clear();
-            AppState s = _controller.State;
-
-            // Группа 1: статус и управление
-            ToolStripMenuItem open = new ToolStripMenuItem(Strings.MenuOpenStatus);
-            open.Font = new Font(open.Font, FontStyle.Bold);
-            open.Click += delegate { ShowStatus(); };
-            _menu.Items.Add(open);
-            _menu.Items.Add(new ToolStripSeparator());
-
-            AddAction(Strings.MenuStart, s.CanStart, s.StartBlockedReason, delegate { ConfirmAndStart(); });
-            AddAction(Strings.MenuStop, s.CanStop, s.StopBlockedReason, delegate { _controller.TryStopBypass(); });
-            _menu.Items.Add(BuildConfigMenu(s));
-            _menu.Items.Add(new ToolStripSeparator());
-
-            // Группа 2: Discord и hosts
-            AddAction(Strings.MenuRestartDiscord, s.CanRestartDiscord, s.RestartDiscordBlockedReason,
-                delegate { ConfirmAndRestartDiscord(); });
-            AddAction(Strings.MenuRemovePins, s.CanRemovePins, s.RemovePinsBlockedReason,
-                delegate { ConfirmAndRemovePins(); });
-            _menu.Items.Add(new ToolStripSeparator());
-
-            // Группа 2 (шаг 2): автоподбор и проверка Discord/YouTube
-            ToolStripMenuItem autoItem = AddAction(Strings.MenuAutoSelect, s.CanAutoSelect, s.AutoSelectBlockedReason,
-                delegate { ConfirmAndAutoSelect(); });
-            autoItem.ToolTipText = s.CanAutoSelect ? Strings.HintAutoSelect : (s.AutoSelectBlockedReason ?? "");
-            AddAction(Strings.MenuProbe, s.CanProbe, s.CanProbe ? "" : s.ProbeBlockedReason,
-                delegate { CheckProbe(); });
-            _menu.Items.Add(new ToolStripSeparator());
-
-            // Группа 3: папка, лог, обновления, справка
-            AddAction(Strings.MenuOpenFolder, s.CanOpenZapretFolder,
-                s.CanOpenZapretFolder ? "" : Strings.OpenFolderMissing, delegate { OpenZapretFolder(); });
-            AddAction(Strings.MenuOpenLog, true, "", delegate { OpenLog(); });
-
-            ToolStripMenuItem autostartItem = AddAction(Strings.MenuAutostart, s.CanToggleAutostart,
-                s.AutostartBlockedReason, delegate { ToggleAutostart(!_controller.State.AutostartEnabled); });
-            autostartItem.Checked = s.AutostartEnabled;
-            if (!s.CanToggleAutostart && !string.IsNullOrEmpty(s.AutostartBlockedReason))
-                autostartItem.ToolTipText = s.AutostartBlockedReason;
-            else if (s.AutostartEnabled)
-                autostartItem.ToolTipText = s.AutostartStatusText ?? "";
-
-            bool flowEnabled = s.CanCheckFlowseal || s.CanCheckUpdates;
-            string flowBlocked = !string.IsNullOrEmpty(s.CheckFlowsealBlockedReason)
-                ? s.CheckFlowsealBlockedReason : (s.CheckUpdatesBlockedReason ?? "");
-            ToolStripMenuItem flowItem = AddAction(Strings.MenuCheckFlowseal, flowEnabled,
-                flowEnabled ? "" : flowBlocked, delegate { CheckFlowseal(); });
-            if (flowEnabled && s.Updates != null && s.Updates.AnyUpdate)
-                flowItem.ToolTipText = Strings.HintUpdateInstallNextStep;
-            AddAction(Strings.MenuCheckTrayUpdate, s.CanCheckTrayUpdate,
-                s.CanCheckTrayUpdate ? "" : s.CheckTrayUpdateBlockedReason, delegate { CheckTrayUpdate(); });
-            AddAction(Strings.MenuRunChain, s.CanRunChain, s.CanRunChain ? "" : s.RunChainBlockedReason,
-                delegate { RunChain(false); });
-            if (s.ChainRunning)
-            {
-                AddAction(Strings.ButtonCancelChain, s.CanCancelChain, s.CancelChainBlockedReason,
-                    delegate { _controller.TryCancelChain(); });
-            }
-
-            AddAction(Strings.MenuChooseFolder, s.CanChooseFolder, s.ChooseFolderBlockedReason,
-                delegate { ChooseFolder(); });
-            AddAction(Strings.MenuAbout, true, "", delegate { ShowAbout(); });
-            _menu.Items.Add(new ToolStripSeparator());
-            AddAction(Strings.MenuExit, s.CanExit, s.ExitBlockedReason, delegate { ExitApplication(); });
-        }
-
-        private ToolStripMenuItem AddAction(string text, bool enabled, string blockedReason, EventHandler click)
+        private ToolStripMenuItem CreateAction(string text, EventHandler click)
         {
             ToolStripMenuItem item = new ToolStripMenuItem(text);
-            item.Enabled = enabled;
-            if (!enabled && !string.IsNullOrEmpty(blockedReason)) item.ToolTipText = blockedReason;
             if (click != null) item.Click += click;
-            _menu.Items.Add(item);
             return item;
         }
 
-        private ToolStripMenuItem BuildConfigMenu(AppState s)
+        private void InitializeMenu()
         {
-            ToolStripMenuItem root = new ToolStripMenuItem(Strings.MenuConfig);
-            root.Enabled = s.CanSelectConfig;
-            if (!s.CanSelectConfig && !string.IsNullOrEmpty(s.SelectConfigBlockedReason))
-                root.ToolTipText = s.SelectConfigBlockedReason;
+            // Группа 1: статус и управление
+            _menuOpen = CreateAction(Strings.MenuOpenStatus, delegate { ShowStatus(); });
+            _menuOpen.Font = new Font(_menuOpen.Font, FontStyle.Bold);
+            _menuStart = CreateAction(Strings.MenuStart, delegate { ConfirmAndStart(); });
+            _menuStop = CreateAction(Strings.MenuStop, delegate { _controller.TryStopBypass(); });
+            _menuConfig = new ToolStripMenuItem(Strings.MenuConfig);
+            _menuNoConfigs = new ToolStripMenuItem(Strings.MenuNoConfigs);
+            _menuNoConfigs.Enabled = false;
 
+            // Группа 2: Discord и hosts
+            _menuRestartDiscord = CreateAction(Strings.MenuRestartDiscord, delegate { ConfirmAndRestartDiscord(); });
+            _menuRemovePins = CreateAction(Strings.MenuRemovePins, delegate { ConfirmAndRemovePins(); });
+
+            // Группа 2 (шаг 2): автоподбор и проверка Discord/YouTube
+            _menuAutoSelect = CreateAction(Strings.MenuAutoSelect, delegate { ConfirmAndAutoSelect(); });
+            _menuProbe = CreateAction(Strings.MenuProbe, delegate { CheckProbe(); });
+
+            // Группа 3: папка, лог, обновления, справка
+            _menuOpenFolder = CreateAction(Strings.MenuOpenFolder, delegate { OpenZapretFolder(); });
+            _menuOpenLog = CreateAction(Strings.MenuOpenLog, delegate { OpenLog(); });
+            _menuAutostart = CreateAction(Strings.MenuAutostart, delegate { ToggleAutostart(!_controller.State.AutostartEnabled); });
+            _menuCheckFlowseal = CreateAction(Strings.MenuCheckFlowseal, delegate { CheckFlowseal(); });
+            _menuCheckTrayUpdate = CreateAction(Strings.MenuCheckTrayUpdate, delegate { CheckTrayUpdate(); });
+            _menuRunChain = CreateAction(Strings.MenuRunChain, delegate { RunChain(false); });
+            _menuCancelChain = CreateAction(Strings.ButtonCancelChain, delegate { _controller.TryCancelChain(); });
+            _menuCancelChain.Visible = false;
+            _menuCancelAutoSelect = CreateAction(Strings.ButtonCancelAutoSelect, delegate { _controller.TryCancelAutoSelect(); });
+            _menuCancelAutoSelect.Visible = false;
+            _menuChooseFolder = CreateAction(Strings.MenuChooseFolder, delegate { ChooseFolder(); });
+            _menuAbout = CreateAction(Strings.MenuAbout, delegate { ShowAbout(); });
+            _menuExit = CreateAction(Strings.MenuExit, delegate { ExitApplication(); });
+
+            _menu.Items.Add(_menuOpen);
+            _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add(_menuStart);
+            _menu.Items.Add(_menuStop);
+            _menu.Items.Add(_menuConfig);
+            _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add(_menuRestartDiscord);
+            _menu.Items.Add(_menuRemovePins);
+            _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add(_menuAutoSelect);
+            _menu.Items.Add(_menuProbe);
+            _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add(_menuOpenFolder);
+            _menu.Items.Add(_menuOpenLog);
+            _menu.Items.Add(_menuAutostart);
+            _menu.Items.Add(_menuCheckFlowseal);
+            _menu.Items.Add(_menuCheckTrayUpdate);
+            _menu.Items.Add(_menuRunChain);
+            _menu.Items.Add(_menuCancelChain);
+            _menu.Items.Add(_menuCancelAutoSelect);
+            _menu.Items.Add(_menuChooseFolder);
+            _menu.Items.Add(_menuAbout);
+            _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add(_menuExit);
+        }
+
+        private static void ApplyMenuAction(ToolStripMenuItem item, bool enabled, string blockedReason)
+        {
+            item.Enabled = enabled;
+            item.ToolTipText = !enabled && !string.IsNullOrEmpty(blockedReason) ? blockedReason : "";
+        }
+
+        /// <summary>Обновляет существующие пункты меню на месте (без Clear и скачка/мигания при Opening).</summary>
+        private void UpdateMenu(AppState s)
+        {
+            if (s == null) return;
+            _menu.SuspendLayout();
+            try
+            {
+                ApplyMenuAction(_menuStart, s.CanStart, s.StartBlockedReason);
+                ApplyMenuAction(_menuStop, s.CanStop, s.StopBlockedReason);
+                UpdateConfigMenu(s);
+                ApplyMenuAction(_menuRestartDiscord, s.CanRestartDiscord, s.RestartDiscordBlockedReason);
+                ApplyMenuAction(_menuRemovePins, s.CanRemovePins, s.RemovePinsBlockedReason);
+                ApplyMenuAction(_menuAutoSelect, s.CanAutoSelect, s.AutoSelectBlockedReason);
+                _menuAutoSelect.ToolTipText = s.CanAutoSelect ? Strings.HintAutoSelect : (s.AutoSelectBlockedReason ?? "");
+                ApplyMenuAction(_menuProbe, s.CanProbe, s.CanProbe ? "" : s.ProbeBlockedReason);
+                ApplyMenuAction(_menuOpenFolder, s.CanOpenZapretFolder,
+                    s.CanOpenZapretFolder ? "" : Strings.OpenFolderMissing);
+                ApplyMenuAction(_menuOpenLog, true, "");
+                ApplyMenuAction(_menuAutostart, s.CanToggleAutostart, s.AutostartBlockedReason);
+                _menuAutostart.Checked = s.AutostartEnabled;
+                if (!s.CanToggleAutostart && !string.IsNullOrEmpty(s.AutostartBlockedReason))
+                    _menuAutostart.ToolTipText = s.AutostartBlockedReason;
+                else if (s.AutostartEnabled)
+                    _menuAutostart.ToolTipText = s.AutostartStatusText ?? "";
+                else
+                    _menuAutostart.ToolTipText = "";
+
+                bool flowEnabled = s.CanCheckFlowseal || s.CanCheckUpdates;
+                string flowBlocked = !string.IsNullOrEmpty(s.CheckFlowsealBlockedReason)
+                    ? s.CheckFlowsealBlockedReason : (s.CheckUpdatesBlockedReason ?? "");
+                ApplyMenuAction(_menuCheckFlowseal, flowEnabled, flowEnabled ? "" : flowBlocked);
+                if (flowEnabled && s.Updates != null && s.Updates.AnyUpdate)
+                    _menuCheckFlowseal.ToolTipText = Strings.HintUpdateInstallNextStep;
+                ApplyMenuAction(_menuCheckTrayUpdate, s.CanCheckTrayUpdate,
+                    s.CanCheckTrayUpdate ? "" : s.CheckTrayUpdateBlockedReason);
+                ApplyMenuAction(_menuRunChain, s.CanRunChain, s.CanRunChain ? "" : s.RunChainBlockedReason);
+                _menuCancelChain.Visible = s.ChainRunning;
+                ApplyMenuAction(_menuCancelChain, s.CanCancelChain, s.CancelChainBlockedReason);
+                _menuCancelAutoSelect.Visible = s.AutoSelectRunning;
+                ApplyMenuAction(_menuCancelAutoSelect, s.CanCancelAutoSelect, s.CancelAutoSelectBlockedReason);
+                ApplyMenuAction(_menuChooseFolder, s.CanChooseFolder, s.ChooseFolderBlockedReason);
+                ApplyMenuAction(_menuAbout, true, "");
+                ApplyMenuAction(_menuExit, s.CanExit, s.ExitBlockedReason);
+            }
+            finally
+            {
+                _menu.ResumeLayout();
+            }
+        }
+
+        private void UpdateConfigMenu(AppState s)
+        {
+            _menuConfig.Enabled = s.CanSelectConfig;
+            _menuConfig.ToolTipText = !s.CanSelectConfig && !string.IsNullOrEmpty(s.SelectConfigBlockedReason)
+                ? s.SelectConfigBlockedReason : "";
+
+            string sig = (s.CanSelectConfig ? "1" : "0") + "|" + (s.SelectedConfig ?? "") + "|" +
+                (s.SelectConfigBlockedReason ?? "") + "|";
+            if (s.Configs != null) sig += string.Join("|", s.Configs.ToArray());
+            if (string.Equals(sig, _configMenuSignature, StringComparison.Ordinal)) return;
+            _configMenuSignature = sig;
+
+            _menuConfig.DropDownItems.Clear();
             if (s.Configs == null || s.Configs.Count == 0)
             {
-                ToolStripMenuItem none = new ToolStripMenuItem(Strings.MenuNoConfigs);
-                none.Enabled = false;
-                root.DropDownItems.Add(none);
-                return root;
+                _menuConfig.DropDownItems.Add(_menuNoConfigs);
+                return;
             }
-
             foreach (string config in s.Configs)
             {
                 string name = config;
@@ -466,9 +538,8 @@ namespace ZapretTray.UI
                 if (!s.CanSelectConfig && !string.IsNullOrEmpty(s.SelectConfigBlockedReason))
                     item.ToolTipText = s.SelectConfigBlockedReason;
                 item.Click += delegate { _controller.SelectConfig(name); };
-                root.DropDownItems.Add(item);
+                _menuConfig.DropDownItems.Add(item);
             }
-            return root;
         }
 
         private bool AnyDiscordRunning()

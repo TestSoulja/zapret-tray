@@ -1999,8 +1999,8 @@ namespace ZapretTray.Tests
             if (aok.Engine.Calls.Count > 0)
                 Eq("chain auto ok engine args", JoinArgs(EngineCommands.AutoSelect(aok.ZapretDir)), JoinArgs(aok.Engine.Calls[0]));
             Check("chain auto ok launch skipped", !r.Launch.Ran && aok.ConfirmLaunchCalls == 0);
-            EqInt("chain auto ok probes", 2, aok.Probe.Calls);
-            Eq("chain auto ok alt part", string.Format(Strings.ChainAltFormat, "general (ALT 2).bat"), r.AltPart);
+            EqInt("chain auto ok probes", 3, aok.Probe.Calls);
+            Eq("chain auto ok alt part", string.Format(Strings.ChainAutoSelectYoutubeOkFormat, "general (ALT 2).bat", 1, 2), r.AltPart);
             Eq("chain auto ok selected", "general (ALT 2).bat", r.SelectedConfig);
             Eq("chain auto ok discord", Strings.ChainDiscordOk, r.DiscordPart);
             Check("chain auto ok kind", r.Kind == ChainResultKind.Done && r.Warnings.Count == 0, r.Kind + "|" + string.Join(";", r.Warnings.ToArray()));
@@ -2016,8 +2016,8 @@ namespace ZapretTray.Tests
             };
             r = RunChain(afail);
             Check("chain auto final not ok", r.Kind == ChainResultKind.DoneWithWarnings && r.AutoSelect.LeftLive && r.Warnings.Count == 1 &&
-                r.Warnings[0].StartsWith("Discord-медиа не OK (") && afail.Engine.Calls.Count == 1 && afail.Probe.Calls == 2 &&
-                r.DiscordPart.StartsWith("не OK (") && r.AltPart == string.Format(Strings.ChainAltFormat, "general.bat"), r.Kind + "|" + string.Join(";", r.Warnings.ToArray()));
+                r.Warnings[0].StartsWith("Discord-медиа не OK (") && afail.Engine.Calls.Count == 1 && afail.Probe.Calls == 3 &&
+                r.DiscordPart.StartsWith("не OK (") && r.AltPart == string.Format(Strings.ChainAltFormat, "general.bat"), r.Kind + "|" + string.Join(";", r.Warnings.ToArray()) + "|probes=" + afail.Probe.Calls);
 
             // Auto-select failure branches.
             string[] autoCodes = new[] { "code3", "code2", "code7", "notstarted", "null", "throws", "noprocess", "nowinner", "serviceafter" };
@@ -2839,10 +2839,10 @@ namespace ZapretTray.Tests
 
             Check("s3 tray uptodate op", ht.RunOp(delegate { return ct.TryCheckTrayUpdate(); }));
             Check("s3 tray uptodate outcome", ht.LastOutcome != null && ht.LastOutcome.Kind == OperationKind.SelfUpdate && ht.LastOutcome.IsSuccess &&
-                ht.LastOutcome.Title == Strings.UpdateTrayNoChangeTitle && ht.LastOutcome.Message == "Zapret Tray: 0.3.0 — актуально" &&
+                ht.LastOutcome.Title == Strings.UpdateTrayNoChangeTitle && ht.LastOutcome.Message == "Zapret Tray: 0.4.0 — актуально" &&
                 !ht.LastOutcome.IsHandoff, ht.LastOutcome.Title + "|" + ht.LastOutcome.Message);
             Check("s3 tray uptodate state", ct.State.Updates.ZapretTray.State == UpdateState.UpToDate &&
-                ct.State.Updates.ZapretTray.Message == "Zapret Tray: 0.3.0 — актуально" && !ct.State.Updates.ZapretTray.InstallInNextStep &&
+                ct.State.Updates.ZapretTray.Message == "Zapret Tray: 0.4.0 — актуально" && !ct.State.Updates.ZapretTray.InstallInNextStep &&
                 su.CheckCalls == 1 && su.InstallCalls == 0 && !ct.State.IsBusy, ct.State.Updates.ZapretTray.Message);
 
             su.CheckHandler = delegate { return FakeSelfUpdateService.Available("0.4.0"); };
@@ -3045,7 +3045,7 @@ namespace ZapretTray.Tests
             };
             Check("s3 chain winner op", hw.RunOp(delegate { return cw.TryRunChain(); }));
             string winnerSummary = string.Format(Strings.ChainSummaryFormat, Strings.ChainFlowsealNoChange, Strings.ChainTrayNoChange,
-                string.Format(Strings.ChainAltFormat, "general (ALT 2).bat"), Strings.ChainDiscordOk, Strings.ChainYoutubeOk);
+                string.Format(Strings.ChainAutoSelectYoutubeOkFormat, "general (ALT 2).bat", 1, 3), Strings.ChainDiscordOk, Strings.ChainYoutubeOk);
             Check("s3 chain winner outcome", hw.LastOutcome.Kind == OperationKind.Chain && hw.LastOutcome.IsSuccess &&
                 hw.LastOutcome.Title == Strings.ChainDoneTitle && hw.LastOutcome.Message == winnerSummary, hw.LastOutcome.Title + "|" + hw.LastOutcome.Message);
             bool winnerCorrupt = true;
@@ -3056,7 +3056,8 @@ namespace ZapretTray.Tests
             Check("s3 chain winner active auto", winnerActive != null && winnerActive.Config == "general (ALT 2).bat" && winnerActive.Source == "auto" &&
                 cw.State.ClaimedConfig == "general (ALT 2).bat" && cw.State.ClaimedSource == "auto", winnerActive == null ? "no active" : winnerActive.Source);
             Check("s3 chain winner engine auto only", hw.Engine.Calls.Count == 1 &&
-                JoinArgs(hw.Engine.Calls[0]) == JoinArgs(EngineCommands.AutoSelect(hw.ZapretDir)) && hw.Probe.Calls == 2, hw.Engine.Calls.Count.ToString());
+                JoinArgs(hw.Engine.Calls[0]) == JoinArgs(EngineCommands.AutoSelect(hw.ZapretDir)) && hw.Probe.Calls == 3,
+                hw.Engine.Calls.Count + "/probes=" + hw.Probe.Calls);
 
             // Цепочка с замечанием (ошибка проверки Flowseal) -> DoneWithWarnings.
             wfs.CheckHandler = delegate { return FakeFlowsealUpdateService.Error("HTTP 403"); };

@@ -70,8 +70,13 @@ if (-not (Test-Path -LiteralPath $out)) { throw 'csc.exe did not produce the exe
 
 $exeHash = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash
 $size = (Get-Item -LiteralPath $out).Length
+# SHA256SUMS.txt for self-update: "<UPPER HEX>  ZapretTray.exe", ASCII, no BOM, LF.
+$sums = Join-Path $dist 'SHA256SUMS.txt'
+$sumsText = $exeHash + '  ZapretTray.exe' + "`n"
+[System.IO.File]::WriteAllText($sums, $sumsText, (New-Object System.Text.ASCIIEncoding))
 if (-not $Quiet) {
     Write-Host ("Built:   {0}" -f $out)
     Write-Host ("Size:    {0} bytes" -f $size)
     Write-Host ("SHA-256: {0}" -f $exeHash)
+    Write-Host ("SUMS:    {0}" -f $sums)
 }

@@ -287,6 +287,7 @@ namespace ZapretTray
         public const string VerdictConflictDescriptionFormat = "Конфликт: запущено несколько процессов winws/winws2 (процессов: {0}). Остановите лишние вручную.";
         public const string VerdictConflictServiceDescriptionFormat = "Конфликт: служба {0} и ручной процесс winws/winws2 работают одновременно.";
         public const string VerdictGreenDescriptionFormat = "Bypass {0} · {1} · Discord-медиа OK · YouTube (сайт) OK";
+        public const string VerdictGreenDescriptionDohFormat = "Bypass {0} · {1} · Discord-медиа OK · YouTube (сайт, через DoH): OK";
         public const string VerdictDiscordFailedDescriptionFormat = "Discord-медиа не отвечает: {0}.";
         public const string VerdictDiscordPartialDescriptionFormat = "Discord-медиа отвечает частично: {0}.";
         public const string VerdictEngineErrorCodeDescriptionFormat = "Ошибка движка: код {0}. Откройте лог.";
@@ -361,6 +362,9 @@ namespace ZapretTray
         public const string CheckYoutubeOkFormat = "OK · HTTP {0} · {1} с";
         public const string CheckYoutubeLimitedFormat = "ограничен · HTTP {0} · {1} с";
         public const string CheckYoutubeFailedFormat = "не отвечает ({0}) · {1} с";
+        public const string CheckYoutubeOkDohFormat = "OK (через DoH) · HTTP {0} · {1} с";
+        public const string CheckYoutubeLimitedDohFormat = "ограничен (через DoH) · HTTP {0} · {1} с";
+        public const string ProbeDnsBothFailed = "DNS не разрешился (системный DNS и DoH)";
         public const string CheckNotRun = "не проверялось";
         public const string CheckStaleFormat = "устарело · было: {0}";
         public const string CheckProbeShortOk = "OK";
@@ -376,13 +380,13 @@ namespace ZapretTray
         public const string ButtonAutoSelect = "Подобрать автоматически";
         public const string ButtonProbe = "Проверить";
         public const string ButtonCheckUpdates = "Проверить обновления";
-        public const string HintAutoSelect = "Критерий автоподбора — рабочий Discord-медиа; проверка YouTube (сайт) на него не влияет.";
+        public const string HintAutoSelect = "Подберёт конфиг, где работают Discord и YouTube: кандидат движка, затем остальные ALT по порядку.";
         public const string HintUpdateInstallNextStep = "Установка — в следующем шаге";
         public const string HintStartSwitchFormat = "Запуск заменит работающий bypass на выбранный ALT: {0}.";
         public const string ReasonProbeBusy = "Идёт операция: проверка недоступна до её завершения.";
         public const string ReasonCheckUpdatesBusy = "Идёт операция: проверка обновлений недоступна до её завершения.";
-        public const string ConfirmAutoSelectDiscord = "Автоподбор перезапустит открытый Discord и заменит работающий bypass подобранным ALT. Несохранённый текст в Discord может пропасть.\n\nКритерий — рабочий Discord-медиа; YouTube (сайт) на автоподбор не влияет.\n\nПродолжить?";
-        public const string ConfirmAutoSelect = "Автоподбор переберёт ALT-конфиги и заменит работающий bypass подобранным ALT.\n\nКритерий — рабочий Discord-медиа; YouTube (сайт) на автоподбор не влияет.\n\nПродолжить?";
+        public const string ConfirmAutoSelectDiscord = "Автоподбор перезапустит открытый Discord и заменит работающий bypass подобранным ALT. Несохранённый текст в Discord может пропасть.\n\nКритерий — рабочий Discord-медиа И YouTube (сайт). Проверяется кандидат движка, затем остальные ALT по порядку; перебор останавливается на первом подходящем.\n\nПродолжить?";
+        public const string ConfirmAutoSelect = "Автоподбор переберёт ALT-конфиги и заменит работающий bypass подобранным ALT.\n\nКритерий — рабочий Discord-медиа И YouTube (сайт). Проверяется кандидат движка, затем остальные ALT по порядку; перебор останавливается на первом подходящем.\n\nПродолжить?";
 
         // Операции шага 2
         public const string OpAutoSelect = "Автоподбор конфига";
@@ -394,7 +398,28 @@ namespace ZapretTray
 
         // Итоги автоподбора
         public const string AutoSelectSuccessTitle = "Конфиг подобран";
-        public const string AutoSelectSuccessMessageFormat = "Автоподбор выбрал ALT «{0}». Движок завершился с кодом 0; конфиг сохранён в настройках и active.json.";
+        public const string AutoSelectSuccessMessageFormat = "Автоподбор выбрал ALT «{0}»: Discord-медиа OK и YouTube (сайт) OK (проверено конфигов: {1} из {2}). Конфиг сохранён в настройках и active.json.";
+        public const string AutoSelectProgressFormat = "Автоподбор с YouTube: проверка ALT {0}/{1} — {2}";
+        public const string AutoSelectProgressCandidate = "Автоподбор с YouTube: подбор кандидата движком…";
+        public const string AutoSelectSuccessDiscordNotOkMessageFormat = "Автоподбор выбрал ALT «{0}», но проверка показала: Discord-медиа не OK. Перебор YouTube не запускался. Конфиг сохранён в настройках и active.json.";
+        public const string AutoSelectYoutubeFailedTitle = "YouTube не работает ни на одном конфиге";
+        public const string AutoSelectYoutubeFailedMessageFormat = "Discord OK, YouTube не работает ни на одном из {0} конфигов (проверено: {1}).\n\nОставлен рабочий Discord-конфиг ALT «{2}».";
+        public const string AutoSelectFallbackNoteFormat = "Discord OK, YouTube не работает ни на одном из {0} конфигов (проверено: {1})";
+        public const string AutoSelectCancelledTitle = "Автоподбор отменён";
+        public const string AutoSelectCancelledMessageFormat = "Автоподбор отменён: проверено {0} из {1} конфигов ({2}). Оставлен рабочий Discord-конфиг ALT «{3}».";
+        public const string AutoSelectCancelledNoWinnerFormat = "Автоподбор отменён: проверено {0} из {1} конфигов ({2}).";
+        public const string AutoSelectRestoreFailedNoteFormat = "Не удалось подтвердить возврат на Discord-конфиг ALT «{0}».";
+        public const string AutoSelectCancelPending = "Автоподбор: отмена после текущего шага…";
+        public const string AutoSelectCancelNotAvailable = "Отмена недоступна: автоподбор не выполняется.";
+        public const string AutoSelectLogCancel = "Автоподбор: запрошена отмена";
+        public const string AutoSelectLogStartFormat = "Автоподбор с YouTube: старт, конфигов в папке: {0}";
+        public const string AutoSelectLogCandidateFormat = "Автоподбор с YouTube: кандидат движка «{0}» — Discord {1}, YouTube {2}";
+        public const string AutoSelectLogEngineFailFormat = "Автоподбор с YouTube: движок не смог применить ALT «{0}»: {1}";
+        public const string AutoSelectLogYoutubeFailFormat = "Автоподбор с YouTube: ALT «{0}» — Discord {1}, YouTube {2}";
+        public const string AutoSelectLogSuccessFormat = "Автоподбор с YouTube: выбран ALT «{0}» (проверено {1} из {2})";
+        public const string AutoSelectLogFallbackFormat = "Автоподбор с YouTube: Discord OK, YouTube не работает ни на одном из {0} конфигов (проверено: {1}); восстановлен ALT «{2}»";
+        public const string AutoSelectLogCancelledFormat = "Автоподбор с YouTube: отменён, проверено {0} из {1}; оставлен ALT «{2}»";
+        public const string ButtonCancelAutoSelect = "Отменить автоподбор";
         public const string AutoSelectNoProcessTitle = "Автоподбор не запустил bypass";
         public const string AutoSelectNoProcessMessage = "Движок завершился с кодом 0, но процесс winws/winws2 не появился. Это не считается успехом.\n\nЛог: {0}";
         public const string AutoSelectNoWinnerTitle = "Победитель автоподбора не подтверждён";
@@ -602,7 +627,12 @@ namespace ZapretTray
         public const string ChainDiscordNotOkFormat = "не OK ({0})";
         public const string ChainDiscordUnknown = "не проверено";
         public const string ChainYoutubeOk = "OK";
+        public const string ChainYoutubeOkDoh = "OK (через DoH)";
         public const string ChainYoutubeLimitedFormat = "ограничен ({0})";
+        public const string ChainReasonYoutubeNotOkFormat = "YouTube (сайт) не работает: {0}";
+        public const string ChainAutoSelectYoutubeOkFormat = "ALT {0} (Discord + YouTube OK, проверено конфигов: {1} из {2})";
+        public const string ChainAutoSelectYoutubeFailedFormat = "ALT {0} (Discord OK, YouTube не OK ни на одном из {1} конфигов)";
+        public const string ChainAutoSelectCancelledFormat = "отменено во время автоподбора (проверено {0} из {1})";
         public const string ChainYoutubeNotOkFormat = "не OK ({0})";
         public const string ChainYoutubeUnknown = "не проверено";
         public const string ChainSummaryFormat = "Flowseal: {0} · Zapret Tray: {1} · {2} · Discord {3} · YouTube {4}";
