@@ -59,7 +59,9 @@ $cscArgs = @(
     '/r:System.Drawing.dll',
     '/r:System.Windows.Forms.dll',
     '/r:System.Web.Extensions.dll',
-    '/r:System.Management.dll'
+    '/r:System.Management.dll',
+    '/r:System.IO.Compression.dll',
+    '/r:System.IO.Compression.FileSystem.dll'
 ) + $src
 
 & $csc @cscArgs

@@ -23,12 +23,14 @@ namespace ZapretTray.Core
         public int StatusCode { get; set; }
         public string Body { get; set; }
         public string Error { get; set; }
+        public string Location { get; set; }
 
         public HttpResponse()
         {
             StatusCode = 0;
             Body = "";
             Error = "";
+            Location = "";
         }
     }
 
@@ -58,6 +60,7 @@ namespace ZapretTray.Core
                 using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
                 {
                     result.StatusCode = (int)response.StatusCode;
+                    result.Location = response.Headers["Location"] ?? "";
                     result.Body = reader.ReadToEnd();
                 }
             }

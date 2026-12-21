@@ -82,6 +82,13 @@ namespace ZapretTray.UI
         private readonly Label _updatesTray;
         private readonly Label _updatesHint;
         private readonly FlatButton _checkUpdatesButton;
+        private readonly FlatButton _checkTrayUpdateButton;
+        private readonly FlatButton _runChainButton;
+        private readonly FlatButton _cancelChainButton;
+        private readonly FlatButton _repairAutostartButton;
+        private readonly FlatCheckBox _autostartCheck;
+        private readonly Label _autostartStatus;
+        private readonly Label _chainProgress;
 
         private readonly CardPanel _actionsCard;
         private readonly Label _actionsHeader;
@@ -116,6 +123,12 @@ namespace ZapretTray.UI
         public event EventHandler AutoSelectRequested;
         public event EventHandler ProbeRequested;
         public event EventHandler CheckUpdatesRequested;
+        public event EventHandler CheckFlowsealRequested;
+        public event EventHandler CheckTrayUpdateRequested;
+        public event EventHandler RunChainRequested;
+        public event EventHandler CancelChainRequested;
+        public event EventHandler RepairAutostartRequested;
+        public Action<bool> AutostartToggleRequested;
         public event EventHandler RestartDiscordRequested;
         public event EventHandler RemovePinsRequested;
         public event EventHandler ChooseFolderRequested;
@@ -135,6 +148,16 @@ namespace ZapretTray.UI
         public FlatButton OpenFolderButton { get { return _openFolderButton; } }
         public FlatButton OpenLogButton { get { return _openLogButton; } }
         public FlatButton CheckUpdatesButton { get { return _checkUpdatesButton; } }
+        public FlatButton CheckFlowsealButton { get { return _checkUpdatesButton; } }
+        public FlatButton CheckTrayUpdateButton { get { return _checkTrayUpdateButton; } }
+        public FlatButton RunChainButton { get { return _runChainButton; } }
+        public FlatButton CancelChainButton { get { return _cancelChainButton; } }
+        public FlatButton RepairAutostartButton { get { return _repairAutostartButton; } }
+        public FlatCheckBox AutostartCheck { get { return _autostartCheck; } }
+        public FlatCheckBox AutostartCheckBox { get { return _autostartCheck; } }
+        public string AutostartStatusText { get { return _autostartStatus.Text; } }
+        public string ChainProgressText { get { return _chainProgress.Visible ? _chainProgress.Text : ""; } }
+        public bool ChainProgressVisible { get { return _chainProgress.Visible; } }
         public FlatButton CloseButton { get { return _closeButton; } }
         public ComboBox ConfigCombo { get { return _selectedConfigRow.Combo; } }
         public int VisibleCheckRowCount { get { return _checkRows.Count; } }
@@ -311,15 +334,52 @@ namespace ZapretTray.UI
             _updatesTray = NewLabel("", _bodyFont, Theme.TextPrimary, ContentAlignment.TopLeft, false);
             _updatesHint = NewLabel(Strings.HintUpdateInstallNextStep, _bodyBoldFont, Theme.NoticeAmberText, ContentAlignment.MiddleLeft, false);
             _updatesHint.Visible = false;
-            _checkUpdatesButton = NewButton(Strings.ButtonCheckUpdates, FlatButtonStyle.Secondary);
-            _checkUpdatesButton.AccessibleName = Strings.ButtonCheckUpdates;
-            _checkUpdatesButton.Click += delegate { Raise(CheckUpdatesRequested); };
+            _checkUpdatesButton = NewButton(Strings.ButtonCheckFlowseal, FlatButtonStyle.Secondary);
+            _checkUpdatesButton.AccessibleName = Strings.ButtonCheckFlowseal;
+            _checkUpdatesButton.Click += delegate
+            {
+                Raise(CheckFlowsealRequested);
+                Raise(CheckUpdatesRequested);
+            };
+            _checkTrayUpdateButton = NewButton(Strings.ButtonCheckTrayUpdate, FlatButtonStyle.Secondary);
+            _checkTrayUpdateButton.Click += delegate { Raise(CheckTrayUpdateRequested); };
+            _runChainButton = NewButton(Strings.ButtonRunChain, FlatButtonStyle.Primary);
+            _runChainButton.Click += delegate { Raise(RunChainRequested); };
+            _cancelChainButton = NewButton(Strings.ButtonCancelChain, FlatButtonStyle.Danger);
+            _cancelChainButton.Click += delegate { Raise(CancelChainRequested); };
+            _cancelChainButton.Visible = false;
+            _repairAutostartButton = NewButton(Strings.AutostartRepairButton, FlatButtonStyle.Secondary);
+            _repairAutostartButton.Click += delegate { Raise(RepairAutostartRequested); };
+            _repairAutostartButton.Visible = false;
+
+            _autostartCheck = new FlatCheckBox();
+            _autostartCheck.Text = Strings.AutostartCheckBox;
+            _autostartCheck.Font = _bodyFont;
+            _autostartCheck.BackColor = Theme.CardBackground;
+            _autostartCheck.AccessibleName = Strings.AccessibleAutostartCheck;
+            _autostartCheck.CheckedChanged += delegate
+            {
+                if (_updating) return;
+                if (AutostartToggleRequested != null) AutostartToggleRequested(_autostartCheck.Checked);
+            };
+            _autostartStatus = NewLabel("", _smallFont, Theme.TextSecondary, ContentAlignment.TopLeft, false);
+            _autostartStatus.Visible = false;
+            _chainProgress = NewLabel("", _bodyBoldFont, Theme.AccentButton, ContentAlignment.MiddleLeft, true);
+            _chainProgress.Visible = false;
+
             _updatesCard.Controls.Add(_updatesHeader);
             _updatesCard.Controls.Add(_updatesTime);
             _updatesCard.Controls.Add(_updatesFlowseal);
             _updatesCard.Controls.Add(_updatesTray);
             _updatesCard.Controls.Add(_updatesHint);
+            _updatesCard.Controls.Add(_autostartCheck);
+            _updatesCard.Controls.Add(_autostartStatus);
+            _updatesCard.Controls.Add(_repairAutostartButton);
+            _updatesCard.Controls.Add(_chainProgress);
             _updatesCard.Controls.Add(_checkUpdatesButton);
+            _updatesCard.Controls.Add(_checkTrayUpdateButton);
+            _updatesCard.Controls.Add(_runChainButton);
+            _updatesCard.Controls.Add(_cancelChainButton);
             _content.Controls.Add(_updatesCard);
 
             // ---------------- Карточка «Действия» ----------------
@@ -382,6 +442,11 @@ namespace ZapretTray.UI
             _openLogButton.TabIndex = 9;
             _checkUpdatesButton.TabIndex = 10;
             _closeButton.TabIndex = 11;
+            _checkTrayUpdateButton.TabIndex = 12;
+            _runChainButton.TabIndex = 13;
+            _autostartCheck.TabIndex = 14;
+            _cancelChainButton.TabIndex = 15;
+            _repairAutostartButton.TabIndex = 16;
 
             _selectedConfigRow.Combo.SelectedIndexChanged += delegate
             {
@@ -711,17 +776,17 @@ namespace ZapretTray.UI
                 _detailsHeader.SetBounds(innerLeftPad, cardPad, innerW, headerH);
                 y += detailsH + gap;
 
-                // ---------- «Обновления» ----------
+                // ---------- «Обновления и запуск» ----------
                 int updTextH1 = MeasureTextHeight(_updatesFlowseal.Text, _bodyFont, innerW);
                 int updTextH2 = MeasureTextHeight(_updatesTray.Text, _bodyFont, innerW);
                 int updLineGap = Px(4);
                 int hintH = _updatesHintShown ? MeasureTextHeight(_updatesHint.Text, _bodyBoldFont, innerW) + Px(2) : 0;
-                int updBtnH = Px(38);
+                int autoCheckH = Px(28);
+                int autoStatusH = _autostartStatus.Visible
+                    ? MeasureTextHeight(_autostartStatus.Text, _smallFont, Math.Max(1, innerW - Px(4))) + Px(2) : 0;
+                int repairH = _repairAutostartButton.Visible ? Px(34) + Px(8) : 0;
+                int chainH = _chainProgress.Visible ? Px(26) + Px(2) : 0;
                 int updTop = cardPad + headerH + Px(4);
-                int updatesH = updTop + updTextH1 + updLineGap + updTextH2 + Px(8) + (hintH > 0 ? hintH + Px(6) : 0) + updBtnH + cardPad;
-                _updatesCard.SetBounds(cardX, y, cardW, updatesH);
-                _updatesHeader.SetBounds(innerLeftPad, cardPad, Math.Max(0, innerW - timeW - colGap), headerH);
-                _updatesTime.SetBounds(innerLeftPad + innerW - timeW, cardPad + Px(2), timeW, headerH - Px(2));
                 int uy = updTop;
                 _updatesFlowseal.SetBounds(innerLeftPad, uy, innerW, updTextH1);
                 uy += updTextH1 + updLineGap;
@@ -732,8 +797,33 @@ namespace ZapretTray.UI
                     _updatesHint.SetBounds(innerLeftPad, uy, innerW, hintH);
                     uy += hintH + Px(6);
                 }
-                int updBtnW = Math.Max(Px(170), ButtonWidth(_checkUpdatesButton));
-                _checkUpdatesButton.SetBounds(innerLeftPad, uy, updBtnW, updBtnH);
+                _autostartCheck.SetBounds(innerLeftPad, uy, innerW, autoCheckH);
+                uy += autoCheckH;
+                if (_autostartStatus.Visible)
+                {
+                    _autostartStatus.SetBounds(innerLeftPad + Px(4), uy, Math.Max(1, innerW - Px(4)), autoStatusH);
+                    uy += autoStatusH + Px(6);
+                }
+                if (_repairAutostartButton.Visible)
+                {
+                    int repairW = Math.Max(Px(170), ButtonWidth(_repairAutostartButton));
+                    _repairAutostartButton.SetBounds(innerLeftPad, uy, repairW, Px(34));
+                    uy += repairH;
+                }
+                if (_chainProgress.Visible)
+                {
+                    _chainProgress.SetBounds(innerLeftPad, uy, innerW, Px(24));
+                    uy += chainH + Px(4);
+                }
+                List<ButtonRow> updRows = new List<ButtonRow>();
+                updRows.Add(new ButtonRow(_checkUpdatesButton, _checkTrayUpdateButton, _runChainButton));
+                if (_cancelChainButton.Visible) updRows.Add(new ButtonRow(_cancelChainButton));
+                int updButtonsH = LayoutButtonRows(innerLeftPad, uy, innerW, updRows.ToArray());
+                uy += updButtonsH;
+                int updatesH = uy + cardPad;
+                _updatesCard.SetBounds(cardX, y, cardW, updatesH);
+                _updatesHeader.SetBounds(innerLeftPad, cardPad, Math.Max(0, innerW - timeW - colGap), headerH);
+                _updatesTime.SetBounds(innerLeftPad + innerW - timeW, cardPad + Px(2), timeW, headerH - Px(2));
                 y += updatesH + gap;
 
                 // ---------- «Действия» ----------
@@ -957,6 +1047,27 @@ namespace ZapretTray.UI
                     _updatesHint.Text = Strings.HintUpdateInstallNextStep;
                 }
 
+                // ---------- Автозапуск ----------
+                _autostartCheck.Checked = s.AutostartEnabled;
+                _autostartCheck.Enabled = s.CanToggleAutostart;
+                _autostartCheck.Hint = s.CanToggleAutostart ? "" : (s.AutostartBlockedReason ?? "");
+                _tips.SetToolTip(_autostartCheck, _autostartCheck.Hint);
+                _autostartStatus.Text = s.AutostartStatusText ?? "";
+                _autostartStatus.Visible = _autostartStatus.Text.Length > 0;
+                _autostartStatus.ForeColor = (s.AutostartOtherPath || s.AutostartUnknown)
+                    ? Theme.NoticeAmberText : Theme.TextMuted;
+                _repairAutostartButton.Visible = s.AutostartOtherPath;
+                SetButton(_repairAutostartButton, s.CanToggleAutostart,
+                    s.CanToggleAutostart ? Strings.AutostartRepairHint : (s.AutostartBlockedReason ?? ""));
+
+                // ---------- Ход цепочки ----------
+                _chainProgress.Visible = s.ChainRunning;
+                _chainProgress.Text = s.ChainRunning ? (s.ChainProgressText ?? "") : "";
+                _cancelChainButton.Visible = s.ChainRunning;
+                bool cancelEnabled = s.ChainRunning && s.CanCancelChain;
+                SetButton(_cancelChainButton, cancelEnabled,
+                    cancelEnabled ? "" : (s.CancelChainBlockedReason ?? ""));
+
                 // ---------- Кнопки ----------
                 string selectedDisplay = string.IsNullOrEmpty(s.SelectedConfig) ? "—" : s.SelectedConfig;
                 string startHint = s.CanStart
@@ -976,10 +1087,17 @@ namespace ZapretTray.UI
                 SetButton(_openFolderButton, s.CanOpenZapretFolder,
                     s.CanOpenZapretFolder ? "" : Strings.OpenFolderMissing);
                 SetButton(_openLogButton, true, Strings.AccessibleOpenLog);
-                string updateHint = s.CanCheckUpdates
+                bool flowEnabled = s.CanCheckFlowseal || s.CanCheckUpdates;
+                string flowBlocked = !string.IsNullOrEmpty(s.CheckFlowsealBlockedReason)
+                    ? s.CheckFlowsealBlockedReason : (s.CheckUpdatesBlockedReason ?? "");
+                string updateHint = flowEnabled
                     ? (updates != null && updates.AnyUpdate ? Strings.HintUpdateInstallNextStep : "")
-                    : (s.CheckUpdatesBlockedReason ?? "");
-                SetButton(_checkUpdatesButton, s.CanCheckUpdates, updateHint);
+                    : flowBlocked;
+                SetButton(_checkUpdatesButton, flowEnabled, updateHint);
+                SetButton(_checkTrayUpdateButton, s.CanCheckTrayUpdate,
+                    s.CanCheckTrayUpdate ? "" : (s.CheckTrayUpdateBlockedReason ?? ""));
+                SetButton(_runChainButton, s.CanRunChain,
+                    s.CanRunChain ? "" : (s.RunChainBlockedReason ?? ""));
 
                 _detailsCard.AccessibleName = Strings.GroupState;
                 _updatesCard.AccessibleName = Strings.CardUpdatesTitle;

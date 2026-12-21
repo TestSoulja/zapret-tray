@@ -58,31 +58,49 @@ namespace ZapretTray.UI
         private const int BalloonTitleMax = 60;
 
         private readonly AppController _controller;
+        private readonly StartupArguments _startup;
         private readonly NotifyIcon _notifyIcon;
         private readonly ContextMenuStrip _menu;
         private readonly StatusForm _statusForm;
         private readonly System.Windows.Forms.Timer _pollTimer;
         private readonly System.Windows.Forms.Timer _busyTimer;
         private readonly System.Windows.Forms.Timer _startupProbeTimer;
+        private readonly System.Windows.Forms.Timer _readyTimer;
+        private readonly System.Windows.Forms.Timer _chainTimer;
         private readonly Dictionary<TrayIconKind, Icon> _statusIcons;
         private readonly Icon _appIcon;
         private TrayIconKind? _currentIconKind;
         private bool _exiting;
         private bool _cleanedUp;
 
-        public TrayAppContext(AppController controller)
+        public TrayAppContext(AppController controller) : this(controller, null)
+        {
+        }
+
+        public TrayAppContext(AppController controller, StartupArguments startup)
         {
             if (controller == null) throw new ArgumentNullException("controller");
             _controller = controller;
+            _startup = startup ?? new StartupArguments();
             _statusIcons = new Dictionary<TrayIconKind, Icon>();
             _appIcon = IconFactory.CreateAppIcon(32);
+
+            _controller.FlowsealUpdateConfirmation = ConfirmFlowsealUpdate;
+            _controller.TrayUpdateConfirmation = ConfirmTrayUpdate;
+            _controller.ChainDiscordRestartConfirmation = ConfirmChainDiscordRestart;
+            _controller.HandoffRequested += OnHandoffRequested;
 
             _statusForm = new StatusForm(_appIcon);
             _statusForm.StartRequested += delegate { ConfirmAndStart(); };
             _statusForm.StopRequested += delegate { if (!_exiting) _controller.TryStopBypass(); };
             _statusForm.AutoSelectRequested += delegate { ConfirmAndAutoSelect(); };
             _statusForm.ProbeRequested += delegate { if (!_exiting) _controller.TryProbe(); };
-            _statusForm.CheckUpdatesRequested += delegate { CheckUpdates(); };
+            _statusForm.CheckFlowsealRequested += delegate { CheckFlowseal(); };
+            _statusForm.CheckTrayUpdateRequested += delegate { CheckTrayUpdate(); };
+            _statusForm.RunChainRequested += delegate { RunChain(false); };
+            _statusForm.CancelChainRequested += delegate { if (!_exiting) _controller.TryCancelChain(); };
+            _statusForm.AutostartToggleRequested += delegate (bool enabled) { ToggleAutostart(enabled); };
+            _statusForm.RepairAutostartRequested += delegate { ToggleAutostart(true); };
             _statusForm.RestartDiscordRequested += delegate { ConfirmAndRestartDiscord(); };
             _statusForm.RemovePinsRequested += delegate { ConfirmAndRemovePins(); };
             _statusForm.ChooseFolderRequested += delegate { ChooseFolder(); };
@@ -133,6 +151,7 @@ namespace ZapretTray.UI
             };
 
             // Автопроверка Discord/YouTube через 2 с после старта трея (один раз, не по таймеру).
+            // При запуске цепочки (--chain/--resume-chain) её проверки идут внутри шага 2.
             _startupProbeTimer = new System.Windows.Forms.Timer();
             _startupProbeTimer.Interval = StartupProbeDelayMs;
             _startupProbeTimer.Tick += delegate
@@ -141,7 +160,45 @@ namespace ZapretTray.UI
                 if (_exiting) return;
                 _controller.TryAutoProbeOnStartup();
             };
-            _startupProbeTimer.Start();
+            if (!_startup.Chain && !_startup.ResumeChain) _startupProbeTimer.Start();
+
+            // Сигнал готовности новому процессу после self-update: трей уже создан, настройки и мьютекс на месте.
+            _readyTimer = new System.Windows.Forms.Timer();
+            _readyTimer.Interval = 120;
+            _readyTimer.Tick += delegate
+            {
+                _readyTimer.Stop();
+                if (_exiting) return;
+                string eventName = _startup.ReadyEventName ?? "";
+                if (eventName.Length == 0) return;
+                SelfUpdateReady.SignalAndCleanup(eventName, Application.ExecutablePath, _controller.LogDirectory);
+                if (!_startup.ResumeChain)
+                {
+                    try
+                    {
+                        _notifyIcon.ShowBalloonTip(BalloonTimeoutMs, Strings.UpdateTrayUpdatedTitle,
+                            string.Format(Strings.UpdateTrayHandoffBalloonFormat, AppInfo.Version), ToolTipIcon.None);
+                    }
+                    catch (Exception) { }
+                }
+            };
+            if (!string.IsNullOrEmpty(_startup.ReadyEventName)) _readyTimer.Start();
+
+            // Однократная цепочка при старте с --chain / --resume-chain (после старта трея).
+            _chainTimer = new System.Windows.Forms.Timer();
+            _chainTimer.Interval = 700;
+            _chainTimer.Tick += delegate
+            {
+                _chainTimer.Stop();
+                if (_exiting) return;
+                bool resume = _startup.ResumeChain;
+                if (!resume && !_startup.Chain) return;
+                if (!_controller.TryRunChain(resume))
+                {
+                    // Не настроено/занято — цепочка не повторяется.
+                }
+            };
+            if (_startup.Chain || _startup.ResumeChain) _chainTimer.Start();
 
             _controller.StateChanged += OnStateChanged;
             _controller.OperationCompleted += OnOperationCompleted;
@@ -195,10 +252,80 @@ namespace ZapretTray.UI
             _notifyIcon.Icon = GetStatusIcon(kind);
         }
 
+        private void OnHandoffRequested(object sender, EventArgs e)
+        {
+            if (_exiting) return;
+            // Self-update передал управление новому процессу: старый завершается без подтверждений и без уведомления.
+            _exiting = true;
+            Cleanup();
+            ExitThread();
+        }
+
+        private bool ConfirmFlowsealUpdate(FlowsealUpdatePlan plan)
+        {
+            if (_exiting) return false;
+            using (UpdateDialog dialog = UpdateDialog.ForFlowseal(plan, _appIcon))
+            {
+                IWin32Window owner = OwnerWindow();
+                DialogResult result = owner != null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
+                return result == DialogResult.Yes;
+            }
+        }
+
+        private bool ConfirmTrayUpdate(TrayUpdatePlan plan)
+        {
+            if (_exiting) return false;
+            using (UpdateDialog dialog = UpdateDialog.ForSelfUpdate(plan, _appIcon))
+            {
+                IWin32Window owner = OwnerWindow();
+                DialogResult result = owner != null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
+                return result == DialogResult.Yes;
+            }
+        }
+
+        private bool ConfirmChainDiscordRestart(string config)
+        {
+            if (_exiting) return false;
+            string text = AnyDiscordRunning()
+                ? string.Format(Strings.ChainDiscordRestartConfirmFormat, config)
+                : string.Format(Strings.ChainLaunchConfirmFormat, config);
+            return Confirm(text);
+        }
+
+        private void ToggleAutostart(bool enable)
+        {
+            if (_exiting)
+            {
+                _statusForm.Bind(_controller.State);
+                return;
+            }
+            if (!_controller.State.CanToggleAutostart || !_controller.TrySetAutostart(enable))
+                _statusForm.Bind(_controller.State);
+        }
+
+        private void CheckFlowseal()
+        {
+            if (_exiting || !_controller.State.CanCheckFlowseal) return;
+            _controller.TryCheckFlowseal();
+        }
+
+        private void CheckTrayUpdate()
+        {
+            if (_exiting || !_controller.State.CanCheckTrayUpdate) return;
+            _controller.TryCheckTrayUpdate();
+        }
+
+        private void RunChain(bool resume)
+        {
+            if (_exiting || !_controller.State.CanRunChain) return;
+            _controller.TryRunChain(resume);
+        }
+
         private void OnOperationCompleted(object sender, OperationOutcomeEventArgs e)
         {
             if (_exiting || e == null || e.Outcome == null) return;
             OperationOutcome outcome = e.Outcome;
+            if (outcome.IsHandoff) return;
             if (outcome.IsSuccess)
             {
                 string title = Clamp(outcome.Title, BalloonTitleMax);
@@ -272,10 +399,31 @@ namespace ZapretTray.UI
             AddAction(Strings.MenuOpenFolder, s.CanOpenZapretFolder,
                 s.CanOpenZapretFolder ? "" : Strings.OpenFolderMissing, delegate { OpenZapretFolder(); });
             AddAction(Strings.MenuOpenLog, true, "", delegate { OpenLog(); });
-            ToolStripMenuItem updatesItem = AddAction(Strings.MenuCheckUpdates, s.CanCheckUpdates,
-                s.CanCheckUpdates ? "" : s.CheckUpdatesBlockedReason, delegate { CheckUpdates(); });
-            if (s.CanCheckUpdates && s.Updates != null && s.Updates.AnyUpdate)
-                updatesItem.ToolTipText = Strings.HintUpdateInstallNextStep;
+
+            ToolStripMenuItem autostartItem = AddAction(Strings.MenuAutostart, s.CanToggleAutostart,
+                s.AutostartBlockedReason, delegate { ToggleAutostart(!_controller.State.AutostartEnabled); });
+            autostartItem.Checked = s.AutostartEnabled;
+            if (!s.CanToggleAutostart && !string.IsNullOrEmpty(s.AutostartBlockedReason))
+                autostartItem.ToolTipText = s.AutostartBlockedReason;
+            else if (s.AutostartEnabled)
+                autostartItem.ToolTipText = s.AutostartStatusText ?? "";
+
+            bool flowEnabled = s.CanCheckFlowseal || s.CanCheckUpdates;
+            string flowBlocked = !string.IsNullOrEmpty(s.CheckFlowsealBlockedReason)
+                ? s.CheckFlowsealBlockedReason : (s.CheckUpdatesBlockedReason ?? "");
+            ToolStripMenuItem flowItem = AddAction(Strings.MenuCheckFlowseal, flowEnabled,
+                flowEnabled ? "" : flowBlocked, delegate { CheckFlowseal(); });
+            if (flowEnabled && s.Updates != null && s.Updates.AnyUpdate)
+                flowItem.ToolTipText = Strings.HintUpdateInstallNextStep;
+            AddAction(Strings.MenuCheckTrayUpdate, s.CanCheckTrayUpdate,
+                s.CanCheckTrayUpdate ? "" : s.CheckTrayUpdateBlockedReason, delegate { CheckTrayUpdate(); });
+            AddAction(Strings.MenuRunChain, s.CanRunChain, s.CanRunChain ? "" : s.RunChainBlockedReason,
+                delegate { RunChain(false); });
+            if (s.ChainRunning)
+            {
+                AddAction(Strings.ButtonCancelChain, s.CanCancelChain, s.CancelChainBlockedReason,
+                    delegate { _controller.TryCancelChain(); });
+            }
 
             AddAction(Strings.MenuChooseFolder, s.CanChooseFolder, s.ChooseFolderBlockedReason,
                 delegate { ChooseFolder(); });
@@ -379,6 +527,8 @@ namespace ZapretTray.UI
             if (_exiting || !_controller.State.CanCheckUpdates) return;
             _controller.TryCheckUpdates();
         }
+
+        // Оставлено для совместимости: старые тесты вызывают CheckUpdates через TryCheckUpdates.
 
         private void ConfirmAndRestartDiscord()
         {
@@ -509,11 +659,14 @@ namespace ZapretTray.UI
             try { _pollTimer.Stop(); _pollTimer.Dispose(); } catch (Exception) { }
             try { _busyTimer.Stop(); _busyTimer.Dispose(); } catch (Exception) { }
             try { _startupProbeTimer.Stop(); _startupProbeTimer.Dispose(); } catch (Exception) { }
+            try { _readyTimer.Stop(); _readyTimer.Dispose(); } catch (Exception) { }
+            try { _chainTimer.Stop(); _chainTimer.Dispose(); } catch (Exception) { }
             try
             {
                 _controller.StateChanged -= OnStateChanged;
                 _controller.OperationCompleted -= OnOperationCompleted;
                 _controller.AutoProbeRequested -= OnAutoProbeRequested;
+                _controller.HandoffRequested -= OnHandoffRequested;
             }
             catch (Exception) { }
             try

@@ -335,6 +335,123 @@ namespace ZapretTray.UI
         }
     }
 
+    /// <summary>Плоский чекбокс в стиле окна: квадрат со скруглением, галочка, фокус, disabled.</summary>
+    public sealed class FlatCheckBox : CheckBox
+    {
+        private bool _hover;
+        private string _hint = "";
+
+        public string Hint
+        {
+            get { return _hint; }
+            set
+            {
+                _hint = value ?? "";
+                AccessibleDescription = _hint;
+            }
+        }
+
+        public FlatCheckBox()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                     ControlStyles.SupportsTransparentBackColor, true);
+            AutoSize = false;
+            FlatStyle = FlatStyle.Flat;
+            BackColor = Theme.CardBackground;
+            ForeColor = Theme.TextPrimary;
+            Font = Theme.BodyFont;
+            Cursor = Cursors.Hand;
+            UseMnemonic = false;
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            _hover = true;
+            Invalidate();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _hover = false;
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            if (!Enabled) _hover = false;
+            Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+            base.OnEnabledChanged(e);
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            Invalidate();
+            base.OnGotFocus(e);
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            Invalidate();
+            base.OnLostFocus(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs pevent)
+        {
+            Graphics g = pevent.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(BackColor);
+
+            int box = Math.Max(14, Math.Min(20, Height - 8));
+            float x = 2f;
+            float y = (Height - box) / 2f;
+            RectangleF boxRect = new RectangleF(x, y, box, box);
+            Color border = !Enabled ? Theme.DisabledBorder : (Checked ? Theme.PrimaryButton : (_hover ? Theme.AccentButton : Theme.SecondaryBorder));
+            Color fill = !Enabled ? Theme.DisabledBackground : (Checked ? Theme.PrimaryButton : Color.White);
+            using (GraphicsPath path = Theme.RoundedRect(boxRect, 4f))
+            {
+                using (SolidBrush brush = new SolidBrush(fill)) g.FillPath(brush, path);
+                using (Pen pen = new Pen(border, 1.5f)) g.DrawPath(pen, path);
+            }
+            if (Checked)
+            {
+                Color mark = Enabled ? Color.White : Theme.DisabledText;
+                using (Pen pen = new Pen(mark, Math.Max(2f, box / 8f)))
+                {
+                    pen.StartCap = LineCap.Round;
+                    pen.EndCap = LineCap.Round;
+                    pen.LineJoin = LineJoin.Round;
+                    PointF[] pts = new PointF[]
+                    {
+                        new PointF(x + box * 0.24f, y + box * 0.52f),
+                        new PointF(x + box * 0.43f, y + box * 0.72f),
+                        new PointF(x + box * 0.77f, y + box * 0.29f)
+                    };
+                    g.DrawLines(pen, pts);
+                }
+            }
+            if (Focused && Enabled && ShowFocusCues)
+            {
+                RectangleF ring = new RectangleF(x - 2f, y - 2f, box + 4f, box + 4f);
+                using (Pen pen = new Pen(Theme.FocusRing, 1f))
+                {
+                    pen.DashStyle = DashStyle.Dot;
+                    using (GraphicsPath path = Theme.RoundedRect(ring, 6f)) g.DrawPath(pen, path);
+                }
+            }
+
+            Color fore = Enabled ? ForeColor : Theme.DisabledText;
+            int textX = (int)Math.Ceiling(x + box + 10f);
+            Rectangle textRect = new Rectangle(textX, 0, Math.Max(0, Width - textX - 2), Height);
+            TextRenderer.DrawText(g, Text ?? "", Font, textRect, fore,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+    }
+
     /// <summary>Белая карточка со скруглёнными углами (рисуется в OnPaint).</summary>
     public class CardPanel : Panel
     {

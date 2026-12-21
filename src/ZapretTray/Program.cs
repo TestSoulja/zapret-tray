@@ -15,9 +15,9 @@ using ZapretTray.UI;
 [assembly: AssemblyCopyright("Copyright © 2026 TestSoulja")]
 [assembly: ComVisible(false)]
 [assembly: Guid("6b0f8e2c-5c1d-4a57-9d0e-7a1c2f3b4d5e")]
-[assembly: AssemblyVersion("0.2.0.0")]
-[assembly: AssemblyFileVersion("0.2.0.0")]
-[assembly: AssemblyInformationalVersion("0.2.0")]
+[assembly: AssemblyVersion("0.3.0.0")]
+[assembly: AssemblyFileVersion("0.3.0.0")]
+[assembly: AssemblyInformationalVersion("0.3.0")]
 
 namespace ZapretTray
 {
@@ -26,8 +26,9 @@ namespace ZapretTray
         [STAThread]
         private static int Main(string[] args)
         {
-            // Аргументы --chain / --resume-chain зарезервированы под шаг 3 (автозапуск и цепочка);
-            // на шаге 1 они игнорируются.
+            // --chain: однократная цепочка при старте (задача планировщика), --resume-chain: продолжение
+            // после self-update с проверок, --self-update-ready <event>: сигнал готовности новому exe.
+            StartupArguments startup = StartupArguments.Parse(args);
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -72,15 +73,30 @@ namespace ZapretTray
                         SettingsStore settingsStore = new SettingsStore(localAppData);
                         ActiveRunStore activeStore = new ActiveRunStore(localAppData);
                         EngineHost engineHost = new EngineHost(localAppData);
+                        IBypassProcessApi processApi = new BypassProcessApi();
+                        IServiceProbe serviceProbe = new WmiServiceProbe();
                         BypassMonitor monitor = new BypassMonitor(
-                            new BypassProcessApi(), new WmiServiceProbe(), new WmiNetworkSnapshotProvider());
-                        BypassStopper stopper = new BypassStopper(new BypassProcessApi(), new WmiServiceProbe());
+                            processApi, serviceProbe, new WmiNetworkSnapshotProvider());
+                        BypassStopper stopper = new BypassStopper(processApi, serviceProbe);
                         HostsInspector hostsInspector = new HostsInspector(HostsInspector.SystemHostsPath());
                         DiscordController discord = new DiscordController(new DiscordEnvironment());
 
+                        IGitHubReleaseSource releaseSource = new GitHubReleaseClient(null);
+                        IHttpDownloader downloader = new HttpDownloader();
+                        FlowsealUpdateService flowsealUpdate = new FlowsealUpdateService(
+                            releaseSource, downloader, engineHost, stopper, processApi, serviceProbe,
+                            localAppData, logDir);
+                        SelfUpdateService selfUpdate = new SelfUpdateService(
+                            releaseSource, downloader, new ProcessLauncher(), new EventReadySignalFactory(),
+                            new UiThreadLease(guard, uiContext), localAppData, logDir,
+                            delegate { return Application.ExecutablePath; });
+                        AutostartManager autostart = new AutostartManager(
+                            new SchTasksScheduledTaskManager(new SchTasksRunner()),
+                            delegate { return Application.ExecutablePath; });
+
                         AppController controller = new AppController(
                             settingsStore, activeStore, engineHost, monitor, stopper, hostsInspector, discord,
-                            localAppData, null, uiContext);
+                            localAppData, null, uiContext, null, null, flowsealUpdate, selfUpdate, autostart);
 
                         bool settingsFileExisted = File.Exists(settingsStore.FilePath);
                         controller.Initialize();
@@ -103,7 +119,7 @@ namespace ZapretTray
                             controller.RefreshNow();
                         }
 
-                        TrayAppContext tray = new TrayAppContext(controller);
+                        TrayAppContext tray = new TrayAppContext(controller, startup);
                         Application.Run(tray);
                         return 0;
                     }

@@ -407,6 +407,10 @@ namespace ZapretTray.Tests
         public FakeDiscordController Discord = new FakeDiscordController();
         public FakeProbeService Probe = new FakeProbeService();
         public FakeUpdateCheckService Updates = new FakeUpdateCheckService();
+        public IFlowsealUpdateService Flowseal;
+        public ISelfUpdateService SelfUpdate;
+        public IAutostartManager Autostart;
+        public ChainCoordinator Chain;
         public bool AutoRunProbe = true;
         public int AutoProbeCount;
         public SettingsStore Settings;
@@ -452,7 +456,8 @@ namespace ZapretTray.Tests
             SynchronizationContext.SetSynchronizationContext(null);
             BypassMonitor monitor = new BypassMonitor(Processes, Services, Network);
             Stopper = new BypassStopper(Processes, Services, TimeSpan.FromMilliseconds(200), 5, delegate (int ms) { });
-            Controller = new AppController(Settings, Active, Engine, monitor, Stopper, Hosts, Discord, LocalAppData, null, null, Probe, Updates);
+            Controller = new AppController(Settings, Active, Engine, monitor, Stopper, Hosts, Discord, LocalAppData, null, null, Probe, Updates,
+                Flowseal, SelfUpdate, Autostart, Chain);
             Controller.OperationCompleted += delegate (object s, OperationOutcomeEventArgs e)
             {
                 LastOutcome = e.Outcome;
@@ -551,6 +556,15 @@ namespace ZapretTray.Tests
                 RunGroup("autoselect", TestAutoSelect);
                 RunGroup("ui-smoke", TestUiSmoke);
                 RunGroup("guard", TestGuard);
+                RunGroup("autostart", TestAutostart);
+                RunGroup("github", TestGitHubAndHttp);
+                RunGroup("chain-store", TestChainStateStore);
+                RunGroup("flowseal-update", TestFlowsealUpdate);
+                RunGroup("self-update", TestSelfUpdate);
+                RunGroup("chain", TestChainCoordinator);
+                RunGroup("controller-step3", TestControllerStep3);
+                RunGroup("ui-step3", TestUiStep3);
+                RunGroup("idle", TestIdle);
             }
             catch (Exception ex)
             {

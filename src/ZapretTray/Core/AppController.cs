@@ -39,7 +39,9 @@ namespace ZapretTray.Core
         FlowsealUpdate,
         SelfUpdate,
         Chain,
-        CheckUpdates
+        CheckUpdates,
+        // Шаг 3: изменение автозапуска (schtasks в фоне).
+        Autostart
     }
 
     public sealed class LastEngineInfo
@@ -118,6 +120,28 @@ namespace ZapretTray.Core
         public bool CanCheckUpdates { get; set; }
         public string CheckUpdatesBlockedReason { get; set; }
 
+        // Шаг 3: автозапуск, отдельные обновления и цепочка.
+        public AutostartStatus Autostart { get; set; }
+        public bool AutostartEnabled { get; set; }
+        public bool AutostartOtherPath { get; set; }
+        public bool AutostartUnknown { get; set; }
+        public string AutostartStatusText { get; set; }
+        public bool CanToggleAutostart { get; set; }
+        public string AutostartBlockedReason { get; set; }
+        public bool CanCheckFlowseal { get; set; }
+        public string CheckFlowsealBlockedReason { get; set; }
+        public bool CanCheckTrayUpdate { get; set; }
+        public string CheckTrayUpdateBlockedReason { get; set; }
+        public bool CanRunChain { get; set; }
+        public string RunChainBlockedReason { get; set; }
+        public bool ChainRunning { get; set; }
+        public int ChainStep { get; set; }
+        public string ChainProgressText { get; set; }
+        public bool ChainCancelPending { get; set; }
+        public bool CanCancelChain { get; set; }
+        public string CancelChainBlockedReason { get; set; }
+        public string ChainSummary { get; set; }
+
         public AppState()
         {
             ZapretDir = "";
@@ -147,6 +171,15 @@ namespace ZapretTray.Core
             AutoSelectBlockedReason = "";
             ProbeBlockedReason = "";
             CheckUpdatesBlockedReason = "";
+            Autostart = new AutostartStatus();
+            AutostartStatusText = "";
+            AutostartBlockedReason = "";
+            CheckFlowsealBlockedReason = "";
+            CheckTrayUpdateBlockedReason = "";
+            RunChainBlockedReason = "";
+            ChainProgressText = "";
+            CancelChainBlockedReason = "";
+            ChainSummary = "";
         }
     }
 
@@ -158,6 +191,7 @@ namespace ZapretTray.Core
         public string Title { get; set; }
         public string Message { get; set; }
         public string LogPath { get; set; }
+        public bool IsHandoff { get; set; }
 
         public bool IsSuccess { get { return !IsError && !IsWarning; } }
     }
@@ -572,6 +606,16 @@ namespace ZapretTray.Core
         private readonly IDiscordController _discord;
         private readonly IProbeService _probe;
         private readonly IUpdateCheckService _updateCheck;
+        private readonly IFlowsealUpdateService _flowsealUpdate;
+        private readonly ISelfUpdateService _selfUpdate;
+        private readonly IAutostartManager _autostart;
+        private readonly ChainCoordinator _chain;
+        private readonly ChainStateStore _chainStore;
+        private AutostartStatus _autostartStatus;
+        private volatile bool _chainCancelRequested;
+        private volatile int _chainStep;
+        private volatile string _chainStepText;
+        private volatile string _chainSummary;
         private readonly string _localAppData;
         private readonly Func<DateTime> _utcNow;
         private readonly SynchronizationContext _uiContext;
@@ -602,6 +646,14 @@ namespace ZapretTray.Core
         public event EventHandler StateChanged;
         public event EventHandler<OperationOutcomeEventArgs> OperationCompleted;
 
+        /// <summary>Self-update передал управление новому процессу: текущий трей должен завершиться.</summary>
+        public event EventHandler HandoffRequested;
+
+        // Подтверждения (вызываются в UI-потоке): без обработчика считается «Нет».
+        public Func<FlowsealUpdatePlan, bool> FlowsealUpdateConfirmation { get; set; }
+        public Func<TrayUpdatePlan, bool> TrayUpdateConfirmation { get; set; }
+        public Func<string, bool> ChainDiscordRestartConfirmation { get; set; }
+
         /// <summary>
         /// Запрос автоматической проверки Discord/YouTube (после запуска ALT или автоподбора).
         /// UI-оболочка запускает TryProbe() в UI-потоке; контроллер сам проверку не стартует.
@@ -615,7 +667,9 @@ namespace ZapretTray.Core
         public AppController(SettingsStore settingsStore, ActiveRunStore activeStore, IEngineHost engineHost,
             BypassMonitor monitor, BypassStopper stopper, HostsInspector hostsInspector, IDiscordController discord,
             string localAppData, Func<DateTime> utcNow = null, SynchronizationContext uiContext = null,
-            IProbeService probeService = null, IUpdateCheckService updateCheckService = null)
+            IProbeService probeService = null, IUpdateCheckService updateCheckService = null,
+            IFlowsealUpdateService flowsealUpdateService = null, ISelfUpdateService selfUpdateService = null,
+            IAutostartManager autostartManager = null, ChainCoordinator chainCoordinator = null)
         {
             if (settingsStore == null) throw new ArgumentNullException("settingsStore");
             if (activeStore == null) throw new ArgumentNullException("activeStore");
@@ -638,6 +692,19 @@ namespace ZapretTray.Core
             _uiContext = uiContext ?? SynchronizationContext.Current;
             _probe = probeService ?? new ProbeService(engineHost.LogDirectory);
             _updateCheck = updateCheckService ?? new UpdateCheckService(engineHost.LogDirectory, AppInfo.Version, null, UpdateCheckService.DefaultTimeoutMs, _utcNow);
+            _flowsealUpdate = flowsealUpdateService;
+            _selfUpdate = selfUpdateService;
+            _autostart = autostartManager ?? new AutostartManager(new UnavailableScheduledTaskManager());
+            _autostartStatus = new AutostartStatus();
+            _chainStore = new ChainStateStore(localAppData);
+            _chain = chainCoordinator ?? (flowsealUpdateService != null && selfUpdateService != null
+                ? new ChainCoordinator(_chainStore, flowsealUpdateService, selfUpdateService, _probe, engineHost, monitor,
+                    localAppData, engineHost.LogDirectory, _utcNow)
+                : null);
+            _chainCancelRequested = false;
+            _chainStep = 0;
+            _chainStepText = "";
+            _chainSummary = "";
             _configs = new List<string>();
             _selectedConfig = "";
             _busyKind = OperationKind.None;
@@ -684,9 +751,30 @@ namespace ZapretTray.Core
 
             _active = _activeStore.Load();
             _previousActiveFileExists = File.Exists(_activeStore.FilePath);
+            RefreshAutostartCore();
             RefreshRaw(true, true, true);
             RefreshActiveMatching();
             RebuildState();
+        }
+
+        private void RefreshAutostartCore()
+        {
+            try
+            {
+                _autostartStatus = _autostart.GetStatus() ?? new AutostartStatus();
+            }
+            catch (Exception ex)
+            {
+                AutostartStatus status = new AutostartStatus();
+                status.State = AutostartState.Unknown;
+                status.Message = string.Format(Strings.AutostartUnknownFormat, ex.Message ?? "");
+                _autostartStatus = status;
+            }
+        }
+
+        public AutostartStatus GetAutostartStatus()
+        {
+            return _autostartStatus;
         }
 
         private void TrySaveSettings()
@@ -917,6 +1005,68 @@ namespace ZapretTray.Core
             else if (!s.Configured) { s.CanCheckUpdates = false; s.CheckUpdatesBlockedReason = Strings.ReasonNotConfigured; }
             else { s.CanCheckUpdates = true; s.CheckUpdatesBlockedReason = ""; }
 
+            // ----- Шаг 3: автозапуск -----
+            AutostartStatus autostart = _autostartStatus ?? new AutostartStatus();
+            s.Autostart = autostart;
+            s.AutostartEnabled = autostart.State == AutostartState.Enabled;
+            s.AutostartOtherPath = autostart.State == AutostartState.OtherPath;
+            s.AutostartUnknown = autostart.State == AutostartState.Unknown;
+            s.AutostartStatusText = autostart.Message ?? "";
+            if (busy) { s.CanToggleAutostart = false; s.AutostartBlockedReason = Strings.ReasonAutostartBusy; }
+            else { s.CanToggleAutostart = true; s.AutostartBlockedReason = ""; }
+
+            // ----- Шаг 3: отдельные проверки обновлений -----
+            if (busy) { s.CanCheckFlowseal = false; s.CheckFlowsealBlockedReason = Strings.ReasonCheckFlowsealBusy; }
+            else if (!s.Configured || _flowsealUpdate == null)
+            {
+                s.CanCheckFlowseal = false;
+                s.CheckFlowsealBlockedReason = Strings.ReasonNotConfigured;
+            }
+            else { s.CanCheckFlowseal = true; s.CheckFlowsealBlockedReason = ""; }
+
+            if (busy) { s.CanCheckTrayUpdate = false; s.CheckTrayUpdateBlockedReason = Strings.ReasonCheckTrayBusy; }
+            else if (_selfUpdate == null)
+            {
+                s.CanCheckTrayUpdate = false;
+                s.CheckTrayUpdateBlockedReason = Strings.UpdateTrayPlanMissing;
+            }
+            else { s.CanCheckTrayUpdate = true; s.CheckTrayUpdateBlockedReason = ""; }
+
+            // ----- Шаг 3: цепочка -----
+            if (busy) { s.CanRunChain = false; s.RunChainBlockedReason = Strings.ChainDisabledReasonBusy; }
+            else if (!s.Configured || _chain == null)
+            {
+                s.CanRunChain = false;
+                s.RunChainBlockedReason = Strings.ChainDisabledReasonNotConfigured;
+            }
+            else { s.CanRunChain = true; s.RunChainBlockedReason = ""; }
+
+            bool chainRunning = _busyKind == OperationKind.Chain;
+            s.ChainRunning = chainRunning;
+            s.ChainStep = _chainStep;
+            s.ChainCancelPending = _chainCancelRequested;
+            s.ChainSummary = _chainSummary ?? "";
+            if (chainRunning)
+            {
+                s.ChainProgressText = _chainCancelRequested ? Strings.ChainCancelPending : (_chainStepText ?? "");
+                if (_chainCancelRequested)
+                {
+                    s.CanCancelChain = false;
+                    s.CancelChainBlockedReason = Strings.ChainCancelPending;
+                }
+                else
+                {
+                    s.CanCancelChain = true;
+                    s.CancelChainBlockedReason = "";
+                }
+            }
+            else
+            {
+                s.ChainProgressText = "";
+                s.CanCancelChain = false;
+                s.CancelChainBlockedReason = Strings.ChainCancelNotAvailable;
+            }
+
             StatusEvaluator.Evaluate(s);
             _state = s;
             EventHandler handler = StateChanged;
@@ -954,6 +1104,7 @@ namespace ZapretTray.Core
         {
             if (_busyKind != OperationKind.None) return;
             ReloadConfigsCore();
+            RefreshAutostartCore();
             RefreshRaw(true, true, true);
             RefreshActiveMatching();
             RebuildState();
@@ -1522,6 +1673,815 @@ namespace ZapretTray.Core
             LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.UpdateLogFormat,
                 result.Flowseal == null ? "" : result.Flowseal.Message,
                 result.ZapretTray == null ? "" : result.ZapretTray.Message));
+            RaiseCompleted(outcome);
+        }
+
+        // ======================= Шаг 3: автозапуск, обновления, цепочка =======================
+
+        private T InvokeOnUi<T>(Func<T> func)
+        {
+            if (func == null) return default(T);
+            if (_uiContext != null && !ReferenceEquals(SynchronizationContext.Current, _uiContext))
+            {
+                T result = default(T);
+                try
+                {
+                    _uiContext.Send(delegate
+                    {
+                        try { result = func(); }
+                        catch (Exception) { result = default(T); }
+                    }, null);
+                }
+                catch (Exception) { result = default(T); }
+                return result;
+            }
+            try { return func(); }
+            catch (Exception) { return default(T); }
+        }
+
+        private void SetBusyTitle(string title)
+        {
+            if (_busyKind == OperationKind.None) return;
+            _busyTitle = title ?? "";
+            RebuildState();
+        }
+
+        private void RaiseHandoffRequested()
+        {
+            EventHandler handler = HandoffRequested;
+            if (handler != null) handler(this, EventArgs.Empty);
+        }
+
+        private UpdateCheckResult EnsureUpdateResults()
+        {
+            if (_updateResults == null)
+            {
+                _updateResults = new UpdateCheckResult();
+                _updateResults.Flowseal = new UpdateCheckItem { Name = Strings.UpdatesFlowsealName, Message = Strings.UpdateFlowsealNotChecked };
+                _updateResults.ZapretTray = new UpdateCheckItem { Name = Strings.UpdatesTrayName, Message = Strings.UpdateTrayNotChecked };
+            }
+            if (_updateResults.Flowseal == null) _updateResults.Flowseal = new UpdateCheckItem { Name = Strings.UpdatesFlowsealName };
+            if (_updateResults.ZapretTray == null) _updateResults.ZapretTray = new UpdateCheckItem { Name = Strings.UpdatesTrayName };
+            _updateResults.Flowseal.Name = Strings.UpdatesFlowsealName;
+            _updateResults.ZapretTray.Name = Strings.UpdatesTrayName;
+            return _updateResults;
+        }
+
+        private void RecomputeUpdateFlags()
+        {
+            if (_updateResults == null) return;
+            bool flowsealUpdate = _updateResults.Flowseal != null && _updateResults.Flowseal.State == UpdateState.UpdateAvailable;
+            bool trayUpdate = _updateResults.ZapretTray != null && _updateResults.ZapretTray.State == UpdateState.UpdateAvailable;
+            _updateResults.AnyUpdate = flowsealUpdate || trayUpdate;
+            bool flowErr = _updateResults.Flowseal != null && _updateResults.Flowseal.State == UpdateState.Error;
+            bool trayErr = _updateResults.ZapretTray != null && _updateResults.ZapretTray.State == UpdateState.Error;
+            _updateResults.HadError = flowErr || trayErr;
+            _updateResults.Summary = (_updateResults.Flowseal == null ? "" : _updateResults.Flowseal.Message) + "\n" +
+                (_updateResults.ZapretTray == null ? "" : _updateResults.ZapretTray.Message);
+        }
+
+        /// <summary>Проверка обновления Flowseal и (после подтверждения) установка. Только по кнопке/в цепочке.</summary>
+        public bool TryCheckFlowseal()
+        {
+            if (_busyKind != OperationKind.None) return false;
+            ReloadConfigsCore();
+            RefreshRaw(false, false, false);
+            RebuildState();
+            if (!_state.CanCheckFlowseal || _flowsealUpdate == null) return false;
+
+            string dir = _settings.ZapretDir;
+            string preferred = _selectedConfig;
+            BeginBusy(OperationKind.FlowsealUpdate, Strings.OpCheckFlowseal);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                FlowsealUpdatePlan plan;
+                try { plan = _flowsealUpdate.Check(dir, null); }
+                catch (Exception ex) { plan = FlowsealUpdatePlan.FromError(ex.Message); }
+                if (plan == null) plan = FlowsealUpdatePlan.FromError("нет результата");
+                FlowsealInstallResult install = null;
+                bool declined = false;
+                if (plan.Kind == FlowsealPlanKind.UpdateAvailable && plan.CanInstall)
+                {
+                    bool confirmed = InvokeOnUi(delegate
+                    {
+                        Func<FlowsealUpdatePlan, bool> handler = FlowsealUpdateConfirmation;
+                        return handler != null && handler(plan);
+                    });
+                    if (confirmed)
+                    {
+                        PostToUi(delegate
+                        {
+                            SetBusyTitle(string.Format(Strings.OpFlowsealInstallFormat, plan.InstalledVersion, plan.LatestVersion));
+                        });
+                        try { install = _flowsealUpdate.Install(dir, plan, true, preferred, null); }
+                        catch (Exception ex) { install = FlowsealInstallResult.FromError(ex.Message); }
+                        if (install == null) install = FlowsealInstallResult.FromError("нет результата");
+                    }
+                    else
+                    {
+                        declined = true;
+                    }
+                }
+                PostToUi(delegate { CompleteFlowsealUpdate(plan, install, declined); });
+            });
+            return true;
+        }
+
+        private void CompleteFlowsealUpdate(FlowsealUpdatePlan plan, FlowsealInstallResult install, bool declined)
+        {
+            bool installed = install != null && (install.Kind == FlowsealInstallKind.Installed
+                || install.Kind == FlowsealInstallKind.InstalledWithWarning);
+            if (installed)
+            {
+                ReloadConfigsCore();
+                RefreshRaw(true, true, false);
+                if (_probeResults != null) _probeStale = true;
+            }
+            else
+            {
+                RefreshRaw(false, false, false);
+            }
+            RefreshActiveMatching();
+
+            UpdateCheckResult updates = EnsureUpdateResults();
+            updates.CheckedAtUtc = _utcNow();
+            UpdateCheckItem row = updates.Flowseal;
+            if (installed)
+            {
+                row.State = UpdateState.UpToDate;
+                row.Installed = install.NewVersion ?? "";
+                row.Latest = install.NewVersion ?? "";
+                row.Message = string.Format(Strings.UpdateFlowsealRowUpdatedFormat, install.OldVersion ?? "", install.NewVersion ?? "");
+                row.Error = "";
+                row.InstallInNextStep = false;
+            }
+            else
+            {
+                row.Installed = plan.InstalledVersion ?? "";
+                row.Latest = plan.LatestVersion ?? "";
+                row.Message = plan.Message ?? "";
+                row.Error = plan.Error ?? "";
+                row.InstallInNextStep = plan.Kind == FlowsealPlanKind.UpdateAvailable;
+                switch (plan.Kind)
+                {
+                    case FlowsealPlanKind.UpToDate: row.State = UpdateState.UpToDate; break;
+                    case FlowsealPlanKind.NoReleases: row.State = UpdateState.NoReleases; break;
+                    case FlowsealPlanKind.InstalledUnknown: row.State = UpdateState.InstalledUnknown; break;
+                    case FlowsealPlanKind.UpdateAvailable: row.State = UpdateState.UpdateAvailable; break;
+                    default: row.State = UpdateState.Error; break;
+                }
+                if (install != null && !installed)
+                {
+                    row.Error = install.Error ?? "";
+                    if (install.Kind == FlowsealInstallKind.Error || install.Kind == FlowsealInstallKind.RolledBack
+                        || install.Kind == FlowsealInstallKind.RollbackFailed || install.Kind == FlowsealInstallKind.ServiceManagedBlocked)
+                        row.State = UpdateState.Error;
+                }
+            }
+            RecomputeUpdateFlags();
+
+            EndBusy();
+            RebuildState();
+
+            OperationOutcome outcome = new OperationOutcome();
+            outcome.Kind = OperationKind.FlowsealUpdate;
+            outcome.LogPath = install != null ? (install.LogPath ?? "") : "";
+            if (declined)
+            {
+                outcome.Title = Strings.UpdateFlowsealNoChangeTitle;
+                outcome.Message = Strings.UpdateFlowsealDeclinedMessage;
+            }
+            else if (install == null)
+            {
+                if (plan.Kind == FlowsealPlanKind.Error)
+                {
+                    outcome.IsError = true;
+                    outcome.Title = Strings.UpdateFlowsealErrorTitle;
+                    outcome.Message = plan.Message ?? plan.Error ?? "";
+                }
+                else
+                {
+                    outcome.Title = Strings.UpdateFlowsealNoChangeTitle;
+                    outcome.Message = plan.Message ?? "";
+                }
+            }
+            else
+            {
+                switch (install.Kind)
+                {
+                    case FlowsealInstallKind.Installed:
+                    case FlowsealInstallKind.InstalledWithWarning:
+                        outcome.Title = install.Kind == FlowsealInstallKind.InstalledWithWarning
+                            ? Strings.UpdateFlowsealWarnTitle : Strings.UpdateFlowsealUpdatedTitle;
+                        outcome.Message = install.Message ?? "";
+                        if (!string.IsNullOrEmpty(install.Warning))
+                        {
+                            outcome.IsWarning = true;
+                            outcome.Title = Strings.UpdateFlowsealWarnTitle;
+                            outcome.Message += "\n" + install.Warning;
+                        }
+                        if (install.RestartAttempted)
+                        {
+                            if (install.RestartOk)
+                            {
+                                outcome.Message += "\n" + Strings.UpdateFlowsealRestartOk;
+                            }
+                            else
+                            {
+                                outcome.IsWarning = true;
+                                outcome.Title = Strings.UpdateFlowsealWarnTitle;
+                                outcome.Message += "\n" + string.Format(Strings.UpdateFlowsealRestartFailedFormat,
+                                    string.IsNullOrEmpty(install.RestartError) ? "неизвестная ошибка" : install.RestartError);
+                            }
+                        }
+                        break;
+                    case FlowsealInstallKind.Cancelled:
+                        outcome.Title = Strings.UpdateFlowsealCancelledTitle;
+                        outcome.Message = Strings.UpdateFlowsealCancelledMessage;
+                        break;
+                    case FlowsealInstallKind.RolledBack:
+                    case FlowsealInstallKind.RollbackFailed:
+                        outcome.IsError = true;
+                        outcome.Title = Strings.UpdateFlowsealErrorTitle;
+                        outcome.Message = string.IsNullOrEmpty(install.Message) ? (install.Error ?? "") : install.Message;
+                        break;
+                    case FlowsealInstallKind.ServiceManagedBlocked:
+                        outcome.IsError = true;
+                        outcome.Title = Strings.UpdateFlowsealErrorTitle;
+                        outcome.Message = install.Error ?? "";
+                        break;
+                    default:
+                        outcome.IsError = true;
+                        outcome.Title = Strings.UpdateFlowsealErrorTitle;
+                        outcome.Message = install.Error ?? "неизвестная ошибка";
+                        break;
+                }
+            }
+            if (outcome.Message == null) outcome.Message = "";
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.UpdateLogFormat,
+                updates.Flowseal == null ? "" : updates.Flowseal.Message,
+                updates.ZapretTray == null ? "" : updates.ZapretTray.Message));
+            RaiseCompleted(outcome);
+        }
+
+        /// <summary>Проверка обновления Zapret Tray и (после подтверждения) self-update с передачей управления.</summary>
+        public bool TryCheckTrayUpdate()
+        {
+            if (_busyKind != OperationKind.None) return false;
+            RefreshRaw(false, false, false);
+            RebuildState();
+            if (!_state.CanCheckTrayUpdate || _selfUpdate == null) return false;
+
+            BeginBusy(OperationKind.SelfUpdate, Strings.OpCheckTrayUpdate);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                TrayUpdatePlan plan;
+                try { plan = _selfUpdate.Check(null); }
+                catch (Exception ex)
+                {
+                    plan = new TrayUpdatePlan();
+                    plan.Kind = TrayPlanKind.Error;
+                    plan.Error = ex.Message ?? "";
+                    plan.Message = string.Format(Strings.UpdateCheckErrorFormat, Strings.UpdatesTrayName, plan.Error);
+                }
+                if (plan == null)
+                {
+                    plan = new TrayUpdatePlan();
+                    plan.Kind = TrayPlanKind.Error;
+                    plan.Error = "нет результата";
+                    plan.Message = string.Format(Strings.UpdateCheckErrorFormat, Strings.UpdatesTrayName, plan.Error);
+                }
+                TrayInstallResult install = null;
+                bool declined = false;
+                if (plan.Kind == TrayPlanKind.UpdateAvailable && plan.CanInstall)
+                {
+                    bool confirmed = InvokeOnUi(delegate
+                    {
+                        Func<TrayUpdatePlan, bool> handler = TrayUpdateConfirmation;
+                        return handler != null && handler(plan);
+                    });
+                    if (confirmed)
+                    {
+                        PostToUi(delegate { SetBusyTitle(string.Format(Strings.OpSelfUpdateFormat, plan.LatestVersion)); });
+                        try { install = _selfUpdate.Install(plan, false, null, null); }
+                        catch (Exception ex)
+                        {
+                            install = new TrayInstallResult();
+                            install.Kind = TrayInstallKind.Error;
+                            install.Error = ex.Message ?? "";
+                        }
+                        if (install == null)
+                        {
+                            install = new TrayInstallResult();
+                            install.Kind = TrayInstallKind.Error;
+                            install.Error = "нет результата";
+                        }
+                    }
+                    else
+                    {
+                        declined = true;
+                    }
+                }
+                PostToUi(delegate { CompleteTrayUpdate(plan, install, declined); });
+            });
+            return true;
+        }
+
+        private void CompleteTrayUpdate(TrayUpdatePlan plan, TrayInstallResult install, bool declined)
+        {
+            UpdateCheckResult updates = EnsureUpdateResults();
+            updates.CheckedAtUtc = _utcNow();
+            UpdateCheckItem row = updates.ZapretTray;
+            bool handedOff = install != null && install.Kind == TrayInstallKind.HandedOff;
+            if (handedOff)
+            {
+                row.State = UpdateState.UpToDate;
+                row.Installed = install.NewVersion ?? "";
+                row.Latest = install.NewVersion ?? "";
+                row.Message = string.Format(Strings.UpdateTrayRowUpdatedFormat, install.OldVersion ?? "", install.NewVersion ?? "");
+                row.Error = "";
+                row.InstallInNextStep = false;
+            }
+            else
+            {
+                row.Installed = plan.InstalledVersion ?? "";
+                row.Latest = plan.LatestVersion ?? "";
+                row.Message = plan.Message ?? "";
+                row.Error = plan.Error ?? "";
+                row.InstallInNextStep = plan.Kind == TrayPlanKind.UpdateAvailable;
+                switch (plan.Kind)
+                {
+                    case TrayPlanKind.UpToDate: row.State = UpdateState.UpToDate; break;
+                    case TrayPlanKind.NoReleases: row.State = UpdateState.NoReleases; break;
+                    case TrayPlanKind.UpdateAvailable: row.State = UpdateState.UpdateAvailable; break;
+                    default: row.State = UpdateState.Error; break;
+                }
+                if (install != null && !handedOff)
+                {
+                    row.Error = install.Error ?? "";
+                    if (install.Kind == TrayInstallKind.Error || install.Kind == TrayInstallKind.RolledBack
+                        || install.Kind == TrayInstallKind.RollbackFailed)
+                        row.State = UpdateState.Error;
+                }
+            }
+            RecomputeUpdateFlags();
+
+            EndBusy();
+            RebuildState();
+
+            OperationOutcome outcome = new OperationOutcome();
+            outcome.Kind = OperationKind.SelfUpdate;
+            outcome.LogPath = install != null ? (install.LogPath ?? "") : "";
+            if (declined)
+            {
+                outcome.Title = Strings.UpdateTrayNoChangeTitle;
+                outcome.Message = Strings.UpdateTrayDeclinedMessage;
+            }
+            else if (install == null)
+            {
+                if (plan.Kind == TrayPlanKind.Error)
+                {
+                    outcome.IsError = true;
+                    outcome.Title = Strings.UpdateTrayErrorTitle;
+                    outcome.Message = plan.Message ?? plan.Error ?? "";
+                }
+                else
+                {
+                    outcome.Title = Strings.UpdateTrayNoChangeTitle;
+                    outcome.Message = plan.Message ?? "";
+                }
+            }
+            else
+            {
+                switch (install.Kind)
+                {
+                    case TrayInstallKind.HandedOff:
+                        outcome.Title = Strings.UpdateTrayUpdatedTitle;
+                        outcome.Message = string.IsNullOrEmpty(install.Message)
+                            ? string.Format(Strings.UpdateTrayHandoffBalloonFormat, plan.LatestVersion) : install.Message;
+                        outcome.IsHandoff = true;
+                        break;
+                    case TrayInstallKind.Cancelled:
+                        outcome.Title = Strings.UpdateTrayCancelledTitle;
+                        outcome.Message = Strings.UpdateTrayCancelledMessage;
+                        break;
+                    case TrayInstallKind.RolledBack:
+                    case TrayInstallKind.RollbackFailed:
+                        outcome.IsError = true;
+                        outcome.Title = Strings.UpdateTrayErrorTitle;
+                        outcome.Message = string.IsNullOrEmpty(install.Message) ? (install.Error ?? "") : install.Message;
+                        break;
+                    default:
+                        outcome.IsError = true;
+                        outcome.Title = Strings.UpdateTrayErrorTitle;
+                        outcome.Message = install.Error ?? "неизвестная ошибка";
+                        break;
+                }
+            }
+            if (outcome.Message == null) outcome.Message = "";
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.UpdateLogFormat,
+                updates.Flowseal == null ? "" : updates.Flowseal.Message,
+                updates.ZapretTray == null ? "" : updates.ZapretTray.Message));
+            RaiseCompleted(outcome);
+            if (handedOff) RaiseHandoffRequested();
+        }
+
+        // ------------------------------------------------------------------ Цепочка
+
+        private static string ChainStepTitle(int step)
+        {
+            switch (step)
+            {
+                case 1: return Strings.ChainStepUpdates;
+                case 2: return Strings.ChainStepChecks;
+                case 3: return Strings.ChainStepAutoSelect;
+                case 4: return Strings.ChainStepLaunch;
+                default: return Strings.OpChain;
+            }
+        }
+
+        public bool TryRunChain()
+        {
+            return TryRunChain(false);
+        }
+
+        /// <summary>Запуск цепочки в простое. resumeFromChain=true — продолжение после self-update с проверок.</summary>
+        public bool TryRunChain(bool resumeFromChain)
+        {
+            if (_busyKind != OperationKind.None) return false;
+            ReloadConfigsCore();
+            RefreshRaw(false, false, false);
+            RebuildState();
+            if (!_state.CanRunChain || _chain == null)
+            {
+                LogFiles.AppendAppLog(LogDirectory, Strings.ChainNotConfiguredMessage);
+                return false;
+            }
+
+            string dir = _settings.ZapretDir;
+            string selected = _selectedConfig;
+            _chainCancelRequested = false;
+            _chainStep = resumeFromChain ? 2 : 0;
+            _chainStepText = resumeFromChain
+                ? string.Format(Strings.ChainProgressFormat, 2, ChainCoordinator.TotalSteps, Strings.ChainStepChecks)
+                : "";
+            _chainSummary = "";
+            string title = resumeFromChain
+                ? string.Format(Strings.OpChainStepFormat, 2, ChainCoordinator.TotalSteps, Strings.ChainStepChecks)
+                : Strings.OpChain;
+            ChainRunOptions options = new ChainRunOptions();
+            options.ZapretDir = dir;
+            options.SelectedConfig = selected;
+            options.ResumeFromChain = resumeFromChain;
+            options.StartedAtUtc = _utcNow();
+
+            ChainCallbacks callbacks = new ChainCallbacks();
+            callbacks.ConfirmFlowseal = delegate (FlowsealUpdatePlan plan)
+            {
+                return InvokeOnUi(delegate
+                {
+                    Func<FlowsealUpdatePlan, bool> handler = FlowsealUpdateConfirmation;
+                    return handler != null && handler(plan);
+                });
+            };
+            callbacks.ConfirmTray = delegate (TrayUpdatePlan plan)
+            {
+                return InvokeOnUi(delegate
+                {
+                    Func<TrayUpdatePlan, bool> handler = TrayUpdateConfirmation;
+                    return handler != null && handler(plan);
+                });
+            };
+            callbacks.ConfirmLaunchDiscord = delegate (string config)
+            {
+                return InvokeOnUi(delegate
+                {
+                    Func<string, bool> handler = ChainDiscordRestartConfirmation;
+                    return handler != null && handler(config);
+                });
+            };
+            callbacks.StepStarted = delegate (int step)
+            {
+                string stepTitle = ChainStepTitle(step);
+                _chainStep = step;
+                _chainStepText = string.Format(Strings.ChainProgressFormat, step, ChainCoordinator.TotalSteps, stepTitle);
+                _busyTitle = string.Format(Strings.OpChainStepFormat, step, ChainCoordinator.TotalSteps, stepTitle);
+                PostToUi(delegate
+                {
+                    if (_busyKind == OperationKind.Chain) RebuildState();
+                });
+            };
+            callbacks.EngineLine = delegate (string line) { _lastEngineLine = line ?? ""; };
+            callbacks.GetKnownManualConfig = delegate (BypassSnapshot snapshot)
+            {
+                ActiveRun active = _active;
+                if (active == null || snapshot == null || !ActiveRunStore.Matches(active, snapshot.Processes)) return "";
+                if (string.IsNullOrEmpty(active.Config)) return "";
+                List<string> configs = FlowsealConfigs.List(dir);
+                return FlowsealConfigs.FindIgnoreCase(configs, active.Config) ?? "";
+            };
+            callbacks.ResolveSelectedConfig = delegate
+            {
+                List<string> configs = FlowsealConfigs.List(dir);
+                string resolved = FlowsealConfigs.ResolveSelected(configs, selected, FlowsealConfigs.ReadLastChoice(_localAppData));
+                if (string.IsNullOrEmpty(resolved)) resolved = selected ?? "";
+                return resolved;
+            };
+
+            BeginBusy(OperationKind.Chain, title);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                ChainResult result;
+                try { result = _chain.Run(options, callbacks, delegate { return _chainCancelRequested; }); }
+                catch (Exception ex)
+                {
+                    result = new ChainResult();
+                    result.Kind = ChainResultKind.Failed;
+                    result.Error = ex.Message ?? "неизвестная ошибка";
+                    result.FlowsealPart = Strings.ChainFlowsealNoChange;
+                    result.TrayPart = Strings.ChainTrayNoChange;
+                    result.AltPart = Strings.ChainAltNotNeeded;
+                    result.Summary = result.Error;
+                    result.Message = result.Error;
+                }
+                if (result == null)
+                {
+                    result = new ChainResult();
+                    result.Kind = ChainResultKind.Failed;
+                    result.Error = "нет результата";
+                    result.Summary = result.Error;
+                    result.Message = result.Error;
+                }
+                PostToUi(delegate { CompleteChain(result); });
+            });
+            return true;
+        }
+
+        /// <summary>Отмена цепочки: запросить остановку; текущий неделимый шаг доводится до безопасной точки.</summary>
+        public bool TryCancelChain()
+        {
+            if (_busyKind != OperationKind.Chain || _chainCancelRequested) return false;
+            _chainCancelRequested = true;
+            LogFiles.AppendAppLog(LogDirectory, Strings.ChainLogCancel);
+            RebuildState();
+            return true;
+        }
+
+        private void CompleteChain(ChainResult result)
+        {
+            bool handedOff = result.HandedOff;
+            ReloadConfigsCore();
+            RefreshRaw(true, true, false);
+
+            if (!handedOff && !string.IsNullOrEmpty(result.SelectedConfig) && _settings != null)
+            {
+                List<string> configs = FlowsealConfigs.List(_settings.ZapretDir);
+                string found = FlowsealConfigs.FindIgnoreCase(configs, result.SelectedConfig);
+                if (found != null)
+                {
+                    if (!string.Equals(found, _selectedConfig, StringComparison.Ordinal))
+                    {
+                        _selectedConfig = found;
+                        _settings.SelectedConfig = found;
+                        TrySaveSettings();
+                    }
+                    else
+                    {
+                        _selectedConfig = found;
+                    }
+                }
+            }
+            RefreshActiveMatching();
+
+            if (!handedOff)
+            {
+                if (result.AutoSelect != null && result.AutoSelect.Ran && result.AutoSelect.LeftLive
+                    && !string.IsNullOrEmpty(result.AutoSelect.Winner))
+                {
+                    ClaimActiveFromChain(result.AutoSelect.Winner, "auto", result.AutoSelect.Result, true);
+                }
+                if (result.Launch != null && result.Launch.Launched && !string.IsNullOrEmpty(result.Launch.Config))
+                {
+                    ClaimActiveFromChain(result.Launch.Config, "manual", result.Launch.Result, false);
+                }
+                if (result.Probe != null)
+                {
+                    _probeResults = result.Probe;
+                    _probeStale = false;
+                    _probeHadBypass = _snapshot != null && _snapshot.Processes.Count > 0;
+                }
+            }
+
+            UpdateCheckResult updates = EnsureUpdateResults();
+            updates.CheckedAtUtc = _utcNow();
+            bool flowErr = false;
+            if (result.FlowsealUpdated && result.FlowsealInstall != null)
+            {
+                updates.Flowseal.State = UpdateState.UpToDate;
+                updates.Flowseal.Installed = result.FlowsealInstall.NewVersion ?? "";
+                updates.Flowseal.Latest = result.FlowsealInstall.NewVersion ?? "";
+                updates.Flowseal.Message = string.Format(Strings.UpdateFlowsealRowUpdatedFormat,
+                    result.FlowsealInstall.OldVersion ?? "", result.FlowsealInstall.NewVersion ?? "");
+                updates.Flowseal.Error = "";
+                updates.Flowseal.InstallInNextStep = false;
+            }
+            else if (!string.IsNullOrEmpty(result.FlowsealPart))
+            {
+                flowErr = result.FlowsealPart.IndexOf("ошибка", StringComparison.OrdinalIgnoreCase) >= 0;
+                updates.Flowseal.State = flowErr ? UpdateState.Error : UpdateState.UpToDate;
+                updates.Flowseal.Message = flowErr ? Strings.UpdatesFlowsealName + ": " + result.FlowsealPart : Strings.UpdatesFlowsealName + ": " + result.FlowsealPart;
+                updates.Flowseal.Error = flowErr ? result.FlowsealPart : "";
+                updates.Flowseal.InstallInNextStep = false;
+            }
+            bool trayErr = false;
+            if (result.TrayInstall != null && result.TrayInstall.Kind == TrayInstallKind.HandedOff)
+            {
+                updates.ZapretTray.State = UpdateState.UpToDate;
+                updates.ZapretTray.Installed = result.TrayInstall.NewVersion ?? "";
+                updates.ZapretTray.Latest = result.TrayInstall.NewVersion ?? "";
+                updates.ZapretTray.Message = string.Format(Strings.UpdateTrayRowUpdatedFormat,
+                    result.TrayInstall.OldVersion ?? "", result.TrayInstall.NewVersion ?? "");
+                updates.ZapretTray.Error = "";
+                updates.ZapretTray.InstallInNextStep = false;
+            }
+            else if (!string.IsNullOrEmpty(result.TrayPart))
+            {
+                trayErr = result.TrayPart.IndexOf("ошибка", StringComparison.OrdinalIgnoreCase) >= 0;
+                updates.ZapretTray.State = trayErr ? UpdateState.Error : UpdateState.UpToDate;
+                updates.ZapretTray.Message = Strings.UpdatesTrayName + ": " + result.TrayPart;
+                updates.ZapretTray.Error = trayErr ? result.TrayPart : "";
+                updates.ZapretTray.InstallInNextStep = false;
+            }
+            RecomputeUpdateFlags();
+            _lastEngineLine = "";
+            _chainSummary = result.Summary ?? "";
+            _chainCancelRequested = false;
+            _chainStep = 0;
+            _chainStepText = "";
+
+            EndBusy();
+            RebuildState();
+
+            OperationOutcome outcome = new OperationOutcome();
+            outcome.Kind = OperationKind.Chain;
+            if (result.HandedOff)
+            {
+                outcome.Title = Strings.UpdateTrayUpdatedTitle;
+                outcome.Message = string.IsNullOrEmpty(result.Message) ? result.Summary : result.Message;
+                outcome.IsHandoff = true;
+            }
+            else if (result.Kind == ChainResultKind.Cancelled)
+            {
+                outcome.Title = Strings.ChainCancelledTitle;
+                outcome.Message = result.Message ?? result.Summary;
+            }
+            else if (result.Kind == ChainResultKind.Failed)
+            {
+                outcome.IsError = true;
+                outcome.Title = Strings.ChainFailedTitle;
+                string summary = result.Summary ?? "";
+                string error = result.Error ?? "";
+                outcome.Message = string.IsNullOrEmpty(error) ? summary
+                    : (string.IsNullOrEmpty(summary) || string.Equals(error, summary, StringComparison.Ordinal) ? error : error + "\n\n" + summary);
+            }
+            else
+            {
+                string message = result.Summary ?? "";
+                if (result.Warnings != null && result.Warnings.Count > 0)
+                    message += "\n" + string.Join("\n", result.Warnings.ToArray());
+                if (result.Kind == ChainResultKind.DoneWithWarnings)
+                {
+                    outcome.IsWarning = true;
+                    outcome.Title = Strings.ChainDoneWarningTitle;
+                    outcome.Message = message;
+                }
+                else
+                {
+                    outcome.Title = Strings.ChainDoneTitle;
+                    outcome.Message = message;
+                }
+            }
+            if (outcome.Message == null) outcome.Message = "";
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.ChainLastFormat,
+                string.IsNullOrEmpty(result.Summary) ? (result.Error ?? "") : result.Summary));
+            RaiseCompleted(outcome);
+            if (handedOff) RaiseHandoffRequested();
+        }
+
+        private void ClaimActiveFromChain(string config, string source, EngineRunResult engineResult, bool fromAuto)
+        {
+            if (_snapshot == null || _snapshot.Kind != BypassKind.RunningManual || _snapshot.Processes.Count != 1) return;
+            List<string> configs = FlowsealConfigs.List(_settings == null ? "" : _settings.ZapretDir);
+            string found = FlowsealConfigs.FindIgnoreCase(configs, config);
+            if (found == null) return;
+            ActiveRun run = new ActiveRun();
+            run.Config = found;
+            run.Source = source ?? "manual";
+            run.StartedAtUtc = _utcNow();
+            foreach (BypassProcessInfo process in _snapshot.Processes)
+            {
+                ActiveProcessInfo item = new ActiveProcessInfo();
+                item.Name = process.Name;
+                item.Pid = process.Pid;
+                item.StartTimeUtc = process.StartTimeUtc;
+                run.Processes.Add(item);
+            }
+            try
+            {
+                _activeStore.Save(run);
+                _active = run;
+                _previousActiveFileExists = true;
+            }
+            catch (Exception ex)
+            {
+                LogFiles.AppendAppLog(LogDirectory, "Не удалось сохранить active.json: " + ex.Message);
+            }
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.ConfigSelectedLogFormat, found));
+
+            LastEngineInfo info = new LastEngineInfo();
+            info.Kind = fromAuto ? OperationKind.AutoSelect : OperationKind.LaunchAlt;
+            info.DisplayName = fromAuto ? Strings.OperationAutoSelectDisplay
+                : string.Format(Strings.OperationLaunchDisplayFormat, found);
+            info.AtLocal = _utcNow().ToLocalTime();
+            info.Started = engineResult != null && engineResult.Started;
+            info.ExitCode = engineResult != null && engineResult.Started ? (int?)engineResult.ExitCode : null;
+            info.LogPath = engineResult != null ? (engineResult.LogPath ?? "") : "";
+            info.LaunchError = engineResult != null ? (engineResult.LaunchError ?? "") : "";
+            _lastEngine = info;
+            if (!fromAuto) _lastLaunch = info;
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.EngineResultLogFormat,
+                fromAuto ? "автоподбор" : "запуск ALT", info.Started,
+                info.Started ? info.ExitCode.ToString() : "нет", _snapshot.Processes.Count, info.LogPath));
+        }
+
+        private void EnsureLastEngineInfo(OperationKind kind, string displayName, EngineRunResult result)
+        {
+            LastEngineInfo info = new LastEngineInfo();
+            info.Kind = kind;
+            info.DisplayName = displayName ?? "";
+            info.AtLocal = _utcNow().ToLocalTime();
+            info.Started = result != null && result.Started;
+            info.ExitCode = result != null && result.Started ? (int?)result.ExitCode : null;
+            info.LogPath = result != null ? (result.LogPath ?? "") : "";
+            info.LaunchError = result != null ? (result.LaunchError ?? "") : "";
+            _lastEngine = info;
+            if (kind == OperationKind.LaunchAlt) _lastLaunch = info;
+        }
+
+        // ------------------------------------------------------------------ Автозапуск
+
+        public bool TrySetAutostart(bool enable)
+        {
+            if (_busyKind != OperationKind.None) return false;
+            RefreshRaw(false, false, false);
+            RebuildState();
+            if (!_state.CanToggleAutostart) return false;
+            BeginBusy(OperationKind.Autostart, Strings.AutostartBusyTitle);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string error;
+                try { error = enable ? _autostart.Enable() : _autostart.Disable(); }
+                catch (Exception ex) { error = string.Format(Strings.AutostartErrorFormat, ex.Message ?? ""); }
+                AutostartStatus status;
+                try { status = _autostart.GetStatus() ?? new AutostartStatus(); }
+                catch (Exception ex)
+                {
+                    status = new AutostartStatus();
+                    status.State = AutostartState.Unknown;
+                    status.Message = string.Format(Strings.AutostartUnknownFormat, ex.Message ?? "");
+                }
+                PostToUi(delegate { CompleteAutostart(enable, error, status); });
+            });
+            return true;
+        }
+
+        private void CompleteAutostart(bool enable, string error, AutostartStatus status)
+        {
+            if (status != null) _autostartStatus = status;
+            EndBusy();
+            RebuildState();
+
+            OperationOutcome outcome = new OperationOutcome();
+            outcome.Kind = OperationKind.Autostart;
+            if (!string.IsNullOrEmpty(error))
+            {
+                outcome.IsError = true;
+                outcome.Title = Strings.AutostartFailedTitle;
+                outcome.Message = error;
+            }
+            else if (enable)
+            {
+                outcome.Title = Strings.AutostartEnabledTitle;
+                outcome.Message = Strings.AutostartEnabledMessage;
+            }
+            else
+            {
+                outcome.Title = Strings.AutostartDisabledTitle;
+                outcome.Message = Strings.AutostartDisabledMessage;
+            }
+            string logDetail = !string.IsNullOrEmpty(error) ? ("ошибка: " + error) : (enable ? "включён" : "выключен");
+            logDetail += "; state=" + (_autostartStatus == null ? "?" : _autostartStatus.State.ToString());
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.AutostartLogFormat, logDetail));
             RaiseCompleted(outcome);
         }
     }
