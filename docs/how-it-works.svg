@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="900" viewBox="0 0 1120 900" role="img" aria-labelledby="title desc">
+  <title id="title">Как работает Zapret Tray</title>
+  <desc id="desc">Три слоя: Zapret Tray на C#, вшитый движок fix-discord-media.ps1 v1.12.0 и папка Flowseal/zapret-discord-youtube 2.0.0 с системным hosts.</desc>
+  <defs>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto" markerUnits="strokeWidth">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#0969da"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto" markerUnits="strokeWidth">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8250df"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1120" height="900" rx="16" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+
+  <!-- Слой 1: Zapret Tray (C#) -->
+  <rect x="80" y="28" width="960" height="200" rx="14" fill="#ffffff" stroke="#0969da" stroke-width="2.5"/>
+  <rect x="88" y="36" width="944" height="42" rx="8" fill="#ddf4ff"/>
+  <text x="108" y="64" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700" fill="#0550ae">Zapret Tray (C#) — трей-менеджер, один ZapretTray.exe</text>
+
+  <g font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#24292f">
+    <rect x="90" y="88" width="226" height="52" rx="8" fill="#f6f8fa" stroke="#b6d7f5"/>
+    <text x="102" y="109" font-weight="600">Трей, меню и окно статуса</text>
+    <text x="102" y="127" font-size="12" fill="#57606a">иконка, вердикт, прокрутка</text>
+
+    <rect x="328" y="88" width="226" height="52" rx="8" fill="#f6f8fa" stroke="#b6d7f5"/>
+    <text x="340" y="109" font-weight="600">Проверки Discord и YouTube</text>
+    <text x="340" y="127" font-size="12" fill="#57606a">curl.exe, DoH-fallback</text>
+
+    <rect x="566" y="88" width="226" height="52" rx="8" fill="#f6f8fa" stroke="#b6d7f5"/>
+    <text x="578" y="109" font-weight="600">Автоподбор ALT</text>
+    <text x="578" y="127" font-size="12" fill="#57606a">Discord + YouTube, отмена</text>
+
+    <rect x="804" y="88" width="226" height="52" rx="8" fill="#f6f8fa" stroke="#b6d7f5"/>
+    <text x="816" y="109" font-weight="600">Автозапуск и цепочка</text>
+    <text x="816" y="127" font-size="12" fill="#57606a">--chain / --resume-chain</text>
+
+    <rect x="90" y="150" width="226" height="52" rx="8" fill="#f6f8fa" stroke="#b6d7f5"/>
+    <text x="102" y="171" font-weight="600">Обновления Flowseal</text>
+    <text x="102" y="189" font-size="12" fill="#57606a">и self-update по SHA256SUMS</text>
+
+    <rect x="328" y="150" width="226" height="52" rx="8" fill="#f6f8fa" stroke="#b6d7f5"/>
+    <text x="340" y="171" font-weight="600">Чтение папки Flowseal</text>
+    <text x="340" y="189" font-size="12" fill="#57606a">ALT, service.bat, last-config</text>
+
+    <rect x="566" y="150" width="226" height="52" rx="8" fill="#f6f8fa" stroke="#b6d7f5"/>
+    <text x="578" y="171" font-weight="600">Лог, настройки, active.json</text>
+    <text x="578" y="189" font-size="12" fill="#57606a">app.log, settings.json</text>
+
+    <rect x="804" y="150" width="226" height="52" rx="8" fill="#f6f8fa" stroke="#b6d7f5"/>
+    <text x="816" y="171" font-weight="600">Статус hosts и службы</text>
+    <text x="816" y="189" font-size="12" fill="#57606a">только чтение, без управления</text>
+  </g>
+
+  <!-- Связи: Tray -> Engine и Engine -> Tray -->
+  <path d="M 300 232 L 300 334" fill="none" stroke="#0969da" stroke-width="3" marker-end="url(#arrow-blue)"/>
+  <text x="316" y="266" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#24292f">вызовы движка: ALT, автоподбор,</text>
+  <text x="316" y="285" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#24292f">пины hosts, остановка ручного winws</text>
+
+  <path d="M 930 336 L 930 234" fill="none" stroke="#0969da" stroke-width="3" marker-end="url(#arrow-blue)"/>
+  <text x="914" y="268" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#24292f">код возврата, лог движка,</text>
+  <text x="914" y="287" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#24292f">подтверждение процесса winws2</text>
+
+  <!-- Слой 2: движок -->
+  <rect x="80" y="340" width="960" height="148" rx="14" fill="#fff8c5" stroke="#9a6700" stroke-width="2.5"/>
+  <rect x="88" y="348" width="944" height="42" rx="8" fill="#fbefb5"/>
+  <text x="108" y="376" font-family="Segoe UI, Arial, sans-serif" font-size="21" font-weight="700" fill="#4d2d00">Движок fix-discord-media.ps1 v1.12.0 (вшит в exe, без изменений)</text>
+
+  <g font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#24292f">
+    <rect x="90" y="400" width="226" height="62" rx="8" fill="#ffffff" stroke="#d4a72c"/>
+    <text x="102" y="423" font-weight="600">Запуск и переключение</text>
+    <text x="102" y="443" font-size="12" fill="#57606a">ALT (general*.bat)</text>
+
+    <rect x="328" y="400" width="226" height="62" rx="8" fill="#ffffff" stroke="#d4a72c"/>
+    <text x="340" y="423" font-weight="600">Остановка ручного</text>
+    <text x="340" y="443" font-size="12" fill="#57606a">winws / winws2</text>
+
+    <rect x="566" y="400" width="226" height="62" rx="8" fill="#ffffff" stroke="#d4a72c"/>
+    <text x="578" y="423" font-weight="600">Пины hosts</text>
+    <text x="578" y="443" font-size="12" fill="#57606a">установка и удаление</text>
+
+    <rect x="804" y="400" width="226" height="62" rx="8" fill="#ffffff" stroke="#d4a72c"/>
+    <text x="816" y="423" font-weight="600">Перезапуск открытого</text>
+    <text x="816" y="443" font-size="12" fill="#57606a">Discord при действиях</text>
+  </g>
+
+  <!-- Связи: Engine -> Flowseal и Flowseal -> Engine -->
+  <path d="M 250 492 L 250 616" fill="none" stroke="#0969da" stroke-width="3" marker-end="url(#arrow-blue)"/>
+  <text x="266" y="523" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#24292f">запускает ALT / winws2.exe,</text>
+  <text x="266" y="541" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#24292f">пишет last-config.txt</text>
+
+  <path d="M 680 618 L 680 494" fill="none" stroke="#0969da" stroke-width="3" marker-end="url(#arrow-blue)"/>
+  <text x="664" y="573" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#24292f">читает ALT, версию service.bat,</text>
+  <text x="664" y="591" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#24292f">last-config.txt и процессы winws2</text>
+
+  <!-- Связь: Engine <-> hosts -->
+  <path d="M 925 616 L 925 494" fill="none" stroke="#8250df" stroke-width="3" marker-start="url(#arrow-purple)" marker-end="url(#arrow-purple)"/>
+  <text x="925" y="535" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#24292f">hosts-пины:</text>
+  <text x="925" y="554" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#24292f">чтение и запись</text>
+
+  <!-- Слой 3a: папка Flowseal -->
+  <rect x="80" y="620" width="640" height="190" rx="14" fill="#ffffff" stroke="#1a7f37" stroke-width="2.5"/>
+  <rect x="88" y="628" width="624" height="40" rx="8" fill="#dafbe1"/>
+  <text x="104" y="654" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#116329">Flowseal/zapret-discord-youtube 2.0.0 — папка пользователя</text>
+
+  <g font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#24292f">
+    <rect x="96" y="678" width="296" height="34" rx="7" fill="#f6f8fa" stroke="#b7e1c4"/>
+    <text x="107" y="700">general*.bat — список ALT</text>
+
+    <rect x="404" y="678" width="296" height="34" rx="7" fill="#f6f8fa" stroke="#b7e1c4"/>
+    <text x="415" y="700">service.bat — версия Flowseal</text>
+
+    <rect x="96" y="718" width="296" height="34" rx="7" fill="#f6f8fa" stroke="#b7e1c4"/>
+    <text x="107" y="740">bin\winws2.exe — bypass</text>
+
+    <rect x="404" y="718" width="296" height="34" rx="7" fill="#f6f8fa" stroke="#b7e1c4"/>
+    <text x="415" y="740">lists\*-user.txt — пользовательские</text>
+
+    <rect x="96" y="758" width="296" height="34" rx="7" fill="#f6f8fa" stroke="#b7e1c4"/>
+    <text x="107" y="780">last-config.txt — выбор движка</text>
+
+    <rect x="404" y="758" width="296" height="34" rx="7" fill="#f6f8fa" stroke="#b7e1c4"/>
+    <text x="415" y="780">остальные файлы — не изменяются</text>
+  </g>
+
+  <!-- Слой 3b: системный hosts -->
+  <rect x="750" y="620" width="290" height="190" rx="14" fill="#ffffff" stroke="#8250df" stroke-width="2.5"/>
+  <rect x="758" y="628" width="274" height="40" rx="8" fill="#fbefff"/>
+  <text x="774" y="654" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#6639ba">Системный hosts</text>
+  <g font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#24292f">
+    <text x="774" y="694">C:\Windows\System32\</text>
+    <text x="774" y="712">drivers\etc\hosts</text>
+    <text x="774" y="742">Пины Discord-медиа:</text>
+    <text x="774" y="762">установка и удаление —</text>
+    <text x="774" y="780">только через движок</text>
+  </g>
+
+  <!-- Прямое чтение: Tray читает папку Flowseal -->
+  <path d="M 80 190 L 36 190 L 36 710 L 76 710" fill="none" stroke="#8250df" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#arrow-purple)"/>
+  <text x="26" y="450" transform="rotate(-90 26 450)" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#6639ba">читает папку напрямую: general*.bat, service.bat, last-config.txt</text>
+
+  <!-- Прямое чтение: Tray читает блок пинов hosts -->
+  <path d="M 1040 120 L 1090 120 L 1090 700 L 1044 700" fill="none" stroke="#8250df" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#arrow-purple)"/>
+  <text x="1106" y="410" transform="rotate(90 1106 410)" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#6639ba">читает блок пинов hosts</text>
+
+  <!-- Подпись про ограничения -->
+  <rect x="80" y="824" width="960" height="56" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="560" y="847" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#24292f">Служба zapret не управляется • чужие файлы не трогаются (кроме папки Flowseal при подтверждённом обновлении)</text>
+  <text x="560" y="868" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#57606a">Фоновых сетевых опросов нет: GitHub, DoH и curl — только по кнопке, действию или шагу цепочки</text>
+</svg>
