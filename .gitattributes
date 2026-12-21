@@ -1,0 +1,2 @@
+# Keep the vendored engine byte-for-byte identical (CRLF, sha256 9B1547A5...F0F1) on every platform.
+vendor/fix-discord-media/fix-discord-media.ps1 -text
