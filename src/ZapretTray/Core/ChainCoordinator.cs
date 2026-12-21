@@ -709,8 +709,9 @@ namespace ZapretTray.Core
                 else
                 {
                 BypassSnapshot snap = _monitor.GetBypassSnapshot(true);
-                NetworkStatus network = _monitor.GetNetworkStatus(true);
 
+                // 0.6.1: VPN/TUN с маршрутом по умолчанию не блокирует автоподбор/цепочку
+                // (только предупреждение в статусе); блокируют служба zapret и конфликт процессов.
                 if (snap.Kind == BypassKind.ServiceManaged || snap.AnyServiceOwned)
                 {
                     auto.Blocked = true;
@@ -724,15 +725,6 @@ namespace ZapretTray.Core
                 {
                     auto.Blocked = true;
                     auto.Reason = Strings.ChainAutoSelectBlockedConflict;
-                    altPart = auto.Reason;
-                    result.Warnings.Add(auto.Reason);
-                    Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect, auto.Reason));
-                }
-                else if (network != null && network.Kind == NetworkStatusKind.VpnDefault)
-                {
-                    auto.Blocked = true;
-                    string adapter = string.IsNullOrEmpty(network.AdapterNames) ? "VPN/TUN" : network.AdapterNames;
-                    auto.Reason = string.Format(Strings.ChainAutoSelectBlockedVpnFormat, adapter);
                     altPart = auto.Reason;
                     result.Warnings.Add(auto.Reason);
                     Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect, auto.Reason));
@@ -1095,7 +1087,7 @@ namespace ZapretTray.Core
         {
             if (!run.Started)
                 return string.IsNullOrEmpty(run.LaunchError) ? "движок не запустился" : run.LaunchError;
-            if (run.ExitCode == 3) return "VPN несёт маршрут по умолчанию";
+            if (run.ExitCode == 3) return Strings.ChainReasonLaunchCode3;
             if (run.ExitCode != 0) return "движок завершился с кодом " + run.ExitCode;
             BypassSnapshot after = _monitor.GetBypassSnapshot(true);
             if (after.Kind != BypassKind.RunningManual || after.Processes.Count == 0)

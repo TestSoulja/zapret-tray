@@ -879,6 +879,46 @@ namespace ZapretTray.Tests
                     Check("ui gray open log enabled", form.OpenLogButton.Enabled);
                     Eq("ui gray updates not checked", Strings.UpdateFlowsealNotChecked, form.UpdatesFlowsealText);
                     Eq("ui gray updates time", Strings.UpdateTimeNotChecked, form.UpdatesHintText == "" ? Strings.UpdateTimeNotChecked : "");
+
+                    // 0.6.1: VPN с маршрутом по умолчанию — только предупреждение «!» в строках, баннер зелёный.
+                    AppState vpnOk = UiState();
+                    vpnOk.Network = new NetworkStatus { Kind = NetworkStatusKind.VpnDefault, AdapterNames = "WireGuard Tunnel" };
+                    vpnOk.Updates = FakeUpdateCheckService.UpToDate();
+                    StatusEvaluator.Evaluate(vpnOk);
+                    form.Bind(vpnOk);
+                    string vpnHint = string.Format(Strings.VpnWarningHintFormat, "WireGuard Tunnel");
+                    Check("ui vpn green banner with warning", form.BannerColor == StatusColor.Green &&
+                        form.BannerTitleText == Strings.VerdictGreenTitle &&
+                        !form.BannerDescriptionText.Contains("VPN"), form.BannerColor + "|" + form.BannerDescriptionText);
+                    Eq("ui vpn check mark warn", "!", form.CheckMarkAt(2));
+                    Eq("ui vpn check status", "WireGuard Tunnel — несёт маршрут по умолчанию", form.CheckStatusAt(2));
+                    Eq("ui vpn check hint", vpnHint, form.CheckHintAt(2));
+                    Eq("ui vpn detail warning", "! WireGuard Tunnel — несёт маршрут по умолчанию", form.DetailValue("vpn"));
+                    Eq("ui vpn detail hint", vpnHint, form.DetailHint("vpn"));
+                    Eq("ui vpn detail amber", Theme.NoticeAmberText.ToArgb(), form.VpnValueColor.ToArgb());
+
+                    // VPN + реальная проблема (YouTube) -> жёлтый баннер с предупреждением VPN в описании.
+                    AppState vpnYt = UiState();
+                    vpnYt.Network = new NetworkStatus { Kind = NetworkStatusKind.VpnDefault, AdapterNames = "WireGuard Tunnel" };
+                    vpnYt.Probe = ProbeFixtures.YoutubeLimited();
+                    vpnYt.Updates = FakeUpdateCheckService.UpToDate();
+                    StatusEvaluator.Evaluate(vpnYt);
+                    form.Bind(vpnYt);
+                    Check("ui vpn youtube banner yellow", form.BannerColor == StatusColor.Yellow &&
+                        form.BannerDescriptionText.Contains(string.Format(Strings.RemarkVpnFormat, "WireGuard Tunnel")),
+                        form.BannerColor + "|" + form.BannerDescriptionText);
+                    Eq("ui vpn youtube check mark warn", "!", form.CheckMarkAt(2));
+                    Eq("ui vpn youtube detail warning", "! WireGuard Tunnel — несёт маршрут по умолчанию", form.DetailValue("vpn"));
+
+                    // Без VPN строки и цвета возвращаются к обычным.
+                    AppState vpnReset = UiState();
+                    vpnReset.Updates = FakeUpdateCheckService.UpToDate();
+                    StatusEvaluator.Evaluate(vpnReset);
+                    form.Bind(vpnReset);
+                    Eq("ui no vpn detail normal", Strings.VpnNone, form.DetailValue("vpn"));
+                    Eq("ui no vpn detail hint empty", "", form.DetailHint("vpn"));
+                    Eq("ui no vpn detail color normal", Theme.TextPrimary.ToArgb(), form.VpnValueColor.ToArgb());
+                    Eq("ui no vpn check mark ok", "✓", form.CheckMarkAt(2));
                 }
                 finally
                 {

@@ -8,7 +8,7 @@ namespace ZapretTray.Core
     {
         /// <summary>Сценарий не запускался (значение по умолчанию для ChainResult).</summary>
         None,
-        /// <summary>Предпосылки не позволяют управлять обходом (служба/конфликт/VPN/нет ALT) — ничего не запускалось.</summary>
+        /// <summary>Предпосылки не позволяют управлять обходом (служба/конфликт/нет ALT) — ничего не запускалось.</summary>
         Blocked,
         /// <summary>Закреплённый ALT запущен/проверен, Discord OK (YouTube OK — зелёный, иначе жёлтый по обычной логике).</summary>
         PinnedOk,
@@ -95,7 +95,8 @@ namespace ZapretTray.Core
     /// <summary>
     /// Автозапуск автоподбора при старте трея и в шаге 3 цепочки (0.5.0). Однократный
     /// синхронный сценарий без таймеров и повторов:
-    ///  a) служба/конфликт/VPN — ничего не запускаем, причина как раньше;
+    ///  a) служба/конфликт — ничего не запускаем, причина как раньше; VPN с маршрутом по
+    ///     умолчанию — только предупреждение в логе, сценарий продолжается (0.6.1);
     ///  b) закреплённый ALT — только он: уже запущен и известен → проверить; иначе запустить
     ///     через движок и проверить; не OK — честный статус, без автоподбора;
     ///  c) сохранённый ALT (settings.selectedConfig → last-config.txt → general.bat):
@@ -315,7 +316,7 @@ namespace ZapretTray.Core
             BypassSnapshot snap = GetSnapshotSafe();
             NetworkStatus network = GetNetworkSafe();
 
-            // (a) Предпосылки: служба / конфликт / VPN — ничего не запускаем.
+            // (a) Предпосылки: служба / конфликт — ничего не запускаем.
             if (snap != null && (snap.Kind == BypassKind.ServiceManaged || snap.AnyServiceOwned))
             {
                 string service = string.IsNullOrEmpty(snap.RunningServiceName) ? "zapret" : snap.RunningServiceName;
@@ -331,13 +332,12 @@ namespace ZapretTray.Core
                 Log(Strings.StartupFlowLogPrefix + result.BlockedReason);
                 return result;
             }
+            // 0.6.1: VPN/TUN с маршрутом по умолчанию — только предупреждение, не блокирует
+            // запуск/проверку/автоподбор (решение владельца 21.12.2026).
             if (network != null && network.Kind == NetworkStatusKind.VpnDefault)
             {
                 string adapter = string.IsNullOrEmpty(network.AdapterNames) ? "VPN/TUN" : network.AdapterNames;
-                result.Outcome = StartupFlowOutcome.Blocked;
-                result.BlockedReason = string.Format(Strings.ChainAutoSelectBlockedVpnFormat, adapter);
-                Log(Strings.StartupFlowLogPrefix + result.BlockedReason);
-                return result;
+                Log(Strings.StartupFlowLogPrefix + string.Format(Strings.VpnWarnLogFormat, adapter));
             }
 
             List<string> configs = FlowsealConfigs.List(_dir);

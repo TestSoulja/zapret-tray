@@ -927,19 +927,66 @@ namespace ZapretTray.Tests
                 Eq("verdict off beats vpn icon", "Off", VerdictOf(s).IconKind.ToString());
             }
 
-            // 5. VPN default -> yellow; VPN idle is fine.
+            // 5. VPN default (0.6.1): только предупреждение «!», не отдельный баннер.
             {
+                // Обход работает и проверки Discord/YouTube OK -> баннер зелёный, VPN — строка «!».
                 AppState s = VerdictBase();
                 s.Network = new NetworkStatus { Kind = NetworkStatusKind.VpnDefault, AdapterNames = "TUN" };
                 StatusVerdict v = VerdictOf(s);
-                Check("verdict vpn color", v.Color == StatusColor.Yellow && s.IconKind == TrayIconKind.VpnDefault);
-                Eq("verdict vpn title", "Работает, но не всё", v.Title);
-                Check("verdict vpn description", v.Description.Contains("включён VPN: TUN"), v.Description);
-                Eq("verdict vpn tooltip", "Zapret: работает через VPN", v.Tooltip);
+                Check("verdict vpn ok stays green", v.Color == StatusColor.Green && s.IconKind == TrayIconKind.Running,
+                    v.Color + "/" + s.IconKind);
+                Eq("verdict vpn ok title", "Всё работает", v.Title);
+                Eq("verdict vpn ok description", "Bypass запущен из трея · ALT 2 · Discord-медиа OK · YouTube (сайт) OK", v.Description);
+                Eq("verdict vpn ok tooltip", "Zapret: работает · ALT 2 · Discord OK · YouTube OK", v.Tooltip);
                 Eq("verdict vpn row", "VPN/TUN|!|TUN — несёт маршрут по умолчанию|12:34:56", CheckById(v, "vpn"));
-                s.Probe = ProbeFixtures.DiscordFailed();
-                Eq("verdict vpn beats discord failed", "VpnDefault", VerdictOf(s).IconKind.ToString());
-                Eq("verdict vpn beats discord color", StatusColor.Yellow, VerdictOf(s).Color);
+                CheckRow vpnRow = CheckRowById(v, "vpn");
+                string expectedHint = string.Format(Strings.VpnWarningHintFormat, "TUN");
+                Eq("verdict vpn hint", expectedHint, vpnRow.Hint);
+                Check("verdict vpn hint neutral",
+                    vpnRow.Hint.StartsWith("! VPN/TUN: TUN — несёт маршрут по умолчанию.") &&
+                    vpnRow.Hint.Contains("обходу это не мешает") &&
+                    vpnRow.Hint.Contains("выключите VPN или добавьте Discord/YouTube в исключения VPN-клиента"), vpnRow.Hint);
+                Check("verdict vpn not in green remarks", !v.Remarks.Contains(expectedHint), v.Description);
+
+                // Реальная проблема (YouTube не OK) -> жёлтый баннер с предупреждением про VPN.
+                s.Probe = ProbeFixtures.YoutubeLimited();
+                v = VerdictOf(s);
+                Check("verdict vpn youtube warn", v.Color == StatusColor.Yellow && s.IconKind == TrayIconKind.YoutubeWarning,
+                    v.Color + "/" + s.IconKind);
+                Eq("verdict vpn youtube title", "Работает, но не всё", v.Title);
+                Check("verdict vpn youtube description", v.Description.Contains(string.Format(Strings.RemarkVpnFormat, "TUN")) &&
+                    v.Description.Contains("YouTube"), v.Description);
+                Eq("verdict vpn youtube tooltip", "Zapret: Discord OK, YouTube требует внимания", v.Tooltip);
+                Eq("verdict vpn youtube row", "VPN/TUN|!|TUN — несёт маршрут по умолчанию|12:34:56", CheckById(v, "vpn"));
+
+                // Нет проверок -> как раньше: жёлтый «не проверено» + предупреждение VPN.
+                AppState sn = VerdictBase();
+                sn.Network = new NetworkStatus { Kind = NetworkStatusKind.VpnDefault, AdapterNames = "TUN" };
+                sn.Probe = null;
+                v = VerdictOf(sn);
+                Check("verdict vpn noprobe yellow", v.Color == StatusColor.Yellow && sn.IconKind == TrayIconKind.NotChecked,
+                    v.Color + "/" + sn.IconKind);
+                Check("verdict vpn noprobe description", v.Description.Contains("проверки не выполнялись") &&
+                    v.Description.Contains(string.Format(Strings.RemarkVpnFormat, "TUN")), v.Description);
+
+                // Устаревшие проверки -> жёлтый + предупреждение VPN.
+                AppState st = VerdictBase();
+                st.Network = new NetworkStatus { Kind = NetworkStatusKind.VpnDefault, AdapterNames = "TUN" };
+                st.ProbeStale = true;
+                v = VerdictOf(st);
+                Check("verdict vpn stale yellow", v.Color == StatusColor.Yellow && st.IconKind == TrayIconKind.NotChecked,
+                    v.Color + "/" + st.IconKind);
+                Check("verdict vpn stale description", v.Description.Contains("результаты проверок устарели") &&
+                    v.Description.Contains(string.Format(Strings.RemarkVpnFormat, "TUN")), v.Description);
+
+                // Discord не отвечает -> красный (VPN больше не перекрывает реальную ошибку).
+                AppState sd = VerdictBase();
+                sd.Network = new NetworkStatus { Kind = NetworkStatusKind.VpnDefault, AdapterNames = "TUN" };
+                sd.Probe = ProbeFixtures.DiscordFailed();
+                v = VerdictOf(sd);
+                Check("verdict vpn discord failed red", v.Color == StatusColor.Red && sd.IconKind == TrayIconKind.DiscordFailed,
+                    v.Color + "/" + sd.IconKind);
+                Check("verdict vpn discord remark kept", v.Remarks.Contains(string.Format(Strings.RemarkVpnFormat, "TUN")));
             }
             {
                 AppState s = VerdictBase();
@@ -967,7 +1014,9 @@ namespace ZapretTray.Tests
                 Eq("verdict service managed bypass row", "Обход|!|winws2, PID 100 · служба zapret|12:34:56", CheckById(v, "bypass"));
                 Eq("verdict service managed service row", "Служба zapret|!|управляет обходом (PID 0)|12:34:56", CheckById(v, "service"));
                 s.Network = new NetworkStatus { Kind = NetworkStatusKind.VpnDefault, AdapterNames = "TUN" };
-                Eq("verdict vpn beats service", TrayIconKind.VpnDefault, VerdictOf(s).IconKind);
+                StatusVerdict vs = VerdictOf(s);
+                Check("verdict service wins over vpn", vs.IconKind == TrayIconKind.ServiceManaged &&
+                    vs.Description.Contains(string.Format(Strings.RemarkVpnFormat, "TUN")), vs.IconKind + "|" + vs.Description);
                 s.Network = new NetworkStatus { Kind = NetworkStatusKind.Normal };
                 s.Probe = ProbeFixtures.DiscordFailed();
                 Eq("verdict service beats discord failed", TrayIconKind.ServiceManaged, VerdictOf(s).IconKind);
@@ -1258,7 +1307,7 @@ namespace ZapretTray.Tests
                 AppState b = VerdictBase(); b.ConfigKnown = false; Check("verdict green needs config", VerdictOf(b).Color != StatusColor.Green);
                 AppState c = VerdictBase(); c.Processes.Add(FakeProcessApi.Proc("winws", 101)); Check("verdict green needs single process", VerdictOf(c).Color != StatusColor.Green);
                 AppState d = VerdictBase(); d.InstalledZapretService = true; Check("verdict green needs no service", VerdictOf(d).Color != StatusColor.Green);
-                AppState e = VerdictBase(); e.Network = new NetworkStatus { Kind = NetworkStatusKind.VpnDefault, AdapterNames = "TUN" }; Check("verdict green needs no vpn", VerdictOf(e).Color != StatusColor.Green);
+                AppState e = VerdictBase(); e.Network = new NetworkStatus { Kind = NetworkStatusKind.VpnDefault, AdapterNames = "TUN" }; Check("verdict green allows vpn warning", VerdictOf(e).Color == StatusColor.Green && CheckById(VerdictOf(e), "vpn").Contains("|!|"));
                 AppState f = VerdictBase(); f.LastLaunch = LaunchInfo(1); Check("verdict green needs code 0", VerdictOf(f).Color != StatusColor.Green);
                 AppState g = VerdictBase(); g.Probe = ProbeFixtures.DiscordFailed(); Check("verdict green needs discord ok", VerdictOf(g).Color != StatusColor.Green);
                 AppState h = VerdictBase(); h.Probe = ProbeFixtures.YoutubeLimited(); Check("verdict green needs youtube ok", VerdictOf(h).Color != StatusColor.Green);

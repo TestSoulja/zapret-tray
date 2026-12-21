@@ -32,6 +32,8 @@ namespace ZapretTray.Core
         public CheckMark Mark { get; set; }
         public string Status { get; set; }
         public string Time { get; set; }
+        /// <summary>0.6.1: текст-подсказка строки (например, нейтральное предупреждение про VPN).</summary>
+        public string Hint { get; set; }
 
         public CheckRow()
         {
@@ -40,6 +42,7 @@ namespace ZapretTray.Core
             Mark = CheckMark.None;
             Status = "";
             Time = "";
+            Hint = "";
         }
 
         public string MarkText
@@ -84,9 +87,11 @@ namespace ZapretTray.Core
     /// <summary>
     /// Единственный источник вердикта (шаг 2, §4.2 плана): цвет баннера, иконка, tooltip,
     /// заголовок, пояснение, конкретные замечания и строки «Что проверено».
-    /// Приоритеты: выполняется → не настроено → конфликт → выключен → VPN → служба →
+    /// Приоритеты: выполняется → не настроено → конфликт → выключен → служба →
     /// Discord не отвечает → ошибка движка → нет актуальной проверки → YouTube/частичный
     /// Discord → конфиг неизвестен → оговорки движка/службы → всё работает.
+    /// 0.6.1: VPN с маршрутом по умолчанию — только предупреждение (строка «!» в «Что проверено»
+    /// и жёлтая пометка в «Состоянии»), баннер из-за одного VPN не желтеет.
     /// </summary>
     public static class StatusEvaluator
     {
@@ -323,16 +328,10 @@ namespace ZapretTray.Core
             }
             if (s.InstalledZapretService && !serviceManaged) remarks.Add(string.Format(Strings.RemarkServiceInstalledFormat, "zapret"));
 
-            // --- 5. VPN несёт маршрут по умолчанию ---
-            if (vpnDefault)
-            {
-                v.Color = StatusColor.Yellow;
-                v.IconKind = TrayIconKind.VpnDefault;
-                v.Tooltip = Strings.TooltipVpn;
-                FinishYellow(v);
-                Apply(s, v);
-                return;
-            }
+            // --- 5. VPN несёт маршрут по умолчанию — не отдельный вердикт: только
+            // предупреждение в строке «VPN/TUN» и в «Состоянии» (0.6.1). Если проверки
+            // Discord/YouTube OK, баннер остаётся зелёным; жёлтый — только при реальных
+            // проблемах (нет проверок, YouTube не OK, частичный Discord и т.п.).
 
             // --- 6. Процесс управляется службой ---
             if (serviceManaged)
@@ -559,7 +558,11 @@ namespace ZapretTray.Core
                 case NetworkStatusKind.VpnIdle:
                     return MakeRow("vpn", Strings.CheckVpn, CheckMark.Ok, string.Format(Strings.CheckVpnIdleFormat, names), time);
                 case NetworkStatusKind.VpnDefault:
-                    return MakeRow("vpn", Strings.CheckVpn, CheckMark.Warn, string.Format(Strings.CheckVpnDefaultFormat, names), time);
+                    {
+                        CheckRow warn = MakeRow("vpn", Strings.CheckVpn, CheckMark.Warn, string.Format(Strings.CheckVpnDefaultFormat, names), time);
+                        warn.Hint = string.Format(Strings.VpnWarningHintFormat, names);
+                        return warn;
+                    }
                 default:
                     return MakeRow("vpn", Strings.CheckVpn, CheckMark.None, Strings.CheckVpnUnknown, time);
             }

@@ -222,6 +222,25 @@ namespace ZapretTray.UI
             return index >= 0 && index < _checkRows.Count ? _checkRows[index].Mark.Text : "";
         }
 
+        /// <summary>0.6.1: текст-подсказка строки «Что проверено» (для предупреждения VPN).</summary>
+        public string CheckHintAt(int index)
+        {
+            return index >= 0 && index < _checkRows.Count ? _tips.GetToolTip(_checkRows[index].Status) : "";
+        }
+
+        public string DetailHint(string id)
+        {
+            foreach (DetailRowUi row in _detailRows)
+            {
+                if (row.Value == null) continue;
+                if (row == _vpnRow && id == "vpn") return _tips.GetToolTip(row.Value);
+            }
+            return "";
+        }
+
+        /// <summary>0.6.1: цвет значения строки «VPN/TUN» (жёлтая пометка предупреждения).</summary>
+        public Color VpnValueColor { get { return _vpnRow.Value.ForeColor; } }
+
         public string DetailValue(string id)
         {
             foreach (DetailRowUi row in _detailRows)
@@ -1039,8 +1058,11 @@ namespace ZapretTray.UI
                         ui.Title.Text = c.Title ?? "";
                         ui.Status.Text = c.Status ?? "";
                         ui.Time.Text = c.Time ?? "";
-                        _tips.SetToolTip(ui.Status, ui.Status.Text);
-                        _tips.SetToolTip(ui.Title, ui.Title.Text);
+                        // 0.6.1: у строки VPN с предупреждением — отдельная нейтральная подсказка.
+                        string rowHint = string.IsNullOrEmpty(c.Hint) ? ui.Status.Text : c.Hint;
+                        _tips.SetToolTip(ui.Status, rowHint);
+                        _tips.SetToolTip(ui.Title, rowHint);
+                        _tips.SetToolTip(ui.Mark, rowHint);
                     }
                     else
                     {
@@ -1130,6 +1152,9 @@ namespace ZapretTray.UI
                 _tips.SetToolTip(_pinLabel, pinnedText);
 
                 NetworkStatus network = s.Network ?? new NetworkStatus();
+                _vpnRow.Value.ForeColor = Theme.TextPrimary;
+                _tips.SetToolTip(_vpnRow.Value, "");
+                _tips.SetToolTip(_vpnRow.Caption, "");
                 switch (network.Kind)
                 {
                     case NetworkStatusKind.Normal:
@@ -1140,9 +1165,16 @@ namespace ZapretTray.UI
                             string.IsNullOrEmpty(network.AdapterNames) ? "—" : network.AdapterNames);
                         break;
                     case NetworkStatusKind.VpnDefault:
-                        _vpnRow.Value.Text = string.Format(Strings.VpnDefaultFormat,
-                            string.IsNullOrEmpty(network.AdapterNames) ? "VPN/TUN" : network.AdapterNames);
-                        break;
+                        {
+                            // 0.6.1: VPN — только предупреждение: жёлтая пометка «!» и нейтральная подсказка.
+                            string adapter = string.IsNullOrEmpty(network.AdapterNames) ? "VPN/TUN" : network.AdapterNames;
+                            _vpnRow.Value.Text = string.Format(Strings.VpnDefaultWarnFormat, adapter);
+                            _vpnRow.Value.ForeColor = Theme.NoticeAmberText;
+                            string hint = string.Format(Strings.VpnWarningHintFormat, adapter);
+                            _tips.SetToolTip(_vpnRow.Value, hint);
+                            _tips.SetToolTip(_vpnRow.Caption, hint);
+                            break;
+                        }
                     default:
                         _vpnRow.Value.Text = Strings.VpnUnknown;
                         break;

@@ -339,7 +339,7 @@ namespace ZapretTray.Tests
             Check("flow pinned youtube warning stays pinned", rPinnedYt.Outcome == StartupFlowOutcome.PinnedOk && rPinnedYt.DiscordOk &&
                 !rPinnedYt.YoutubeOk && !rPinnedYt.AutoSelectRan, rPinnedYt.Outcome + "|yt=" + rPinnedYt.YoutubeOk);
 
-            // ---- (a) служба / конфликт / VPN -> Blocked, ничего не запускается.
+            // ---- (a) служба / конфликт -> Blocked, ничего не запускается; VPN (0.6.1) — только предупреждение.
             StartupCase svc = NewStartupCase(tmp, "blocked-service");
             svc.Processes.Processes.Add(FakeProcessApi.Proc("winws2.exe", 3001));
             svc.Services.SetProcessService("zapret", 3001, "Running");
@@ -357,12 +357,77 @@ namespace ZapretTray.Tests
             Check("flow blocked conflict", rConflict.Outcome == StartupFlowOutcome.Blocked &&
                 rConflict.BlockedReason == Strings.ChainAutoSelectBlockedConflict &&
                 conflict.Engine.Calls.Count == 0 && conflict.Probe.Calls == 0, rConflict.BlockedReason);
-            StartupCase vpn = NewStartupCase(tmp, "blocked-vpn");
-            vpn.Network = new NetworkStatus { Kind = NetworkStatusKind.VpnDefault, AdapterNames = "WireGuard Tunnel" };
-            StartupFlowResult rVpn = RunStartupFlow(vpn, reqSvc);
-            Check("flow blocked vpn", rVpn.Outcome == StartupFlowOutcome.Blocked &&
-                rVpn.BlockedReason == string.Format(Strings.ChainAutoSelectBlockedVpnFormat, "WireGuard Tunnel") &&
-                vpn.Engine.Calls.Count == 0 && vpn.Probe.Calls == 0, rVpn.BlockedReason);
+            // ---- 0.6.1: VPN с маршрутом по умолчанию не блокирует StartupAutoFlow — все ветки работают.
+            StartupCase vpnPinned = NewStartupCase(tmp, "vpn-pinned");
+            vpnPinned.Network = new NetworkStatus { Kind = NetworkStatusKind.VpnDefault, AdapterNames = "WireGuard Tunnel" };
+            vpnPinned.Probe.Handler = delegate { return ProbeFixtures.Ok(); };
+            vpnPinned.Engine.Handler = delegate (IList<string> args, Action<string> line)
+            {
+                if (StartupArgs(args, EngineCommands.LaunchAlt(vpnPinned.Dir, "general (ALT 2).bat")))
+                {
+                    StartupProcess(vpnPinned, 3101);
+                    StartupLast(vpnPinned, "general (ALT 2).bat");
+                    return FakeEngineHost.Result(0);
+                }
+                return FakeEngineHost.Result(9);
+            };
+            StartupFlowRequest reqVpnPinned = new StartupFlowRequest();
+            reqVpnPinned.PinnedConfig = "general (ALT 2).bat";
+            reqVpnPinned.SelectedConfig = "general.bat";
+            StartupFlowResult rVpnPinned = RunStartupFlow(vpnPinned, reqVpnPinned);
+            Check("flow vpn pinned ok", rVpnPinned.Outcome == StartupFlowOutcome.PinnedOk && rVpnPinned.Pinned &&
+                rVpnPinned.Config == "general (ALT 2).bat" && rVpnPinned.Launched && rVpnPinned.LeftLive &&
+                rVpnPinned.DiscordOk && rVpnPinned.YoutubeOk && !rVpnPinned.AutoSelectRan &&
+                vpnPinned.Engine.Calls.Count == 1 && vpnPinned.Probe.Calls == 1,
+                rVpnPinned.Outcome + "|" + rVpnPinned.BlockedReason + "|eng=" + vpnPinned.Engine.Calls.Count);
+
+            StartupCase vpnSaved = NewStartupCase(tmp, "vpn-saved");
+            vpnSaved.Network = new NetworkStatus { Kind = NetworkStatusKind.VpnDefault, AdapterNames = "WireGuard Tunnel" };
+            vpnSaved.Probe.Handler = delegate { return ProbeFixtures.Ok(); };
+            vpnSaved.Engine.Handler = delegate (IList<string> args, Action<string> line)
+            {
+                if (StartupArgs(args, EngineCommands.LaunchAlt(vpnSaved.Dir, "general.bat")))
+                {
+                    StartupProcess(vpnSaved, 3102);
+                    StartupLast(vpnSaved, "general.bat");
+                    return FakeEngineHost.Result(0);
+                }
+                return FakeEngineHost.Result(9);
+            };
+            StartupFlowRequest reqVpnSaved = new StartupFlowRequest();
+            reqVpnSaved.SelectedConfig = "general.bat";
+            StartupFlowResult rVpnSaved = RunStartupFlow(vpnSaved, reqVpnSaved);
+            Check("flow vpn saved ok", rVpnSaved.Outcome == StartupFlowOutcome.SavedOk && rVpnSaved.Config == "general.bat" &&
+                rVpnSaved.Launched && rVpnSaved.LeftLive && rVpnSaved.DiscordOk && rVpnSaved.YoutubeOk &&
+                !rVpnSaved.AutoSelectRan && vpnSaved.Engine.Calls.Count == 1 && vpnSaved.Probe.Calls == 1,
+                rVpnSaved.Outcome + "|" + rVpnSaved.Reason + "|eng=" + vpnSaved.Engine.Calls.Count);
+
+            // Чистый старт (general.bat не OK) -> автоподбор при активном VPN.
+            StartupCase vpnAuto = NewStartupCase(tmp, "vpn-autoselect");
+            vpnAuto.Network = new NetworkStatus { Kind = NetworkStatusKind.VpnDefault, AdapterNames = "WireGuard Tunnel" };
+            vpnAuto.Probe.Handler = delegate { return vpnAuto.Probe.Calls == 1 ? ProbeFixtures.DiscordFailed() : ProbeFixtures.Ok(); };
+            vpnAuto.Engine.Handler = delegate (IList<string> args, Action<string> line)
+            {
+                if (StartupArgs(args, EngineCommands.LaunchAlt(vpnAuto.Dir, "general.bat")))
+                {
+                    StartupProcess(vpnAuto, 3103);
+                    StartupLast(vpnAuto, "general.bat");
+                    return FakeEngineHost.Result(0);
+                }
+                if (StartupArgs(args, EngineCommands.AutoSelect(vpnAuto.Dir)))
+                {
+                    StartupProcess(vpnAuto, 3104);
+                    StartupLast(vpnAuto, "general (ALT 2).bat");
+                    return FakeEngineHost.Result(0);
+                }
+                return FakeEngineHost.Result(9);
+            };
+            StartupFlowRequest reqVpnAuto = new StartupFlowRequest();
+            StartupFlowResult rVpnAuto = RunStartupFlow(vpnAuto, reqVpnAuto);
+            Check("flow vpn clean start runs autoselect", rVpnAuto.Outcome == StartupFlowOutcome.AutoSelected &&
+                rVpnAuto.AutoSelectRan && rVpnAuto.Config == "general (ALT 2).bat" && rVpnAuto.Launched &&
+                rVpnAuto.DiscordOk && rVpnAuto.YoutubeOk && vpnAuto.Engine.Calls.Count == 2,
+                rVpnAuto.Outcome + "|" + rVpnAuto.Reason + "|eng=" + vpnAuto.Engine.Calls.Count + "|probe=" + vpnAuto.Probe.Calls);
             StartupCase noCfg = NewStartupCase(tmp, "blocked-noconfigs");
             foreach (string bat in Directory.GetFiles(noCfg.Dir, "*.bat")) File.Delete(bat);
             StartupFlowResult rNoCfg = RunStartupFlow(noCfg, reqSvc);
@@ -672,6 +737,60 @@ namespace ZapretTray.Tests
                 hoff.LastOutcome != null && hoff.LastOutcome.Kind == OperationKind.Chain && hoff.LastOutcome.IsSuccess &&
                 hoff.Engine.Calls.Count == 1 && hoff.Probe.Calls == 2 && !coff.State.ChainRunning && coff.State.IconKind == TrayIconKind.Running,
                 hoff.LastOutcome == null ? "null" : hoff.LastOutcome.Title + "|" + hoff.LastOutcome.Message);
+
+            // 0.6.1: VPN с маршрутом по умолчанию не блокирует StartupAutoFlow и цепочку.
+            Harness hv = new Harness(tmp, "startup-vpn");
+            hv.SaveSettings("general.bat");
+            hv.Network.Snapshot = VpnDefaultSnapshot();
+            AppController cvpn = hv.MakeController();
+            hv.Probe.Handler = delegate { return ProbeFixtures.Ok(); };
+            hv.Engine.Handler = delegate (IList<string> args, Action<string> line)
+            {
+                if (JoinArgs(args) == JoinArgs(EngineCommands.LaunchAlt(hv.ZapretDir, "general.bat")))
+                {
+                    hv.Processes.Processes.Clear();
+                    hv.Processes.Processes.Add(FakeProcessApi.Proc("winws2.exe", 1251));
+                    WriteLastChoiceFile(hv, "general.bat");
+                    return FakeEngineHost.Result(0);
+                }
+                return FakeEngineHost.Result(9);
+            };
+            Check("startup vpn runs", cvpn.TryStartupAutoFlow() && hv.WaitIdle());
+            Check("startup vpn green with warning", !cvpn.State.IsBusy && cvpn.State.IconKind == TrayIconKind.Running &&
+                cvpn.State.Verdict.Color == StatusColor.Green && cvpn.State.ClaimedConfig == "general.bat" &&
+                cvpn.State.Network != null && cvpn.State.Network.Kind == NetworkStatusKind.VpnDefault &&
+                cvpn.State.Verdict.Checks[2].Mark == CheckMark.Warn &&
+                cvpn.State.Verdict.Checks[2].Status.Contains("WireGuard Tunnel") &&
+                cvpn.State.Verdict.Checks[2].Hint.Contains("обходу это не мешает") &&
+                hv.Engine.Calls.Count == 1 && hv.Probe.Calls == 1,
+                "icon=" + cvpn.State.IconKind + " color=" + cvpn.State.Verdict.Color +
+                " net=" + (cvpn.State.Network == null ? "null" : cvpn.State.Network.Kind.ToString()));
+
+            Harness hvc = new Harness(tmp, "startup-vpn-chain");
+            hvc.SaveSettings("general.bat");
+            hvc.Network.Snapshot = VpnDefaultSnapshot();
+            hvc.Flowseal = new FakeFlowsealUpdateService();
+            hvc.SelfUpdate = new FakeSelfUpdateService();
+            AppController cvpnc = hvc.MakeController();
+            hvc.Probe.Handler = delegate { return ProbeFixtures.Ok(); };
+            hvc.Engine.Handler = delegate (IList<string> args, Action<string> line)
+            {
+                if (JoinArgs(args) == JoinArgs(EngineCommands.LaunchAlt(hvc.ZapretDir, "general.bat")))
+                {
+                    hvc.Processes.Processes.Clear();
+                    hvc.Processes.Processes.Add(FakeProcessApi.Proc("winws2.exe", 1252));
+                    WriteLastChoiceFile(hvc, "general.bat");
+                    return FakeEngineHost.Result(0);
+                }
+                return FakeEngineHost.Result(9);
+            };
+            Check("startup vpn chain runs", hvc.RunOp(delegate { return cvpnc.TryRunChain(); }) &&
+                hvc.LastOutcome != null && hvc.LastOutcome.Kind == OperationKind.Chain && hvc.LastOutcome.IsSuccess &&
+                hvc.Engine.Calls.Count == 1 && hvc.Probe.Calls == 2 && !cvpnc.State.ChainRunning &&
+                cvpnc.State.IconKind == TrayIconKind.Running &&
+                cvpnc.State.Network != null && cvpnc.State.Network.Kind == NetworkStatusKind.VpnDefault,
+                hvc.LastOutcome == null ? "null" : hvc.LastOutcome.Title + "|" + hvc.LastOutcome.Message +
+                "|eng=" + hvc.Engine.Calls.Count + "|probe=" + hvc.Probe.Calls);
 
             // Шаг 3 цепочки: закреплённый ALT — только он, без автоподбора, без дублирующей проверки на шаге 4.
             Harness hch = new Harness(tmp, "startup-chain-pinned");

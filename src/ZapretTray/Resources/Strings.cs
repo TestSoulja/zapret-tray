@@ -27,7 +27,6 @@ namespace ZapretTray
         public const string TooltipNotConfigured = "Zapret: не настроено";
         public const string TooltipConflict = "Zapret: конфликт процессов winws";
         public const string TooltipOff = "Zapret: выключен";
-        public const string TooltipVpn = "Zapret: работает через VPN";
         public const string TooltipServiceFormat = "Zapret: управляется службой {0}";
         public const string TooltipServiceInstalledFormat = "Zapret: работает, служба {0} установлена";
         public const string TooltipUnknownConfig = "Zapret: работает, конфиг неизвестен";
@@ -46,8 +45,8 @@ namespace ZapretTray
         public const string StatusConflictDescription = "Запущено несколько процессов winws/winws2. Остановите лишние вручную.";
         public const string StatusOffTitle = "Bypass выключен";
         public const string StatusOffDescription = "Процессы winws/winws2 не найдены.";
-        public const string StatusVpnTitle = "Работает через VPN";
-        public const string StatusVpnDescription = "VPN/TUN несёт маршрут по умолчанию. Движок не запускает исправление в этом режиме.";
+        public const string StatusVpnTitle = "VPN/TUN: маршрут по умолчанию";
+        public const string StatusVpnDescription = "VPN/TUN несёт маршрут по умолчанию. Обход и VPN могут мешать друг другу; трей не блокирует работу из-за VPN.";
         public const string StatusServiceTitleFormat = "Управляется службой {0}";
         public const string StatusServiceDescription = "Трей не останавливает службу и её процессы; ALT и остановка недоступны.";
         public const string StatusUnknownConfigTitle = "Работает, конфиг неизвестен";
@@ -96,7 +95,9 @@ namespace ZapretTray
         public const string ValueProcessFormat = "{0} (PID {1}, запущен {2:dd.MM.yyyy HH:mm:ss})";
         public const string VpnNone = "не обнаружен";
         public const string VpnIdleFormat = "адаптер {0} активен, но не несёт маршрут по умолчанию";
-        public const string VpnDefaultFormat = "{0} несёт маршрут по умолчанию";
+        // 0.6.1: VPN — только предупреждение (жёлтая пометка «!»), работу не блокирует.
+        public const string VpnDefaultWarnFormat = "! {0} — несёт маршрут по умолчанию";
+        public const string VpnWarningHintFormat = "! VPN/TUN: {0} — несёт маршрут по умолчанию. Если VPN настроен только на отдельные приложения — обходу это не мешает; если Discord/YouTube не работают — выключите VPN или добавьте Discord/YouTube в исключения VPN-клиента";
         public const string VpnUnknown = "неизвестно (WMI недоступен)";
         public const string ServiceNotInstalled = "не установлена";
         public const string ServiceInstalledStopped = "установлена, остановлена (предупреждение)";
@@ -175,8 +176,8 @@ namespace ZapretTray
         public const string LaunchCode2ClaimedMessage = "Движок завершился с кодом 2: доступ к медиа Discord не подтверждён. Bypass запущен с выбранным ALT, но статус — с оговоркой.\n\nЛог: {0}";
         public const string LaunchCode2NoProcessMessage = "Движок завершился с кодом 2: доступ к медиа Discord не подтверждён, bypass не запущен.\n\nЛог: {0}";
         public const string LaunchCode2LiveMessage = "Движок завершился с кодом 2: доступ к медиа Discord не подтверждён. Процесс winws/winws2 запущен, но конфиг не подтверждён.\n\nЛог: {0}";
-        public const string LaunchCode3Title = "VPN мешает запуску";
-        public const string Code3VpnMessage = "VPN/TUN несёт маршрут по умолчанию, поэтому движок ничего не менял.\n\nОтключите VPN или настройте split tunneling для Discord и повторите действие. Автоматически обходить эту проверку трей не будет.\n\nЛог: {0}";
+        public const string LaunchCode3Title = "Движок вернул код 3 (VPN/TUN)";
+        public const string Code3VpnMessage = "VPN/TUN несёт маршрут по умолчанию, поэтому движок v1.12.0 вернул код 3 и ничего не менял — это ограничение движка, а не запрет трея.\n\nЕсли Discord/YouTube не работают — выключите VPN или настройте split tunneling для Discord/YouTube в VPN-клиенте и повторите действие. Автоматически обходить эту проверку движка трей не будет.\n\nЛог: {0}";
         public const string LaunchCode1Title = "Ошибка движка (код 1)";
         public const string LaunchCode1Message = "Движок завершился с кодом 1: ошибка аргументов, конфига, прав или записи hosts.\n\nЛог: {0}";
         public const string LaunchOtherCodeTitleFormat = "Ошибка движка (код {0})";
@@ -298,7 +299,7 @@ namespace ZapretTray
         public const string VerdictSourceAuto = "подобран автоматически";
 
         // Оговорки и причины (жёлтый/красный баннер)
-        public const string RemarkVpnFormat = "включён VPN: {0}";
+        public const string RemarkVpnFormat = "VPN/TUN: {0} — несёт маршрут по умолчанию (обход и VPN могут мешать друг другу)";
         public const string RemarkServiceManagedFormat = "управляется службой {0}";
         public const string RemarkServiceInstalledFormat = "служба {0} установлена";
         public const string RemarkUnknownConfig = "конфиг неизвестен";
@@ -638,7 +639,7 @@ namespace ZapretTray
         public const string ChainAltNotNeeded = "ALT не менялся";
         public const string ChainAutoSelectBlockedServiceFormat = "служба {0} управляет процессом — автоподбор не запускался";
         public const string ChainAutoSelectBlockedConflict = "конфликт процессов winws/winws2 — автоподбор не запускался";
-        public const string ChainAutoSelectBlockedVpnFormat = "VPN/TUN несёт маршрут по умолчанию ({0}) — автоподбор не запускался";
+        public const string VpnWarnLogFormat = "VPN/TUN: {0} — несёт маршрут по умолчанию (предупреждение, не блокирует)";
         public const string ChainAutoSelectFailedFormat = "автоподбор не подтверждён: {0}";
         public const string ChainLaunchDeclined = "запуск выбранного ALT отменён пользователем";
         public const string ChainLaunchFormat = "ALT {0}";
@@ -671,7 +672,8 @@ namespace ZapretTray
         public const string ChainReasonAutoSelectCode2 = "движок автоподбора завершился с кодом 2 — Discord-медиа не подтверждён";
         public const string ChainReasonAutoSelectNoProcess = "автоподбор завершился без живого процесса winws/winws2";
         public const string ChainReasonAutoSelectNoWinner = "победитель автоподбора не найден в last-config.txt";
-        public const string ChainReasonAutoSelectCode3 = "VPN несёт маршрут по умолчанию — автоподбор остановлен";
+        public const string ChainReasonAutoSelectCode3 = "движок вернул код 3 (VPN/TUN несёт маршрут по умолчанию) — автоподбор остановлен";
+        public const string ChainReasonLaunchCode3 = "движок вернул код 3: VPN/TUN несёт маршрут по умолчанию";
         public const string ChainReasonAutoSelectErrorFormat = "ошибка движка автоподбора: {0}";
         public const string ChainReasonAutoSelectStartFailedFormat = "движок автоподбора не запустился: {0}";
         public const string ChainReasonProbeFailedFormat = "проверка Discord/YouTube не выполнена: {0}";

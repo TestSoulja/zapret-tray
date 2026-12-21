@@ -2000,7 +2000,7 @@ namespace ZapretTray.Tests
             lf3.ResolveConfig = "general (ALT 2).bat";
             lf3.Engine.Handler = delegate { return FakeEngineHost.Result(3); };
             r = RunChain(lf3);
-            Check("chain launch code3", r.Launch.Ran && !r.Launch.Launched && r.Launch.Reason == string.Format(Strings.ChainLaunchFailedFormat, "general (ALT 2).bat", "VPN несёт маршрут по умолчанию") &&
+            Check("chain launch code3", r.Launch.Ran && !r.Launch.Launched && r.Launch.Reason == string.Format(Strings.ChainLaunchFailedFormat, "general (ALT 2).bat", Strings.ChainReasonLaunchCode3) &&
                 r.AltPart == r.Launch.Reason && r.Warnings.Contains(r.Launch.Reason) && lf3.Probe.Calls == 1 && r.Kind == ChainResultKind.DoneWithWarnings, r.Launch.Reason);
 
             ChainCase lf5 = NewChainCase(tmp, "chain-launch-code5");
@@ -2067,12 +2067,42 @@ namespace ZapretTray.Tests
             r = RunChain(bcs);
             Check("chain block conflict service-owned", r.AutoSelect.Blocked && r.AutoSelect.Reason.Contains("служба zapret") && bcs.Engine.Calls.Count == 0, r.AutoSelect.Reason);
 
-            ChainCase bv = NewChainCase(tmp, "chain-block-vpn");
+            // 0.6.1: VPN/TUN с маршрутом по умолчанию не блокирует цепочку — только предупреждение.
+            ChainCase cv = NewChainCase(tmp, "chain-vpn-launch");
+            cv.Network.Snapshot = VpnDefaultSnapshot();
+            cv.ResolveConfig = "general (ALT 2).bat";
+            cv.Probe.Handler = delegate { return ProbeFixtures.Ok(); };
+            cv.Engine.Handler = delegate (IList<string> args, Action<string> line)
+            {
+                if (JoinArgs(args) == JoinArgs(EngineCommands.LaunchAlt(cv.ZapretDir, "general (ALT 2).bat")))
+                {
+                    cv.Processes.Processes.Add(FakeProcessApi.Proc("winws2.exe", 321));
+                    return FakeEngineHost.Result(0);
+                }
+                return FakeEngineHost.Result(9);
+            };
+            r = RunChain(cv);
+            Check("chain vpn does not block launch", !r.AutoSelect.Blocked && r.AutoSelect.NotNeeded && r.Launch.Ran && r.Launch.Launched &&
+                r.Launch.Config == "general (ALT 2).bat" && cv.Engine.Calls.Count == 1 && r.Kind == ChainResultKind.Done,
+                r.Kind + "|" + r.Launch.Reason + "|" + r.AutoSelect.Reason);
+
+            ChainCase bv = NewChainCase(tmp, "chain-vpn-autoselect");
             bv.Network.Snapshot = VpnDefaultSnapshot();
-            bv.Probe.Handler = delegate { return ProbeFixtures.Ok(); };
+            bv.Probe.Handler = delegate { return bv.Probe.Calls == 1 ? ProbeFixtures.DiscordFailed() : ProbeFixtures.Ok(); };
+            bv.Engine.Handler = delegate (IList<string> args, Action<string> line)
+            {
+                if (JoinArgs(args) == JoinArgs(EngineCommands.AutoSelect(bv.ZapretDir)))
+                {
+                    bv.Processes.Processes.Add(FakeProcessApi.Proc("winws2.exe", 322));
+                    WriteLastChoice(bv, "general (ALT 2).bat");
+                    return FakeEngineHost.Result(0);
+                }
+                return FakeEngineHost.Result(7);
+            };
             r = RunChain(bv);
-            Check("chain block vpn", r.AutoSelect.Blocked && r.AutoSelect.Reason == string.Format(Strings.ChainAutoSelectBlockedVpnFormat, "WireGuard Tunnel") &&
-                r.AltPart == r.AutoSelect.Reason && bv.Engine.Calls.Count == 0 && r.Kind == ChainResultKind.DoneWithWarnings && r.Launch.Ran == false, r.AutoSelect.Reason);
+            Check("chain vpn does not block autoselect", r.AutoSelect.Ran && !r.AutoSelect.Blocked && r.AutoSelect.LeftLive &&
+                r.AutoSelect.Winner == "general (ALT 2).bat" && bv.Engine.Calls.Count == 1 && r.Kind == ChainResultKind.Done,
+                r.Kind + "|" + r.AutoSelect.Reason + "|" + r.AutoSelect.Winner);
 
             // --- skipped known: Discord OK + manual bypass with known config.
             ChainCase sk = NewChainCase(tmp, "chain-skip-known");
