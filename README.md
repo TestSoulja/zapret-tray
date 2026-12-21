@@ -280,6 +280,11 @@
    — нет исключения «Недопустимый параметр» в `Font.GetHeight`/`LayoutContent`. Запуск из
    меню трея и автоподбор работают в фоне без консольного окна; «Остановить» останавливает
    обход; чужие окна и служба `zapret` не трогаются.
+8. **Страница Release.** Вверху страницы релиза — подсказка из
+   `docs/release-notes-template.md`: нужен только `ZapretTray.exe`, положить его в папку с
+   zapret (рядом с `general.bat` и `service.bat`); `SHA256SUMS.txt` вручную скачивать не
+   нужно — он только для self-update. Ассеты Release — `ZapretTray.exe` и `SHA256SUMS.txt`;
+   релиз не draft и не prerelease, тег указывает на коммит `main`.
 
 ## Решение проблем
 
@@ -303,8 +308,11 @@
   один `dist\ZapretTray.exe` (1.0.0) in-box `csc.exe` без NuGet; движок v1.12.0 не изменён.
   `powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1` — **2879 проверок**.
   Первый публичный релиз — `v1.0.0`: GitHub Release с `ZapretTray.exe` и `SHA256SUMS.txt`
-  (self-update проверяет обновления через `releases/latest`); архивные требования, сборка,
-  релиз и «Чего пока нет» — в [docs/history/build-and-release.md](docs/history/build-and-release.md).
+  (self-update проверяет обновления через `releases/latest`). Шаблон заметок Release —
+  `docs/release-notes-template.md` (вверху — подсказка по установке: нужен только
+  `ZapretTray.exe`, положить в папку с zapret; `SHA256SUMS.txt` вручную не нужен);
+  архивные требования, сборка, релиз и «Чего пока нет» — в
+  [docs/history/build-and-release.md](docs/history/build-and-release.md).
 - **Отношение к другим проектам:** это не официальный продукт Flowseal и не часть
   `discord-media-hosts-fix`; названия указаны только для совместимости.
 

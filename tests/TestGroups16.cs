@@ -21,6 +21,8 @@ namespace ZapretTray.Tests
             string histReadme = File.ReadAllText(Path.Combine(Path.Combine(Path.Combine(_root, "docs"), "history"), "README.md"), Encoding.UTF8);
             string histPath = Path.Combine(Path.Combine(Path.Combine(_root, "docs"), "history"), "1.0.0.md");
             string histText = File.Exists(histPath) ? File.ReadAllText(histPath, Encoding.UTF8) : "";
+            string templatePath = Path.Combine(Path.Combine(_root, "docs"), "release-notes-template.md");
+            string releaseTemplate = File.Exists(templatePath) ? File.ReadAllText(templatePath, Encoding.UTF8) : "";
 
             // ---------- Версия 1.0.0 в исходниках.
             Eq("100 app version", "1.0.0", AppInfo.Version);
@@ -58,9 +60,11 @@ namespace ZapretTray.Tests
             }
 
             // ---------- README: версия 1.0.0, чек-лист 1.0.0, без истории старых версий.
-            Check("100 readme status and checklist 1.0.0", readme.StartsWith("# Zapret Tray\n", StringComparison.Ordinal) &&
+            Check("100 readme status checklist and release template", readme.StartsWith("# Zapret Tray\n", StringComparison.Ordinal) &&
                 readme.Contains("**Статус:** 1.0.0") && readme.Contains("Ручной чек-лист 1.0.0") &&
-                readme.Contains("версия 1.0.0") && readme.Contains("(0.6.5–1.0.0)"));
+                readme.Contains("версия 1.0.0") && readme.Contains("(0.6.5–1.0.0)") &&
+                readme.Contains("docs/release-notes-template.md") && readme.Contains("нужен только `ZapretTray.exe`") &&
+                readme.Contains("`SHA256SUMS.txt` вручную"));
             Check("100 readme release and self-update", readme.Contains("v1.0.0") && readme.Contains("SHA256SUMS.txt") &&
                 readme.Contains("self-update") && !readme.Contains("Публичный релиз и тег ещё не создавались"));
             Check("100 readme no placeholders", !readme.Contains("PLACEHOLDER"));
@@ -76,8 +80,18 @@ namespace ZapretTray.Tests
             Check("100 changelog section 1.0.0 top", idx100 >= 0 && idx068 > idx100 &&
                 cl100.Contains("### Added") && cl100.Contains("### Changed") && cl100.Contains("### Fixed") &&
                 cl100.Contains("SHA256SUMS.txt") && cl100.Contains("v1.0.0") && !cl100.Contains("PLACEHOLDER"));
-            Check("100 history 1.0.0 exists", File.Exists(histPath) && histText.Contains("1.0.0") &&
-                histText.Contains("v1.0.0") && histText.Contains("SHA256SUMS.txt"));
+            string tplTrim = releaseTemplate.TrimStart('\uFEFF');
+            Check("100 history 1.0.0 and release notes template", File.Exists(histPath) && histText.Contains("1.0.0") &&
+                histText.Contains("v1.0.0") && histText.Contains("SHA256SUMS.txt") &&
+                File.Exists(templatePath) &&
+                tplTrim.StartsWith("> **Как поставить (нужен только один файл)**", StringComparison.Ordinal) &&
+                tplTrim.Contains("**`ZapretTray.exe`**") && tplTrim.Contains("положите его в папку с zapret") &&
+                tplTrim.Contains("general.bat") && tplTrim.Contains("service.bat") &&
+                tplTrim.Contains("`SHA256SUMS.txt`") && tplTrim.Contains("вручную") &&
+                tplTrim.Contains("## Что это") && tplTrim.Contains("## В релизе") && tplTrim.Contains("## Контрольные суммы") &&
+                !tplTrim.Contains("dist\\") && !tplTrim.Contains("src\\") && !tplTrim.Contains("docs/") &&
+                tplTrim.IndexOf("агент", StringComparison.OrdinalIgnoreCase) < 0 &&
+                tplTrim.IndexOf("agent", StringComparison.OrdinalIgnoreCase) < 0);
             Check("100 history readme links 1.0.0 above 0.6.8", histReadme.Contains("[1.0.0](1.0.0.md)") &&
                 histReadme.IndexOf("[1.0.0]", StringComparison.Ordinal) < histReadme.IndexOf("[0.6.8]", StringComparison.Ordinal));
         }
