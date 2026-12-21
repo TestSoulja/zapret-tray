@@ -45,121 +45,21 @@ namespace ZapretTray.Tests
             LastEngineInfo l = LaunchInfo(0);
             s.LastEngine = l;
             s.LastLaunch = l;
+            s.Probe = ProbeFixtures.Ok();
+            s.EvaluatedAtLocal = new DateTime(2026, 12, 21, 12, 34, 56);
             s.CanStart = true;
             s.CanStop = true;
+            s.CanAutoSelect = true;
+            s.CanProbe = true;
+            s.CanCheckUpdates = true;
+            s.CanRestartDiscord = true;
+            s.CanOpenZapretFolder = true;
             return s;
         }
 
-        // ---------------------------------------------------------------- status evaluator
+        // ---------------------------------------------------------------- status helpers
         private static void TestStatus(string tmp)
         {
-            AppState s = new AppState();
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status not configured", s.IconKind == TrayIconKind.NotConfigured && s.Tooltip == "Zapret: не настроено" && s.Tooltip.Length <= 63);
-
-            s = KnownState();
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status green", s.IconKind == TrayIconKind.Running && s.Tooltip == "Zapret: работает · ALT 2 · запущен", s.Tooltip);
-            Check("status green title", s.StatusTitle == "Работает: ALT 2", s.StatusTitle);
-            Check("status green mentions engine code 0", s.StatusDescription.Contains("кодом 0"));
-            Check("status tooltip no Discord OK", !s.Tooltip.Contains("Discord OK") && !s.Tooltip.Contains("YouTube OK"));
-            Check("status green length", s.Tooltip.Length <= 63);
-
-            // Busy has the highest priority.
-            s.IsBusy = true;
-            s.BusyElapsed = TimeSpan.FromSeconds(65);
-            s.BusyTitle = "Запуск: general.bat";
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status busy blue", s.IconKind == TrayIconKind.Busy && s.Tooltip == "Zapret: выполняется… 01:05", s.Tooltip);
-            Check("status busy title", s.StatusTitle == Strings.StatusBusyTitle);
-            s.IsBusy = false;
-
-            // Not configured wins over everything except busy.
-            s = KnownState();
-            s.Configured = false;
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status not configured priority", s.IconKind == TrayIconKind.NotConfigured);
-
-            // Off.
-            s = KnownState();
-            s.Processes.Clear();
-            s.BypassKind = BypassKind.NotRunning;
-            s.ConfigKnown = false;
-            s.ClaimedConfig = "";
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status off red", s.IconKind == TrayIconKind.Off && s.Tooltip == "Zapret: выключен");
-
-            // Conflict.
-            s = KnownState();
-            s.Processes.Add(FakeProcessApi.Proc("winws", 101));
-            s.BypassKind = BypassKind.Conflict;
-            s.ConfigKnown = false;
-            s.ClaimedConfig = "";
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status conflict red", s.IconKind == TrayIconKind.Conflict && s.Tooltip == "Zapret: конфликт процессов winws");
-
-            // VPN default route.
-            s = KnownState();
-            s.Network = new NetworkStatus { Kind = NetworkStatusKind.VpnDefault, AdapterNames = "WireGuard Tunnel" };
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status vpn default yellow", s.IconKind == TrayIconKind.VpnDefault && s.Tooltip == "Zapret: работает через VPN", s.Tooltip);
-
-            // VPN adapter active but idle does not change the state.
-            s = KnownState();
-            s.Network = new NetworkStatus { Kind = NetworkStatusKind.VpnIdle, AdapterNames = "WireGuard" };
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status vpn idle stays green", s.IconKind == TrayIconKind.Running, s.IconKind.ToString());
-
-            // Service managed.
-            s = KnownState();
-            s.BypassKind = BypassKind.ServiceManaged;
-            s.RunningServiceName = "zapret";
-            s.ConfigKnown = false;
-            s.ClaimedConfig = "";
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status service managed yellow", s.IconKind == TrayIconKind.ServiceManaged && s.Tooltip == "Zapret: управляется службой zapret", s.Tooltip);
-
-            // Unknown config (external launch).
-            s = KnownState();
-            s.ConfigKnown = false;
-            s.ClaimedConfig = "";
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status unknown config yellow", s.IconKind == TrayIconKind.UnknownConfig && s.Tooltip == "Zapret: работает, конфиг неизвестен");
-
-            // Known config, but no ALT launch in this session (e.g. after tray restart or only pin removal).
-            s = KnownState();
-            s.LastLaunch = null;
-            s.LastEngine = LaunchInfo(0, true, OperationKind.RemovePins);
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status known without launch is yellow", s.IconKind == TrayIconKind.KnownWarning && s.Tooltip.Contains("нет данных о запуске"), s.Tooltip);
-
-            s = KnownState();
-            s.LastLaunch = LaunchInfo(null, false, OperationKind.LaunchAlt);
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status launch not started is yellow", s.IconKind == TrayIconKind.KnownWarning && s.Tooltip.Contains("запуск движка не удался"), s.Tooltip);
-
-            s = KnownState();
-            s.LastLaunch = LaunchInfo(2, true, OperationKind.LaunchAlt);
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status code 2 warning", s.IconKind == TrayIconKind.KnownWarning && s.Tooltip.Contains("медиа не подтверждено") && s.StatusTitle.Contains("медиа не подтверждено"), s.Tooltip);
-            Check("status code 2 not green", s.IconKind != TrayIconKind.Running);
-
-            s = KnownState();
-            s.LastLaunch = LaunchInfo(3, true, OperationKind.LaunchAlt);
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status code 3 warning", s.IconKind == TrayIconKind.KnownWarning && s.Tooltip.Contains("код 3"), s.Tooltip);
-
-            s = KnownState();
-            s.LastLaunch = LaunchInfo(7, true, OperationKind.LaunchAlt);
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status other code warning", s.IconKind == TrayIconKind.KnownWarning && s.Tooltip.Contains("код 7"), s.Tooltip);
-
-            s = KnownState();
-            s.InstalledZapretService = true;
-            s.ZapretServiceState = "Stopped";
-            TrayStatusEvaluator.Evaluate(s);
-            Check("status installed service warning", s.IconKind == TrayIconKind.ServiceInstalledWarning && s.Tooltip.Contains("служба zapret установлена"), s.Tooltip);
-
             // Short config names.
             Eq("short name general", "general", TrayStatusEvaluator.ShortConfigName("general.bat"));
             Eq("short name ALT", "ALT 2", TrayStatusEvaluator.ShortConfigName("general (ALT 2).bat"));
@@ -167,6 +67,7 @@ namespace ZapretTray.Tests
             Eq("short name other", "custom", TrayStatusEvaluator.ShortConfigName("custom.bat"));
             Eq("short name path", "ALT 5", TrayStatusEvaluator.ShortConfigName("C:\\x\\general (ALT 5).bat"));
             Eq("short name empty", "", TrayStatusEvaluator.ShortConfigName(""));
+            Eq("short name no ext", "ALT 7", TrayStatusEvaluator.ShortConfigName("general (ALT 7)"));
 
             // Tooltip helpers.
             Eq("clamp tooltip short", "abc", TrayStatusEvaluator.ClampTooltip("abc"));
@@ -177,31 +78,38 @@ namespace ZapretTray.Tests
             Eq("elapsed zero", "00:00", TrayStatusEvaluator.FormatElapsed(TimeSpan.Zero));
             Eq("elapsed 65s", "01:05", TrayStatusEvaluator.FormatElapsed(TimeSpan.FromSeconds(65)));
             Eq("elapsed negative", "00:00", TrayStatusEvaluator.FormatElapsed(TimeSpan.FromSeconds(-5)));
+            Eq("elapsed 3725s", "62:05", TrayStatusEvaluator.FormatElapsed(TimeSpan.FromSeconds(3725)));
+            Eq("seconds 0", "0.0", StatusEvaluator.SecondsText(0));
+            Eq("seconds 1234", "1.2", StatusEvaluator.SecondsText(1234));
+            Eq("seconds negative", "0.0", StatusEvaluator.SecondsText(-10));
 
-            // Extreme names never exceed the 63-char Windows limit.
-            AppState big = KnownState("general (" + new string('A', 150) + ").bat");
-            TrayStatusEvaluator.Evaluate(big);
-            Check("status tooltip long config clamped", big.Tooltip.Length <= 63, big.Tooltip.Length.ToString());
-            big = KnownState();
-            big.BypassKind = BypassKind.ServiceManaged;
-            big.RunningServiceName = "very-long-service-name-" + new string('s', 100);
-            TrayStatusEvaluator.Evaluate(big);
-            Check("status tooltip long service clamped", big.Tooltip.Length <= 63, big.Tooltip.Length.ToString());
-            big = KnownState();
-            big.LastLaunch = LaunchInfo(123456);
-            TrayStatusEvaluator.Evaluate(big);
-            Check("status tooltip code clamped", big.Tooltip.Length <= 63);
+            // Probe freshness.
+            ProbeResults ok = ProbeFixtures.Ok();
+            Check("probe fresh ok", StatusEvaluator.IsProbeFresh(ok, false));
+            Check("probe fresh null", !StatusEvaluator.IsProbeFresh(null, false));
+            Check("probe fresh stale flag", !StatusEvaluator.IsProbeFresh(ok, true));
+            Check("probe fresh stale flag in result", !StatusEvaluator.IsProbeFresh(new ProbeResults { Completed = true, Stale = true, CheckedAtUtc = ProbeFixtures.CheckedAt }, false));
+            Check("probe fresh not completed", !StatusEvaluator.IsProbeFresh(new ProbeResults { Completed = false, CheckedAtUtc = ProbeFixtures.CheckedAt }, false));
+            Check("probe fresh no timestamp", !StatusEvaluator.IsProbeFresh(new ProbeResults { Completed = true }, false));
+            Check("probe fresh busy skipped", !StatusEvaluator.IsProbeFresh(ProbeResults.BusySkipped(), false));
 
-            // No state advertises step-2 checks.
-            foreach (int code in new int[] { 0, 1, 2, 3, 9 })
-            {
-                AppState st = KnownState();
-                st.LastLaunch = LaunchInfo(code);
-                TrayStatusEvaluator.Evaluate(st);
-                Check("status no fake OK wording code " + code, !st.Tooltip.Contains("Discord OK") && !st.Tooltip.Contains("YouTube OK") &&
-                    !st.StatusTitle.Contains("Discord OK") && !st.StatusTitle.Contains("YouTube OK"));
-            }
-            Check("status busy elapsed format", TrayStatusEvaluator.FormatElapsed(TimeSpan.FromSeconds(3725)) == "62:05");
+            // Check marks and colors.
+            Eq("mark ok", "✓", new CheckRow { Mark = CheckMark.Ok }.MarkText);
+            Eq("mark warn", "!", new CheckRow { Mark = CheckMark.Warn }.MarkText);
+            Eq("mark fail", "✕", new CheckRow { Mark = CheckMark.Fail }.MarkText);
+            Eq("mark none", "—", new CheckRow { Mark = CheckMark.None }.MarkText);
+            Check("mark colors distinct", Theme.MarkOk != Theme.MarkWarn && Theme.MarkWarn != Theme.MarkFail && Theme.MarkFail != Theme.MarkNone);
+            Eq("short discord ok", "OK", StatusEvaluator.DiscordShortState(ProbeConstants.StateOk));
+            Eq("short discord partial", "частично", StatusEvaluator.DiscordShortState(ProbeConstants.StatePartial));
+            Eq("short discord failed", "не отвечает", StatusEvaluator.DiscordShortState(ProbeConstants.StateFailed));
+            Eq("short discord error", "ошибка", StatusEvaluator.DiscordShortState(ProbeConstants.StateError));
+            Eq("short youtube limited", "ограничен", StatusEvaluator.YoutubeShortState(ProbeConstants.StateLimited));
+            Eq("short youtube ok", "OK", StatusEvaluator.YoutubeShortState(ProbeConstants.StateOk));
+
+            // Wrapper delegates to the single evaluator.
+            AppState s = KnownState();
+            TrayStatusEvaluator.Evaluate(s);
+            Check("wrapper evaluates verdict", s.Verdict != null && s.Verdict.Color == StatusColor.Green && s.IconKind == TrayIconKind.Running);
         }
 
         // ---------------------------------------------------------------- outcome builder
@@ -367,7 +275,7 @@ namespace ZapretTray.Tests
                 AppState s = c.State;
                 Check("ctrl launch state", s.BypassKind == BypassKind.RunningManual && s.Processes.Count == 1 && s.ConfigKnown && s.ClaimedConfig == "general.bat" &&
                     s.IconKind == TrayIconKind.Running && s.CanStop && s.CanStart && !s.IsBusy && s.CanExit);
-                Check("ctrl launch green tooltip", s.Tooltip == "Zapret: работает · general · запущен", s.Tooltip);
+                Check("ctrl launch green tooltip", s.Tooltip == "Zapret: работает · general · Discord OK · YouTube OK", s.Tooltip);
                 Check("ctrl launch last engine", s.LastEngine != null && s.LastEngine.Kind == OperationKind.LaunchAlt && s.LastEngine.Started && s.LastEngine.ExitCode == 0 && s.LastLaunch == s.LastEngine);
                 ActiveRun run = h.Active.Load();
                 Check("ctrl active written", run != null && run.Config == "general.bat" && run.Source == "manual" && run.Processes.Count == 1 && run.Processes[0].Pid == 100);
@@ -392,7 +300,7 @@ namespace ZapretTray.Tests
                 h.Processes.Processes.Add(FakeProcessApi.Proc("winws2", 100));
                 h.Engine.Handler = delegate { return FakeEngineHost.Result(0, "L"); };
                 AppController c = h.MakeController();
-                Check("ctrl same pid initial unknown", c.State.BypassKind == BypassKind.RunningManual && !c.State.ConfigKnown && c.State.IconKind == TrayIconKind.UnknownConfig);
+                Check("ctrl same pid initial not checked", c.State.BypassKind == BypassKind.RunningManual && !c.State.ConfigKnown && c.State.IconKind == TrayIconKind.NotChecked && c.State.Tooltip == Strings.TooltipNotChecked, c.State.Tooltip);
                 Check("ctrl same pid op", h.RunOp(delegate { return c.TryStartLaunchAlt(); }));
                 Check("ctrl same pid warning", h.LastOutcome.IsWarning && !h.LastOutcome.IsError && h.LastOutcome.Title == Strings.LaunchNotConfirmedTitle &&
                     h.LastOutcome.Message.Contains("не изменился"), h.LastOutcome.Message);
@@ -417,7 +325,7 @@ namespace ZapretTray.Tests
                     return FakeEngineHost.Result(0, "L");
                 };
                 AppController c = h.MakeController();
-                Check("ctrl switch initial known warning", c.State.ConfigKnown && c.State.ClaimedConfig == "general (ALT 2).bat" && c.State.IconKind == TrayIconKind.KnownWarning);
+                Check("ctrl switch initial not checked", c.State.ConfigKnown && c.State.ClaimedConfig == "general (ALT 2).bat" && c.State.IconKind == TrayIconKind.NotChecked && c.State.Tooltip == Strings.TooltipNotChecked, c.State.Tooltip);
                 Check("ctrl switch op", h.RunOp(delegate { return c.TryStartLaunchAlt(); }));
                 Check("ctrl switch success", h.LastOutcome.IsSuccess && c.State.ClaimedConfig == "general.bat" && c.State.LastEngine.ExitCode == 0);
                 ActiveRun run = h.Active.Load();
@@ -574,6 +482,7 @@ namespace ZapretTray.Tests
                 Check("ctrl busy tick keeps busy", c.State.IsBusy && c.State.IconKind == TrayIconKind.Busy);
                 gate.Set();
                 Check("ctrl busy completed", h.Completed.Wait(7000));
+                h.WaitIdle();
                 Check("ctrl busy released", !c.State.IsBusy && c.State.CanExit && c.State.CanChooseFolder && c.State.IconKind == TrayIconKind.Running && h.LastOutcome.IsSuccess);
             }
 
@@ -607,7 +516,7 @@ namespace ZapretTray.Tests
                 h.Processes.Processes.Add(FakeProcessApi.Proc("winws2", 100, ap.StartTimeUtc));
                 string hostsBefore = File.ReadAllText(h.HostsPath);
                 AppController c = h.MakeController();
-                Check("ctrl stop initial known warning", c.State.ConfigKnown && c.State.ClaimedConfig == "general.bat" && c.State.IconKind == TrayIconKind.KnownWarning && c.State.Tooltip.Contains("нет данных о запуске"), c.State.Tooltip);
+                Check("ctrl stop initial not checked", c.State.ConfigKnown && c.State.ClaimedConfig == "general.bat" && c.State.IconKind == TrayIconKind.NotChecked && c.State.Tooltip == Strings.TooltipNotChecked, c.State.Tooltip);
                 Check("ctrl stop op", h.RunOp(delegate { return c.TryStopBypass(); }));
                 Check("ctrl stop success", h.LastOutcome.IsSuccess && h.LastOutcome.Title == Strings.StopSuccessTitle);
                 Check("ctrl stop state", c.State.Processes.Count == 0 && c.State.BypassKind == BypassKind.NotRunning && c.State.IconKind == TrayIconKind.Off && !c.State.CanStop);
@@ -752,7 +661,7 @@ namespace ZapretTray.Tests
                 h.Processes.Processes.Add(FakeProcessApi.Proc("winws2", 100, ap.StartTimeUtc));
                 AppController c = h.MakeController();
                 Check("ctrl restore known config", c.State.ConfigKnown && c.State.ClaimedConfig == "general (ALT 2).bat" && c.State.ClaimedSource == "manual");
-                Check("ctrl restore yellow until launch", c.State.IconKind == TrayIconKind.KnownWarning && c.State.Tooltip == "Zapret: работает, ALT 2, нет данных о запуске", c.State.Tooltip);
+                Check("ctrl restore yellow until launch", c.State.IconKind == TrayIconKind.NotChecked && c.State.Tooltip == Strings.TooltipNotChecked, c.State.Tooltip);
                 Check("ctrl restore keeps active file", File.Exists(h.Active.FilePath));
 
                 // Auto-launch in this session turns green.
@@ -777,7 +686,7 @@ namespace ZapretTray.Tests
                 BypassProcessInfo reused = FakeProcessApi.Proc("winws2", 100, ap.StartTimeUtc.AddTicks(12345));
                 h.Processes.Processes.Add(reused);
                 AppController c = h.MakeController();
-                Check("ctrl restore rejects pid reuse", !c.State.ConfigKnown && c.State.ClaimedConfig == "" && c.State.IconKind == TrayIconKind.UnknownConfig);
+                Check("ctrl restore rejects pid reuse", !c.State.ConfigKnown && c.State.ClaimedConfig == "" && c.State.IconKind == TrayIconKind.NotChecked);
                 Check("ctrl restore pid reuse cleared active", !File.Exists(h.Active.FilePath));
             }
             {
@@ -791,7 +700,7 @@ namespace ZapretTray.Tests
                 h.Active.Save(run);
                 h.Processes.Processes.Add(FakeProcessApi.Proc("winws2", 100, ap.StartTimeUtc));
                 AppController c = h.MakeController();
-                Check("ctrl restore config missing from folder", !c.State.ConfigKnown && c.State.IconKind == TrayIconKind.UnknownConfig && !File.Exists(h.Active.FilePath));
+                Check("ctrl restore config missing from folder", !c.State.ConfigKnown && c.State.IconKind == TrayIconKind.NotChecked && !File.Exists(h.Active.FilePath));
             }
             {
                 Harness h = new Harness(tmp, "restore-service");
@@ -861,7 +770,7 @@ namespace ZapretTray.Tests
                 File.WriteAllText(Path.Combine(folder2, "bin", "winws2.exe"), "stub");
                 File.WriteAllText(Path.Combine(folder2, "general (ALT 2).bat"), "@echo off");
                 Check("ctrl folder change ok", c.SetZapretDirectory(folder2) == null);
-                Check("ctrl folder change resets claim", !c.State.ConfigKnown && c.State.IconKind == TrayIconKind.UnknownConfig && !File.Exists(h.Active.FilePath) && c.State.ZapretDir == folder2 && c.State.SelectedConfig == "general (ALT 2).bat");
+                Check("ctrl folder change resets claim", !c.State.ConfigKnown && c.State.IconKind == TrayIconKind.NotChecked && !File.Exists(h.Active.FilePath) && c.State.ZapretDir == folder2 && c.State.SelectedConfig == "general (ALT 2).bat");
             }
         }
 

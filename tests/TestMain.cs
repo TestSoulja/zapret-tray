@@ -221,6 +221,170 @@ namespace ZapretTray.Tests
         }
     }
 
+    /// <summary>Фабрика результатов проверок для тестов вердикта и контроллера.</summary>
+    internal static class ProbeFixtures
+    {
+        public static readonly DateTime CheckedAt = new DateTime(2026, 12, 21, 9, 30, 15, DateTimeKind.Utc);
+
+        public static HostProbeResult Host(string host, string ip, int exitCode, string http, long ms)
+        {
+            HostProbeResult h = new HostProbeResult();
+            h.Host = host;
+            h.ResolveIp = ip;
+            h.Url = "https://" + host + ProbeConstants.DiscordProbePath;
+            h.ExitCode = exitCode;
+            h.HttpCode = http ?? "";
+            h.ElapsedMs = ms;
+            if (exitCode == 0 && (http == "200" || http == "302" || http == "404"))
+            {
+                h.Served = true;
+                h.Reason = ProbeConstants.ReasonOk;
+            }
+            else
+            {
+                h.Served = false;
+                h.Reason = exitCode == 0 ? (http == "403" ? ProbeConstants.ReasonHttp403 : ProbeConstants.ReasonHttp421) : ProbeService.ClassifyFailure(exitCode);
+            }
+            return h;
+        }
+
+        public static DiscordProbeStatus Discord(string mediaHttp, string cdnHttp)
+        {
+            DiscordProbeStatus d = new DiscordProbeStatus();
+            d.Hosts.Add(Host(ProbeConstants.DiscordMediaHost, ProbeConstants.DiscordMediaIp, 0, mediaHttp, 120));
+            d.Hosts.Add(Host(ProbeConstants.DiscordCdnHost, ProbeConstants.DiscordCdnIp, 0, cdnHttp, 110));
+            d.ElapsedMs = 230;
+            if (mediaHttp == "200" && cdnHttp == "200") { d.State = ProbeConstants.StateOk; d.Reason = ProbeConstants.ReasonOk; }
+            else if (mediaHttp == "200") { d.State = ProbeConstants.StatePartial; d.Reason = ProbeConstants.ReasonOk; }
+            return d;
+        }
+
+        public static ProbeResults Ok()
+        {
+            ProbeResults r = new ProbeResults();
+            r.Completed = true;
+            r.CheckedAtUtc = CheckedAt;
+            r.DurationMs = 456;
+            r.Discord = Discord("200", "200");
+            r.Youtube = new YoutubeProbeStatus { State = ProbeConstants.StateOk, Reason = ProbeConstants.ReasonOk, HttpCode = "200", ExitCode = 0, ElapsedMs = 210 };
+            return r;
+        }
+
+        public static ProbeResults DiscordFailed(string reason = ProbeConstants.ReasonTimeout)
+        {
+            ProbeResults r = Ok();
+            DiscordProbeStatus d = new DiscordProbeStatus();
+            d.Hosts.Add(new HostProbeResult { Host = ProbeConstants.DiscordMediaHost, ResolveIp = ProbeConstants.DiscordMediaIp, ExitCode = 28, Reason = reason, Served = false, ElapsedMs = 6000 });
+            d.Hosts.Add(new HostProbeResult { Host = ProbeConstants.DiscordCdnHost, ResolveIp = ProbeConstants.DiscordCdnIp, ExitCode = 28, Reason = reason, Served = false, ElapsedMs = 6000 });
+            d.State = ProbeConstants.StateFailed;
+            d.Reason = reason;
+            d.ElapsedMs = 12000;
+            r.Discord = d;
+            return r;
+        }
+
+        public static ProbeResults DiscordPartial(string reason = ProbeConstants.ReasonHttp421)
+        {
+            ProbeResults r = Ok();
+            DiscordProbeStatus d = new DiscordProbeStatus();
+            d.Hosts.Add(new HostProbeResult { Host = ProbeConstants.DiscordMediaHost, ResolveIp = ProbeConstants.DiscordMediaIp, ExitCode = 0, HttpCode = "200", Reason = ProbeConstants.ReasonOk, Served = true, ElapsedMs = 120 });
+            d.Hosts.Add(new HostProbeResult { Host = ProbeConstants.DiscordCdnHost, ResolveIp = ProbeConstants.DiscordCdnIp, ExitCode = 0, HttpCode = "421", Reason = reason, Served = false, ElapsedMs = 110 });
+            d.State = ProbeConstants.StatePartial;
+            d.Reason = reason;
+            d.ElapsedMs = 230;
+            r.Discord = d;
+            return r;
+        }
+
+        public static ProbeResults DiscordError(string reason = ProbeConstants.ReasonNoCurl)
+        {
+            ProbeResults r = Ok();
+            DiscordProbeStatus d = new DiscordProbeStatus();
+            d.Hosts.Add(new HostProbeResult { Host = ProbeConstants.DiscordMediaHost, ErrorResult = true, Reason = reason });
+            d.Hosts.Add(new HostProbeResult { Host = ProbeConstants.DiscordCdnHost, ErrorResult = true, Reason = reason });
+            d.State = ProbeConstants.StateError;
+            d.Reason = reason;
+            r.Discord = d;
+            return r;
+        }
+
+        public static ProbeResults YoutubeLimited(string reason = ProbeConstants.ReasonHttp429, string code = "429")
+        {
+            ProbeResults r = Ok();
+            r.Youtube = new YoutubeProbeStatus { State = ProbeConstants.StateLimited, Reason = reason, HttpCode = code, ExitCode = 0, ElapsedMs = 310 };
+            return r;
+        }
+
+        public static ProbeResults YoutubeFailed(string reason = ProbeConstants.ReasonTimeout)
+        {
+            ProbeResults r = Ok();
+            r.Youtube = new YoutubeProbeStatus { State = ProbeConstants.StateFailed, Reason = reason, HttpCode = "", ExitCode = 28, ElapsedMs = 8000 };
+            return r;
+        }
+
+        public static ProbeResults YoutubeError(string reason = ProbeConstants.ReasonNoCurl)
+        {
+            ProbeResults r = Ok();
+            r.Youtube = new YoutubeProbeStatus { State = ProbeConstants.StateError, Reason = reason, HttpCode = "", ExitCode = -1, ElapsedMs = 0 };
+            return r;
+        }
+    }
+
+    internal sealed class FakeProbeService : IProbeService
+    {
+        public int Calls;
+        public Func<ProbeResults> Handler;
+        public bool Block;
+        public ManualResetEventSlim Entered = new ManualResetEventSlim(false);
+        public ManualResetEventSlim Gate = new ManualResetEventSlim(true);
+
+        public ProbeResults Run()
+        {
+            Calls++;
+            Entered.Set();
+            if (Block) Gate.Wait(7000);
+            if (Handler != null) return Handler();
+            return ProbeFixtures.Ok();
+        }
+    }
+
+    internal sealed class FakeUpdateCheckService : IUpdateCheckService
+    {
+        public int Calls;
+        public List<string> Dirs = new List<string>();
+        public Func<string, UpdateCheckResult> Handler;
+
+        public UpdateCheckResult Check(string zapretDir)
+        {
+            Calls++;
+            Dirs.Add(zapretDir ?? "");
+            if (Handler != null) return Handler(zapretDir);
+            return FakeUpdateCheckService.UpToDate();
+        }
+
+        public static UpdateCheckResult UpToDate()
+        {
+            UpdateCheckResult r = new UpdateCheckResult();
+            r.CheckedAtUtc = ProbeFixtures.CheckedAt;
+            r.Flowseal = new UpdateCheckItem { Name = Strings.UpdatesFlowsealName, Installed = "2.0.0", Latest = "2.0.0", State = UpdateState.UpToDate, Message = "Flowseal: 2.0.0 — актуально" };
+            r.ZapretTray = new UpdateCheckItem { Name = Strings.UpdatesTrayName, Installed = "0.2.0", Latest = "0.2.0", State = UpdateState.UpToDate, Message = "Zapret Tray: 0.2.0 — актуально" };
+            r.Summary = r.Flowseal.Message + "\n" + r.ZapretTray.Message;
+            return r;
+        }
+
+        public static UpdateCheckResult WithUpdate()
+        {
+            UpdateCheckResult r = UpToDate();
+            r.Flowseal.State = UpdateState.UpdateAvailable;
+            r.Flowseal.Latest = "2.1.0";
+            r.Flowseal.InstallInNextStep = true;
+            r.Flowseal.Message = "Flowseal: 2.0.0 → доступна 2.1.0";
+            r.AnyUpdate = true;
+            r.Summary = r.Flowseal.Message + "\n" + r.ZapretTray.Message + "\n" + Strings.HintUpdateInstallNextStep;
+            return r;
+        }
+    }
+
     internal sealed class Harness
     {
         public const string PinnedHosts =
@@ -241,6 +405,10 @@ namespace ZapretTray.Tests
         public FakeNetworkProvider Network = new FakeNetworkProvider();
         public FakeEngineHost Engine = new FakeEngineHost();
         public FakeDiscordController Discord = new FakeDiscordController();
+        public FakeProbeService Probe = new FakeProbeService();
+        public FakeUpdateCheckService Updates = new FakeUpdateCheckService();
+        public bool AutoRunProbe = true;
+        public int AutoProbeCount;
         public SettingsStore Settings;
         public ActiveRunStore Active;
         public HostsInspector Hosts;
@@ -279,9 +447,12 @@ namespace ZapretTray.Tests
 
         public AppController MakeController()
         {
+            // WinForms-формы, созданные в других группах тестов, могли установить WindowsFormsSynchronizationContext;
+            // в консольном harness без цикла сообщений PostToUi должен выполняться синхронно.
+            SynchronizationContext.SetSynchronizationContext(null);
             BypassMonitor monitor = new BypassMonitor(Processes, Services, Network);
             Stopper = new BypassStopper(Processes, Services, TimeSpan.FromMilliseconds(200), 5, delegate (int ms) { });
-            Controller = new AppController(Settings, Active, Engine, monitor, Stopper, Hosts, Discord, LocalAppData, null, null);
+            Controller = new AppController(Settings, Active, Engine, monitor, Stopper, Hosts, Discord, LocalAppData, null, null, Probe, Updates);
             Controller.OperationCompleted += delegate (object s, OperationOutcomeEventArgs e)
             {
                 LastOutcome = e.Outcome;
@@ -289,6 +460,11 @@ namespace ZapretTray.Tests
                 Completed.Set();
             };
             Controller.StateChanged += delegate { StateChangedCount++; };
+            Controller.AutoProbeRequested += delegate
+            {
+                AutoProbeCount++;
+                if (AutoRunProbe) Controller.TryProbe();
+            };
             Controller.Initialize();
             return Controller;
         }
@@ -299,8 +475,31 @@ namespace ZapretTray.Tests
             LastOutcome = null;
             bool ok = start();
             if (!ok) return false;
-            if (!Completed.Wait(7000)) throw new Exception("operation did not complete in 7 s");
+            if (!Completed.Wait(7000)) throw new Exception("operation did not complete in 7 s; busy=" + (Controller != null && Controller.State.IsBusy) +
+                " kind=" + (Controller != null ? Controller.State.BusyKind.ToString() : "?") + " probeCalls=" + Probe.Calls + " autoProbe=" + AutoProbeCount +
+                " engineCalls=" + Engine.Calls.Count + " completed=" + CompletedCount);
+            WaitIdle();
             return true;
+        }
+
+        /// <summary>Ждёт, пока контроллер не занят (например, фоновой проверкой после запуска).</summary>
+        public bool WaitIdle(int timeoutMs = 7000)
+        {
+            Stopwatch watch = Stopwatch.StartNew();
+            while (watch.ElapsedMilliseconds < timeoutMs)
+            {
+                if (Controller == null || !Controller.State.IsBusy) return true;
+                Thread.Sleep(4);
+            }
+            return Controller == null || !Controller.State.IsBusy;
+        }
+
+        /// <summary>Запускает проверку по кнопке (без OperationCompleted) и ждёт её завершения.</summary>
+        public bool RunProbe()
+        {
+            bool ok = Controller.TryProbe();
+            if (ok) WaitIdle();
+            return ok;
         }
     }
 
@@ -346,6 +545,11 @@ namespace ZapretTray.Tests
                 RunGroup("controller", TestController);
                 RunGroup("icons", TestIcons);
                 RunGroup("logs", TestLogs);
+                RunGroup("probe", TestProbe);
+                RunGroup("updates", TestUpdates);
+                RunGroup("verdict", TestVerdict);
+                RunGroup("autoselect", TestAutoSelect);
+                RunGroup("ui-smoke", TestUiSmoke);
                 RunGroup("guard", TestGuard);
             }
             catch (Exception ex)
@@ -416,6 +620,12 @@ namespace ZapretTray.Tests
         private static void EqInt(string name, int expected, int actual)
         {
             Check(name, expected == actual, "expected=" + expected + " actual=" + actual);
+        }
+
+        /// <summary>Сравнение значений нестроковых типов (enum, long, DateTime и т.п.).</summary>
+        private static void Eq<T>(string name, T expected, T actual)
+        {
+            Check(name, EqualityComparer<T>.Default.Equals(expected, actual), "expected=[" + expected + "] actual=[" + actual + "]");
         }
 
         private static void Skip(string name, string reason)

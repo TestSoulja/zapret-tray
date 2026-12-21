@@ -1,255 +1,476 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Linq;
 using System.Windows.Forms;
 using ZapretTray.Core;
 
 namespace ZapretTray.UI
 {
     /// <summary>
-    /// Окно статуса. Только отображает AppState и поднимает события действий;
-    /// бизнес-логики и подтверждений здесь нет.
-    /// Секции «Проверки» и «Обновления и запуск» уже встроены в каркас (скрыты до шагов 2–3).
+    /// Окно статуса в стиле 0.2.0: верхний баннер вердикта, карточка «Что проверено»,
+    /// подробности, обновления и действия. Только отображает AppState (вердикт считает Core)
+    /// и поднимает события действий; бизнес-логики и подтверждений здесь нет.
     /// </summary>
     public sealed class StatusForm : Form
     {
-        private readonly Label _titleLabel;
-        private readonly Label _descriptionLabel;
-        private readonly Label _hintLabel;
-        private readonly Label _processesValue;
-        private readonly Label _controlValue;
-        private readonly Label _activeConfigValue;
-        private readonly ComboBox _configCombo;
-        private readonly Label _vpnValue;
-        private readonly Label _serviceValue;
-        private readonly Label _hostsValue;
-        private readonly Label _lastRunValue;
-        private readonly Label _operationLabel;
-        private readonly Label _operationValue;
-        private readonly Label _lastLineLabel;
-        private readonly Label _lastLineValue;
-        private readonly Button _startButton;
-        private readonly Button _stopButton;
-        private readonly Button _restartDiscordButton;
-        private readonly Button _removePinsButton;
-        private readonly Button _chooseFolderButton;
-        private readonly Button _openFolderButton;
-        private readonly Button _openLogButton;
-        private readonly GroupBox _checksGroup;
-        private readonly GroupBox _updatesGroup;
-        private readonly ToolTip _tips;
+        private const int BaseWidth = 780;
+        private const int BaseHeight = 860;
+        private const int BaseMinWidth = 660;
+        private const int BaseMinHeight = 560;
+        private const int FooterLogicalHeight = 56;
+
+        private sealed class CheckRowUi
+        {
+            public Label Mark;
+            public Label Title;
+            public Label Status;
+            public Label Time;
+            public Panel Separator;
+        }
+
+        private sealed class DetailRowUi
+        {
+            public Label Caption;
+            public Label Value;
+            public ComboBox Combo;
+            public bool BusyOnly;
+            public bool HasCombo;
+            public bool Shown;
+        }
+
+        private sealed class ButtonRow
+        {
+            public FlatButton[] Buttons;
+            public ButtonRow(params FlatButton[] buttons) { Buttons = buttons; }
+        }
+
+        private readonly float _scale;
+        private readonly float _fontSim;
+        private readonly ToolTip _tips = new ToolTip();
+
+        private readonly Panel _scroll;
+        private readonly Panel _content;
+        private readonly Panel _footer;
+        private readonly Label _footerLabel;
+        private readonly FlatButton _closeButton;
+
+        private readonly BannerPanel _banner;
+
+        private readonly CardPanel _checksCard;
+        private readonly Label _checksHeader;
+        private readonly Label _checksTime;
+        private readonly List<CheckRowUi> _checkRows = new List<CheckRowUi>();
+
+        private readonly CardPanel _detailsCard;
+        private readonly Label _detailsHeader;
+        private readonly List<DetailRowUi> _detailRows = new List<DetailRowUi>();
+        private DetailRowUi _processesRow;
+        private DetailRowUi _controlRow;
+        private DetailRowUi _activeConfigRow;
+        private DetailRowUi _selectedConfigRow;
+        private DetailRowUi _vpnRow;
+        private DetailRowUi _serviceRow;
+        private DetailRowUi _hostsRow;
+        private DetailRowUi _lastRunRow;
+        private DetailRowUi _operationRow;
+        private DetailRowUi _lastLineRow;
+
+        private readonly CardPanel _updatesCard;
+        private readonly Label _updatesHeader;
+        private readonly Label _updatesTime;
+        private readonly Label _updatesFlowseal;
+        private readonly Label _updatesTray;
+        private readonly Label _updatesHint;
+        private readonly FlatButton _checkUpdatesButton;
+
+        private readonly CardPanel _actionsCard;
+        private readonly Label _actionsHeader;
+        private readonly FlatButton _autoSelectButton;
+        private readonly FlatButton _startButton;
+        private readonly FlatButton _stopButton;
+        private readonly FlatButton _probeButton;
+        private readonly FlatButton _restartDiscordButton;
+        private readonly FlatButton _removePinsButton;
+        private readonly FlatButton _chooseFolderButton;
+        private readonly FlatButton _openFolderButton;
+        private readonly FlatButton _openLogButton;
+
+        private readonly Font _cardTitleFont;
+        private readonly Font _bodyFont;
+        private readonly Font _bodyBoldFont;
+        private readonly Font _smallFont;
+        private readonly Font _markFont;
+        private readonly Font _bannerSmallFont;
+
         private bool _updating;
+        private bool _inLayout;
+        private bool _updatesHintShown;
+        private AppState _state;
+        private int _contentHeight;
+        private int _bannerHeight;
 
         public bool AllowClose { get; set; }
 
         public event EventHandler StartRequested;
         public event EventHandler StopRequested;
+        public event EventHandler AutoSelectRequested;
+        public event EventHandler ProbeRequested;
+        public event EventHandler CheckUpdatesRequested;
         public event EventHandler RestartDiscordRequested;
         public event EventHandler RemovePinsRequested;
         public event EventHandler ChooseFolderRequested;
         public event EventHandler OpenFolderRequested;
         public event EventHandler OpenLogRequested;
         public event EventHandler RefreshRequested;
-        public event Action<string> ConfigSelected;
+        public Action<string> ConfigSelected;
 
-        public StatusForm(Icon appIcon)
+        // --- Свойства для тестов и скринридера ---
+        public FlatButton AutoSelectButton { get { return _autoSelectButton; } }
+        public FlatButton StartButton { get { return _startButton; } }
+        public FlatButton StopButton { get { return _stopButton; } }
+        public FlatButton ProbeButton { get { return _probeButton; } }
+        public FlatButton RestartDiscordButton { get { return _restartDiscordButton; } }
+        public FlatButton RemovePinsButton { get { return _removePinsButton; } }
+        public FlatButton ChooseFolderButton { get { return _chooseFolderButton; } }
+        public FlatButton OpenFolderButton { get { return _openFolderButton; } }
+        public FlatButton OpenLogButton { get { return _openLogButton; } }
+        public FlatButton CheckUpdatesButton { get { return _checkUpdatesButton; } }
+        public FlatButton CloseButton { get { return _closeButton; } }
+        public ComboBox ConfigCombo { get { return _selectedConfigRow.Combo; } }
+        public int VisibleCheckRowCount { get { return _checkRows.Count; } }
+        public string BannerTitleText { get { return _banner.TitleText; } }
+        public string BannerDescriptionText { get { return _banner.DescriptionText; } }
+        public StatusColor BannerColor { get { return _banner.ColorKind; } }
+        public string UpdatesHintText { get { return _updatesHintShown ? _updatesHint.Text : ""; } }
+        public string UpdatesFlowsealText { get { return _updatesFlowseal.Text; } }
+        public string UpdatesTrayText { get { return _updatesTray.Text; } }
+        public int ContentHeight { get { return _contentHeight; } }
+        public int ViewportHeight { get { return _scroll.ClientSize.Height; } }
+
+        public string CheckTitleAt(int index)
         {
-            Font = SystemFonts.MessageBoxFont;
-            AutoScaleMode = AutoScaleMode.Font;
+            return index >= 0 && index < _checkRows.Count ? _checkRows[index].Title.Text : "";
+        }
+
+        public string CheckStatusAt(int index)
+        {
+            return index >= 0 && index < _checkRows.Count ? _checkRows[index].Status.Text : "";
+        }
+
+        public string CheckTimeAt(int index)
+        {
+            return index >= 0 && index < _checkRows.Count ? _checkRows[index].Time.Text : "";
+        }
+
+        public string CheckMarkAt(int index)
+        {
+            return index >= 0 && index < _checkRows.Count ? _checkRows[index].Mark.Text : "";
+        }
+
+        public string DetailValue(string id)
+        {
+            foreach (DetailRowUi row in _detailRows)
+            {
+                if (row.Value == null) continue;
+                if (row == _processesRow && id == "processes") return row.Value.Text;
+                if (row == _controlRow && id == "control") return row.Value.Text;
+                if (row == _activeConfigRow && id == "activeConfig") return row.Value.Text;
+                if (row == _vpnRow && id == "vpn") return row.Value.Text;
+                if (row == _serviceRow && id == "service") return row.Value.Text;
+                if (row == _hostsRow && id == "hosts") return row.Value.Text;
+                if (row == _lastRunRow && id == "lastRun") return row.Value.Text;
+                if (row == _operationRow && id == "operation") return row.Shown ? row.Value.Text : "";
+                if (row == _lastLineRow && id == "lastLine") return row.Shown ? row.Value.Text : "";
+            }
+            return "";
+        }
+
+        /// <summary>Скрыть окно (Esc, кнопка «Закрыть», крестик).</summary>
+        public void Dismiss()
+        {
+            Hide();
+        }
+
+        public StatusForm(Icon appIcon) : this(appIcon, 0f, 0f)
+        {
+        }
+
+        /// <summary>
+        /// scaleOverride &gt; 0 — принудительный масштаб вёрстки и шрифтов (для снимков 125/150% DPI);
+        /// 0 — реальный DPI экрана (DeviceDpi / 96).
+        /// </summary>
+        public StatusForm(Icon appIcon, float scaleOverride, float fontSimOverride)
+        {
+            _scale = scaleOverride > 0f ? scaleOverride : DetectScale();
+            _fontSim = scaleOverride > 0f ? (fontSimOverride > 0f ? fontSimOverride : scaleOverride) : 1f;
+
+            AutoScaleMode = AutoScaleMode.None;
+            Font = Theme.Font(10f * _fontSim, FontStyle.Regular);
             Text = Strings.StatusWindowTitle;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(800, 700);
-            MinimumSize = new Size(660, 520);
+            BackColor = Theme.PageBackground;
             ShowInTaskbar = true;
+            KeyPreview = true;
+            DoubleBuffered = true;
             if (appIcon != null) Icon = appIcon;
 
-            _tips = new ToolTip();
-            _tips.AutoPopDelay = 15000;
-            _tips.InitialDelay = 300;
+            _cardTitleFont = Theme.Font(11f * _fontSim, FontStyle.Bold);
+            _bodyFont = Theme.Font(10f * _fontSim, FontStyle.Regular);
+            _bodyBoldFont = Theme.Font(10f * _fontSim, FontStyle.Bold);
+            _smallFont = Theme.Font(9.5f * _fontSim, FontStyle.Regular);
+            _markFont = Theme.Font(11.5f * _fontSim, FontStyle.Bold);
+            _bannerSmallFont = Theme.Font(9.5f * _fontSim, FontStyle.Regular);
+
+            _tips.AutoPopDelay = 20000;
+            _tips.InitialDelay = 250;
             _tips.ReshowDelay = 100;
 
-            TableLayoutPanel outer = new TableLayoutPanel();
-            outer.Dock = DockStyle.Fill;
-            outer.ColumnCount = 1;
-            outer.RowCount = 2;
-            outer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            outer.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-            outer.RowStyles.Add(new RowStyle(SizeType.Absolute, 40f));
-            outer.Padding = new Padding(8, 8, 8, 6);
-            Controls.Add(outer);
+            _footer = new Panel();
+            _footer.Dock = DockStyle.Bottom;
+            _footer.BackColor = Theme.PageBackground;
+            _footer.AccessibleName = Strings.CardActionsTitle;
+            _footer.Paint += delegate (object sender, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(Theme.CardBorder, 1f))
+                    e.Graphics.DrawLine(pen, 0, 0, Math.Max(0, _footer.Width - 1), 0);
+            };
 
-            Panel scroll = new Panel();
-            scroll.Dock = DockStyle.Fill;
-            scroll.AutoScroll = true;
-            outer.Controls.Add(scroll, 0, 0);
+            _footerLabel = NewLabel("", _bannerSmallFont, Theme.TextMuted, ContentAlignment.MiddleLeft, false);
+            _footerLabel.BackColor = Theme.PageBackground;
+            _footerLabel.Text = string.Format(Strings.StatusFooterFormat, AppInfo.Version, EngineInfo.Version);
+            _footer.Controls.Add(_footerLabel);
 
-            TableLayoutPanel content = new TableLayoutPanel();
-            content.Dock = DockStyle.Top;
-            content.AutoSize = true;
-            content.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            content.ColumnCount = 1;
-            content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            content.Margin = new Padding(0);
-            content.Padding = new Padding(0, 0, 4, 0);
-            scroll.Controls.Add(content);
+            _closeButton = NewButton(Strings.ButtonClose, FlatButtonStyle.Secondary);
+            _closeButton.AccessibleName = Strings.ButtonClose;
+            _closeButton.Click += delegate { Dismiss(); };
+            _footer.Controls.Add(_closeButton);
+            _footer.Resize += delegate { LayoutFooter(); };
 
-            // --- Секция «Состояние» ---
-            TableLayoutPanel stateGrid = new TableLayoutPanel();
-            stateGrid.Dock = DockStyle.Fill;
-            stateGrid.AutoSize = true;
-            stateGrid.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            stateGrid.ColumnCount = 2;
-            stateGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            stateGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            stateGrid.Padding = new Padding(8, 4, 8, 8);
+            _scroll = new Panel();
+            _scroll.Dock = DockStyle.Fill;
+            _scroll.AutoScroll = true;
+            _scroll.BackColor = Theme.PageBackground;
+            _scroll.AccessibleName = Strings.AccessibleBackdrop;
+            _scroll.Resize += delegate { LayoutContent(); };
+            _scroll.MouseWheel += delegate { };
 
-            _titleLabel = new Label();
-            _titleLabel.AutoSize = true;
-            _titleLabel.Font = new Font(Font.FontFamily, 11f, FontStyle.Bold);
-            _titleLabel.Margin = new Padding(0, 2, 0, 2);
-            stateGrid.Controls.Add(_titleLabel, 0, 0);
-            stateGrid.SetColumnSpan(_titleLabel, 2);
+            _content = new Panel();
+            _content.BackColor = Theme.PageBackground;
 
-            _descriptionLabel = new Label();
-            _descriptionLabel.AutoSize = true;
-            _descriptionLabel.Dock = DockStyle.Fill;
-            _descriptionLabel.Margin = new Padding(0, 0, 0, 6);
-            stateGrid.Controls.Add(_descriptionLabel, 0, 1);
-            stateGrid.SetColumnSpan(_descriptionLabel, 2);
+            // ---------------- Баннер ----------------
+            _banner = new BannerPanel(_scale, _fontSim);
+            _banner.AccessibleName = Strings.AppTitle;
+            _content.Controls.Add(_banner);
 
-            _hintLabel = new Label();
-            _hintLabel.AutoSize = true;
-            _hintLabel.Dock = DockStyle.Fill;
-            _hintLabel.ForeColor = Color.FromArgb(120, 70, 0);
-            _hintLabel.Margin = new Padding(0, 0, 0, 6);
-            stateGrid.Controls.Add(_hintLabel, 0, 2);
-            stateGrid.SetColumnSpan(_hintLabel, 2);
+            // ---------------- Карточка «Что проверено» ----------------
+            _checksCard = NewCard(Strings.CardChecksTitle);
+            _checksHeader = NewCardTitle(Strings.CardChecksTitle);
+            _checksTime = NewLabel("", _smallFont, Theme.TextMuted, ContentAlignment.MiddleRight, true);
+            _checksCard.Controls.Add(_checksHeader);
+            _checksCard.Controls.Add(_checksTime);
+            for (int i = 0; i < 7; i++)
+            {
+                CheckRowUi row = new CheckRowUi();
+                row.Mark = NewLabel("", _markFont, Theme.TextMuted, ContentAlignment.MiddleLeft, false);
+                row.Title = NewLabel("", _bodyFont, Theme.TextPrimary, ContentAlignment.MiddleLeft, true);
+                row.Status = NewLabel("", _bodyFont, Theme.TextSecondary, ContentAlignment.MiddleLeft, false);
+                row.Time = NewLabel("", _smallFont, Theme.TextMuted, ContentAlignment.MiddleRight, true);
+                row.Separator = new Panel();
+                row.Separator.BackColor = Theme.Separator;
+                row.Separator.Height = 1;
+                _checksCard.Controls.Add(row.Mark);
+                _checksCard.Controls.Add(row.Title);
+                _checksCard.Controls.Add(row.Status);
+                _checksCard.Controls.Add(row.Time);
+                _checksCard.Controls.Add(row.Separator);
+                _checkRows.Add(row);
+            }
+            _content.Controls.Add(_checksCard);
 
-            int row = 3;
-            _processesValue = AddValueRow(stateGrid, Strings.LabelProcesses, ref row);
-            _controlValue = AddValueRow(stateGrid, Strings.LabelControl, ref row);
+            // ---------------- Карточка «Подробности» ----------------
+            _detailsCard = NewCard(Strings.GroupState);
+            _detailsHeader = NewCardTitle(Strings.GroupState);
+            _detailsCard.Controls.Add(_detailsHeader);
+            _processesRow = AddDetailRow(Strings.LabelProcesses, false, false);
+            _controlRow = AddDetailRow(Strings.LabelControl, false, false);
+            _activeConfigRow = AddDetailRow(Strings.LabelActiveConfig, false, false);
+            _selectedConfigRow = AddDetailRow(Strings.LabelSelectedConfig, false, true);
+            _vpnRow = AddDetailRow(Strings.LabelVpn, false, false);
+            _serviceRow = AddDetailRow(Strings.LabelService, false, false);
+            _hostsRow = AddDetailRow(Strings.LabelHosts, false, false);
+            _lastRunRow = AddDetailRow(Strings.LabelLastRun, false, false);
+            _operationRow = AddDetailRow(Strings.LabelOperation, true, false);
+            _lastLineRow = AddDetailRow(Strings.LabelLastLine, true, false);
+            _content.Controls.Add(_detailsCard);
 
-            _activeConfigValue = AddValueRow(stateGrid, Strings.LabelActiveConfig, ref row);
-            _configCombo = new ComboBox();
-            _configCombo.DropDownStyle = ComboBoxStyle.DropDownList;
-            _configCombo.Dock = DockStyle.Fill;
-            _configCombo.Margin = new Padding(0, 1, 0, 1);
-            _configCombo.SelectedIndexChanged += delegate
+            // ---------------- Карточка «Обновления» ----------------
+            _updatesCard = NewCard(Strings.CardUpdatesTitle);
+            _updatesHeader = NewCardTitle(Strings.CardUpdatesTitle);
+            _updatesTime = NewLabel("", _smallFont, Theme.TextMuted, ContentAlignment.MiddleRight, true);
+            _updatesFlowseal = NewLabel("", _bodyFont, Theme.TextPrimary, ContentAlignment.TopLeft, false);
+            _updatesTray = NewLabel("", _bodyFont, Theme.TextPrimary, ContentAlignment.TopLeft, false);
+            _updatesHint = NewLabel(Strings.HintUpdateInstallNextStep, _bodyBoldFont, Theme.NoticeAmberText, ContentAlignment.MiddleLeft, false);
+            _updatesHint.Visible = false;
+            _checkUpdatesButton = NewButton(Strings.ButtonCheckUpdates, FlatButtonStyle.Secondary);
+            _checkUpdatesButton.AccessibleName = Strings.ButtonCheckUpdates;
+            _checkUpdatesButton.Click += delegate { Raise(CheckUpdatesRequested); };
+            _updatesCard.Controls.Add(_updatesHeader);
+            _updatesCard.Controls.Add(_updatesTime);
+            _updatesCard.Controls.Add(_updatesFlowseal);
+            _updatesCard.Controls.Add(_updatesTray);
+            _updatesCard.Controls.Add(_updatesHint);
+            _updatesCard.Controls.Add(_checkUpdatesButton);
+            _content.Controls.Add(_updatesCard);
+
+            // ---------------- Карточка «Действия» ----------------
+            _actionsCard = NewCard(Strings.CardActionsTitle);
+            _actionsHeader = NewCardTitle(Strings.CardActionsTitle);
+
+            _autoSelectButton = NewButton(Strings.ButtonAutoSelect, FlatButtonStyle.Primary);
+            _autoSelectButton.Click += delegate { Raise(AutoSelectRequested); };
+            _startButton = NewButton(Strings.ButtonStart, FlatButtonStyle.Accent);
+            _startButton.Click += delegate { Raise(StartRequested); };
+            _stopButton = NewButton(Strings.ButtonStop, FlatButtonStyle.Danger);
+            _stopButton.Click += delegate { Raise(StopRequested); };
+            _probeButton = NewButton(Strings.ButtonProbe, FlatButtonStyle.Secondary);
+            _probeButton.Click += delegate { Raise(ProbeRequested); };
+            _restartDiscordButton = NewButton(Strings.ButtonRestartDiscord, FlatButtonStyle.Secondary);
+            _restartDiscordButton.Click += delegate { Raise(RestartDiscordRequested); };
+            _removePinsButton = NewButton(Strings.ButtonRemovePins, FlatButtonStyle.Secondary);
+            _removePinsButton.Click += delegate { Raise(RemovePinsRequested); };
+            _chooseFolderButton = NewButton(Strings.ButtonChooseFolder, FlatButtonStyle.Secondary);
+            _chooseFolderButton.Click += delegate { Raise(ChooseFolderRequested); };
+            _openFolderButton = NewButton(Strings.ButtonOpenFolder, FlatButtonStyle.Secondary);
+            _openFolderButton.Click += delegate { Raise(OpenFolderRequested); };
+            _openLogButton = NewButton(Strings.ButtonOpenLog, FlatButtonStyle.Secondary);
+            _openLogButton.Click += delegate { Raise(OpenLogRequested); };
+
+            _actionsCard.Controls.Add(_actionsHeader);
+            FlatButton[] allButtons = new FlatButton[]
+            {
+                _autoSelectButton, _startButton, _stopButton, _probeButton,
+                _restartDiscordButton, _removePinsButton, _chooseFolderButton,
+                _openFolderButton, _openLogButton
+            };
+            foreach (FlatButton b in allButtons) _actionsCard.Controls.Add(b);
+            _content.Controls.Add(_actionsCard);
+
+            _scroll.Controls.Add(_content);
+
+            // Порядок добавления: Fill-панель первой, нижняя панель — последней.
+            Controls.Add(_scroll);
+            Controls.Add(_footer);
+            _footer.BringToFront();
+
+            // Размеры окна зависят от DPI (масштаб уже известен).
+            _footer.Height = Px(FooterLogicalHeight);
+            ClientSize = new Size(Px(BaseWidth), Px(BaseHeight) + Px(FooterLogicalHeight));
+            int borderW = Math.Max(0, Width - ClientSize.Width);
+            int borderH = Math.Max(0, Height - ClientSize.Height);
+            MinimumSize = new Size(Px(BaseMinWidth) + borderW, Px(BaseMinHeight) + Px(FooterLogicalHeight) + borderH);
+
+            // ---------------- Tab-порядок ----------------
+            _selectedConfigRow.Combo.TabIndex = 0;
+            _autoSelectButton.TabIndex = 1;
+            _startButton.TabIndex = 2;
+            _stopButton.TabIndex = 3;
+            _probeButton.TabIndex = 4;
+            _restartDiscordButton.TabIndex = 5;
+            _removePinsButton.TabIndex = 6;
+            _chooseFolderButton.TabIndex = 7;
+            _openFolderButton.TabIndex = 8;
+            _openLogButton.TabIndex = 9;
+            _checkUpdatesButton.TabIndex = 10;
+            _closeButton.TabIndex = 11;
+
+            _selectedConfigRow.Combo.SelectedIndexChanged += delegate
             {
                 if (_updating) return;
-                string name = _configCombo.SelectedItem as string;
+                string name = _selectedConfigRow.Combo.SelectedItem as string;
                 if (name != null && ConfigSelected != null) ConfigSelected(name);
             };
-            AddRow(stateGrid, Strings.LabelSelectedConfig, _configCombo, ref row);
 
-            _vpnValue = AddValueRow(stateGrid, Strings.LabelVpn, ref row);
-            _serviceValue = AddValueRow(stateGrid, Strings.LabelService, ref row);
-            _hostsValue = AddValueRow(stateGrid, Strings.LabelHosts, ref row);
-            _lastRunValue = AddValueRow(stateGrid, Strings.LabelLastRun, ref row);
-
-            _operationLabel = AddCaptionAndValueRow(stateGrid, Strings.LabelOperation, ref row, out _operationValue);
-            _lastLineLabel = AddCaptionAndValueRow(stateGrid, Strings.LabelLastLine, ref row, out _lastLineValue);
-            _operationLabel.Visible = false;
-            _operationValue.Visible = false;
-            _lastLineLabel.Visible = false;
-            _lastLineValue.Visible = false;
-
-            content.Controls.Add(MakeGroup(Strings.GroupState, stateGrid));
-
-            // --- Секции шагов 2–3: каркас уже на месте, на шаге 1 скрыты ---
-            _checksGroup = MakeGroup(Strings.GroupChecks, MakePlaceholder(Strings.GroupChecksPlaceholder));
-            _checksGroup.Visible = false;
-            content.Controls.Add(_checksGroup);
-
-            _updatesGroup = MakeGroup(Strings.GroupUpdatesAndStartup, MakePlaceholder(Strings.GroupUpdatesPlaceholder));
-            _updatesGroup.Visible = false;
-            content.Controls.Add(_updatesGroup);
-
-            // --- Секция «Действия» ---
-            // Два не переносящихся ряда кнопок: перенос внутри AutoSize-панели
-            // Windows Forms считает высоту по одной строке и обрезает второй ряд.
-            TableLayoutPanel actions = new TableLayoutPanel();
-            actions.Dock = DockStyle.Fill;
-            actions.AutoSize = true;
-            actions.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            actions.ColumnCount = 1;
-            actions.RowCount = 2;
-            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            actions.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            actions.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            actions.Margin = new Padding(0);
-            actions.Padding = new Padding(0);
-
-            FlowLayoutPanel actionRow1 = MakeActionRow(6, 0);
-            FlowLayoutPanel actionRow2 = MakeActionRow(0, 8);
-
-            _startButton = MakeButton(Strings.ButtonStart, 120);
-            _startButton.Click += delegate { Raise(StartRequested); };
-            actionRow1.Controls.Add(_startButton);
-
-            _stopButton = MakeButton(Strings.ButtonStop, 120);
-            _stopButton.Click += delegate { Raise(StopRequested); };
-            actionRow1.Controls.Add(_stopButton);
-
-            _restartDiscordButton = MakeButton(Strings.ButtonRestartDiscord, 170);
-            _restartDiscordButton.Click += delegate { Raise(RestartDiscordRequested); };
-            actionRow1.Controls.Add(_restartDiscordButton);
-
-            _removePinsButton = MakeButton(Strings.ButtonRemovePins, 170);
-            _removePinsButton.Click += delegate { Raise(RemovePinsRequested); };
-            actionRow1.Controls.Add(_removePinsButton);
-
-            _chooseFolderButton = MakeButton(Strings.ButtonChooseFolder, 140);
-            _chooseFolderButton.Click += delegate { Raise(ChooseFolderRequested); };
-            actionRow2.Controls.Add(_chooseFolderButton);
-
-            _openFolderButton = MakeButton(Strings.ButtonOpenFolder, 130);
-            _openFolderButton.Click += delegate { Raise(OpenFolderRequested); };
-            actionRow2.Controls.Add(_openFolderButton);
-
-            _openLogButton = MakeButton(Strings.ButtonOpenLog, 120);
-            _openLogButton.Click += delegate { Raise(OpenLogRequested); };
-            actionRow2.Controls.Add(_openLogButton);
-
-            actions.Controls.Add(actionRow1, 0, 0);
-            actions.Controls.Add(actionRow2, 0, 1);
-            content.Controls.Add(MakeGroup(Strings.GroupActions, actions));
-
-            // --- Нижняя панель ---
-            FlowLayoutPanel bottom = new FlowLayoutPanel();
-            bottom.FlowDirection = FlowDirection.RightToLeft;
-            bottom.Dock = DockStyle.Fill;
-            bottom.AutoSize = false;
-            bottom.WrapContents = false;
-            bottom.Padding = new Padding(0, 4, 0, 0);
-            bottom.Margin = new Padding(0);
-            Button close = new Button();
-            close.Text = Strings.ButtonClose;
-            close.AutoSize = true;
-            close.MinimumSize = new Size(100, 28);
-            close.Click += delegate { Hide(); };
-            bottom.Controls.Add(close);
-            outer.Controls.Add(bottom, 0, 1);
-            CancelButton = close;
-
-            KeyPreview = true;
             KeyDown += delegate (object sender, KeyEventArgs e)
             {
-                if (e.KeyCode == Keys.Escape) { Hide(); e.Handled = true; }
+                if (e.KeyCode == Keys.Escape)
+                {
+                    Dismiss();
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    return;
+                }
+                if (e.KeyCode != Keys.Enter) return;
+                Control focused = FindFocusedControl(this);
+                if (focused is ComboBox) return;
+                Button focusedButton = focused as Button;
+                if (focusedButton != null)
+                {
+                    if (focusedButton.Enabled) focusedButton.PerformClick();
+                }
+                else if (_probeButton.Enabled)
+                {
+                    Raise(ProbeRequested);
+                }
+                else if (_closeButton.Enabled)
+                {
+                    Dismiss();
+                }
+                e.Handled = true;
+                e.SuppressKeyPress = true;
             };
             FormClosing += delegate (object sender, FormClosingEventArgs e)
             {
                 if (!AllowClose && e.CloseReason == CloseReason.UserClosing)
                 {
                     e.Cancel = true;
-                    Hide();
+                    Dismiss();
                 }
             };
             VisibleChanged += delegate
             {
                 if (Visible && RefreshRequested != null) RefreshRequested(this, EventArgs.Empty);
+                if (Visible) { PerformLayout(); LayoutContent(); }
             };
+            Shown += delegate { LayoutContent(); };
+        }
+
+        private static Control FindFocusedControl(Control root)
+        {
+            foreach (Control child in root.Controls)
+            {
+                if (child.Focused) return child;
+                Control nested = FindFocusedControl(child);
+                if (nested != null) return nested;
+            }
+            return null;
+        }
+
+        private float DetectScale()
+        {
+            try
+            {
+                using (Graphics g = CreateGraphics())
+                {
+                    float s = g.DpiY / 96f;
+                    if (s < 1f) s = 1f;
+                    if (s > 3f) s = 3f;
+                    return s;
+                }
+            }
+            catch (Exception)
+            {
+                return 1f;
+            }
+        }
+
+        private int Px(int logical)
+        {
+            return (int)Math.Round(logical * _scale);
+        }
+
+        private float PxF(float logical)
+        {
+            return logical * _scale;
         }
 
         private void Raise(EventHandler handler)
@@ -257,210 +478,428 @@ namespace ZapretTray.UI
             if (handler != null) handler(this, EventArgs.Empty);
         }
 
-        private static Button MakeButton(string text, int minWidth)
+        private CardPanel NewCard(string accessibleName)
         {
-            Button button = new Button();
-            button.Text = text;
-            button.AutoSize = true;
-            button.MinimumSize = new Size(minWidth, 30);
-            button.Margin = new Padding(0, 0, 6, 6);
-            button.UseVisualStyleBackColor = true;
-            return button;
+            CardPanel card = new CardPanel();
+            card.UiScale = _scale;
+            card.LogicalRadius = 14;
+            card.AccessibleName = accessibleName;
+            return card;
         }
 
-        private static FlowLayoutPanel MakeActionRow(int topPadding, int bottomPadding)
+        private FlatButton NewButton(string text, FlatButtonStyle style)
         {
-            FlowLayoutPanel row = new FlowLayoutPanel();
-            row.Dock = DockStyle.Fill;
-            row.AutoSize = true;
-            row.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            row.WrapContents = false;
-            row.Margin = new Padding(0);
-            row.Padding = new Padding(8, topPadding, 8, bottomPadding);
+            FlatButton b = new FlatButton();
+            b.StyleKind = style;
+            b.Text = text;
+            b.Font = Theme.Font(10f * _fontSim, FontStyle.Bold);
+            b.AccessibleName = text;
+            return b;
+        }
+
+        private Label NewLabel(string text, Font font, Color fore, ContentAlignment align, bool autoEllipsis)
+        {
+            Label l = new Label();
+            l.UseMnemonic = false;
+            l.AutoSize = false;
+            l.Text = text ?? "";
+            l.Font = font;
+            l.ForeColor = fore;
+            l.TextAlign = align;
+            l.AutoEllipsis = autoEllipsis;
+            l.Margin = new Padding(0);
+            l.Padding = new Padding(0);
+            l.BackColor = Theme.CardBackground;
+            return l;
+        }
+
+        private Label NewCardTitle(string text)
+        {
+            return NewLabel(text, _cardTitleFont, Theme.TextPrimary, ContentAlignment.MiddleLeft, true);
+        }
+
+        private DetailRowUi AddDetailRow(string caption, bool busyOnly, bool hasCombo)
+        {
+            DetailRowUi row = new DetailRowUi();
+            row.BusyOnly = busyOnly;
+            row.HasCombo = hasCombo;
+            row.Caption = NewLabel(caption, _bodyFont, Theme.TextMuted, ContentAlignment.TopLeft, false);
+            row.Caption.BackColor = Theme.CardBackground;
+            row.Value = NewLabel("", _bodyFont, Theme.TextPrimary, ContentAlignment.TopLeft, false);
+            _detailsCard.Controls.Add(row.Caption);
+            _detailsCard.Controls.Add(row.Value);
+            if (hasCombo)
+            {
+                ComboBox combo = new ComboBox();
+                combo.DropDownStyle = ComboBoxStyle.DropDownList;
+                combo.FlatStyle = FlatStyle.Flat;
+                combo.Font = _bodyFont;
+                combo.BackColor = Theme.CardBackground;
+                combo.ForeColor = Theme.TextPrimary;
+                combo.IntegralHeight = false;
+                combo.AccessibleName = Strings.AccessibleConfigCombo;
+                row.Value.Visible = false;
+                row.Combo = combo;
+                _detailsCard.Controls.Add(combo);
+            }
+            _detailRows.Add(row);
             return row;
         }
 
-        private static GroupBox MakeGroup(string title, Control content)
+        private void LayoutFooter()
         {
-            GroupBox group = new GroupBox();
-            group.Text = title;
-            group.Dock = DockStyle.Top;
-            group.AutoSize = true;
-            group.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            group.Margin = new Padding(0, 0, 0, 8);
-            group.Padding = new Padding(6, 4, 6, 6);
-            content.Dock = DockStyle.Fill;
-            group.Controls.Add(content);
-            return group;
+            int pad = Px(20);
+            int btnW = Math.Max(Px(104), ButtonWidth(_closeButton));
+            int btnH = Px(36);
+            int h = _footer.ClientSize.Height;
+            _closeButton.SetBounds(Math.Max(0, _footer.ClientSize.Width - pad - btnW), (h - btnH) / 2, btnW, btnH);
+            int labelW = Math.Max(0, _footer.ClientSize.Width - pad * 3 - btnW);
+            _footerLabel.SetBounds(pad, (h - Px(24)) / 2, labelW, Px(24));
         }
 
-        private static Label MakePlaceholder(string text)
+        private int ButtonWidth(FlatButton b)
         {
-            Label label = new Label();
-            label.Text = text;
-            label.AutoSize = true;
-            label.ForeColor = SystemColors.GrayText;
-            label.Padding = new Padding(8, 6, 8, 8);
-            return label;
+            Size text = TextRenderer.MeasureText(b.Text ?? "", b.Font, new Size(int.MaxValue, Px(40)),
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            return Math.Max(Px(92), text.Width + Px(34));
         }
 
-        private static Label AddValueRow(TableLayoutPanel grid, string caption, ref int row)
+        private int MeasureTextHeight(string text, Font font, int width)
         {
-            Label value;
-            return AddValueRow(grid, caption, ref row, out value);
+            string value = string.IsNullOrEmpty(text) ? " " : text;
+            Size size = TextRenderer.MeasureText(value, font, new Size(Math.Max(1, width), 0),
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+            return size.Height;
         }
 
-        private static Label AddValueRow(TableLayoutPanel grid, string caption, ref int row, out Label value)
+        private int LayoutButtonRows(int x0, int y0, int width, params ButtonRow[] rows)
         {
-            value = new Label();
-            value.AutoSize = true;
-            value.Dock = DockStyle.Fill;
-            value.Margin = new Padding(0, 1, 0, 1);
-            AddRow(grid, caption, value, ref row);
-            return value;
+            int gapX = Px(8);
+            int gapY = Px(10);
+            int btnH = Px(38);
+            int y = y0;
+            foreach (ButtonRow row in rows)
+            {
+                int x = x0;
+                int rowH = 0;
+                foreach (FlatButton b in row.Buttons)
+                {
+                    int w = ButtonWidth(b);
+                    if (x > x0 && x + w > x0 + width)
+                    {
+                        x = x0;
+                        y += Math.Max(rowH, btnH) + gapY;
+                        rowH = 0;
+                    }
+                    b.SetBounds(x, y, w, btnH);
+                    x += w + gapX;
+                    rowH = Math.Max(rowH, btnH);
+                }
+                y += Math.Max(rowH, btnH) + gapY;
+            }
+            return Math.Max(0, y - gapY - y0);
         }
 
-        /// <summary>Строка «подпись + значение»; возвращает подпись, чтобы её можно было скрыть вместе со значением.</summary>
-        private static Label AddCaptionAndValueRow(TableLayoutPanel grid, string caption, ref int row, out Label value)
+        private void LayoutContent()
         {
-            value = new Label();
-            value.AutoSize = true;
-            value.Dock = DockStyle.Fill;
-            value.Margin = new Padding(0, 1, 0, 1);
-            Label captionLabel;
-            AddRow(grid, caption, value, ref row, out captionLabel);
-            return captionLabel;
+            if (_inLayout) return;
+            _inLayout = true;
+            try
+            {
+                int formW = _scroll.ClientSize.Width;
+                if (formW < Px(320)) formW = Px(BaseWidth);
+                int pad = Px(20);
+                int gap = Px(12);
+                int cardPad = Px(20);
+                int headerH = Px(26);
+                int innerLeftPad = cardPad;
+                int innerW = Math.Max(Px(200), formW - 2 * pad - 2 * cardPad);
+                int cardX = pad;
+                int cardW = formW - 2 * pad;
+                int y = pad;
+
+                // ---------- Баннер ----------
+                _bannerHeight = _banner.MeasureHeight(cardW);
+                _banner.SetBounds(cardX, y, cardW, _bannerHeight);
+                y += _bannerHeight + gap;
+
+                // ---------- «Что проверено» ----------
+                int markW = Px(26);
+                int titleW = Px(172);
+                int timeW = Px(158);
+                int colGap = Px(8);
+                int statusW = Math.Max(Px(80), innerW - markW - titleW - timeW - colGap * 2);
+                int rowBase = Px(32);
+                int rowPad = Px(8);
+                int rowHeights = 0;
+                for (int i = 0; i < _checkRows.Count; i++)
+                {
+                    int statusH = MeasureTextHeight(_checkRows[i].Status.Text, _bodyFont, statusW);
+                    int titleH = MeasureTextHeight(_checkRows[i].Title.Text, _bodyFont, titleW);
+                    int rowH = Math.Max(rowBase, Math.Max(statusH, titleH) + rowPad);
+                    rowHeights += rowH;
+                }
+                int checksH = cardPad + headerH + Px(6) + rowHeights + cardPad - Px(4);
+                _checksCard.SetBounds(cardX, y, cardW, checksH);
+                _checksHeader.SetBounds(innerLeftPad, cardPad, Math.Max(0, innerW - timeW - colGap), headerH);
+                _checksTime.SetBounds(innerLeftPad + innerW - timeW, cardPad + Px(2), timeW, headerH - Px(2));
+                int ry = cardPad + headerH + Px(6);
+                for (int i = 0; i < _checkRows.Count; i++)
+                {
+                    CheckRowUi row = _checkRows[i];
+                    int statusH = MeasureTextHeight(row.Status.Text, _bodyFont, statusW);
+                    int titleH = MeasureTextHeight(row.Title.Text, _bodyFont, titleW);
+                    int rowH = Math.Max(rowBase, Math.Max(statusH, titleH) + rowPad);
+                    int xMark = innerLeftPad;
+                    int xTitle = xMark + markW;
+                    int xStatus = xTitle + titleW + colGap;
+                    int xTime = innerLeftPad + innerW - timeW;
+                    row.Mark.SetBounds(xMark, ry, markW, rowH);
+                    row.Title.SetBounds(xTitle, ry, titleW, rowH);
+                    row.Status.SetBounds(xStatus, ry, statusW, rowH);
+                    row.Time.SetBounds(xTime, ry, timeW, rowH);
+                    row.Separator.Visible = i < _checkRows.Count - 1;
+                    row.Separator.SetBounds(innerLeftPad, ry + rowH - 1, innerW, 1);
+                    row.Mark.AccessibleName = row.Title.Text + ": " + row.Mark.Text + " " + row.Status.Text;
+                    ry += rowH;
+                }
+                y += checksH + gap;
+
+                // ---------- «Подробности» ----------
+                int captionW = Px(208);
+                int valueX = innerLeftPad + captionW + Px(8);
+                int valueW = Math.Max(Px(120), innerW - captionW - Px(8));
+                int detailTop = cardPad + headerH + Px(4);
+                int detailRowsH = 0;
+                int rowGap = Px(6);
+                for (int i = 0; i < _detailRows.Count; i++)
+                {
+                    DetailRowUi row = _detailRows[i];
+                    bool visible = !row.BusyOnly || (_state != null && _state.IsBusy);
+                    row.Shown = visible;
+                    row.Caption.Visible = visible;
+                    row.Value.Visible = visible && !row.HasCombo;
+                    if (row.Combo != null) row.Combo.Visible = visible;
+                    if (!visible) continue;
+                    int h;
+                    if (row.HasCombo)
+                    {
+                        h = Px(34);
+                    }
+                    else
+                    {
+                        int textH = Math.Max(MeasureTextHeight(row.Value.Text, _bodyFont, valueW),
+                            MeasureTextHeight(row.Caption.Text, _bodyFont, captionW));
+                        h = Math.Max(Px(24), textH + Px(4));
+                    }
+                    row.Caption.SetBounds(innerLeftPad, detailTop + detailRowsH, captionW, h);
+                    if (row.HasCombo)
+                    {
+                        int comboW = Math.Min(Px(320), valueW);
+                        int comboH = row.Combo.PreferredHeight;
+                        row.Combo.SetBounds(valueX, detailTop + detailRowsH + Math.Max(0, (h - comboH) / 2), comboW, comboH);
+                    }
+                    else
+                    {
+                        row.Value.SetBounds(valueX, detailTop + detailRowsH, valueW, h);
+                    }
+                    detailRowsH += h + rowGap;
+                }
+                if (detailRowsH > 0) detailRowsH -= rowGap;
+                int detailsH = cardPad + headerH + Px(4) + detailRowsH + cardPad;
+                _detailsCard.SetBounds(cardX, y, cardW, detailsH);
+                _detailsHeader.SetBounds(innerLeftPad, cardPad, innerW, headerH);
+                y += detailsH + gap;
+
+                // ---------- «Обновления» ----------
+                int updTextH1 = MeasureTextHeight(_updatesFlowseal.Text, _bodyFont, innerW);
+                int updTextH2 = MeasureTextHeight(_updatesTray.Text, _bodyFont, innerW);
+                int updLineGap = Px(4);
+                int hintH = _updatesHintShown ? MeasureTextHeight(_updatesHint.Text, _bodyBoldFont, innerW) + Px(2) : 0;
+                int updBtnH = Px(38);
+                int updTop = cardPad + headerH + Px(4);
+                int updatesH = updTop + updTextH1 + updLineGap + updTextH2 + Px(8) + (hintH > 0 ? hintH + Px(6) : 0) + updBtnH + cardPad;
+                _updatesCard.SetBounds(cardX, y, cardW, updatesH);
+                _updatesHeader.SetBounds(innerLeftPad, cardPad, Math.Max(0, innerW - timeW - colGap), headerH);
+                _updatesTime.SetBounds(innerLeftPad + innerW - timeW, cardPad + Px(2), timeW, headerH - Px(2));
+                int uy = updTop;
+                _updatesFlowseal.SetBounds(innerLeftPad, uy, innerW, updTextH1);
+                uy += updTextH1 + updLineGap;
+                _updatesTray.SetBounds(innerLeftPad, uy, innerW, updTextH2);
+                uy += updTextH2 + Px(8);
+                if (_updatesHintShown)
+                {
+                    _updatesHint.SetBounds(innerLeftPad, uy, innerW, hintH);
+                    uy += hintH + Px(6);
+                }
+                int updBtnW = Math.Max(Px(170), ButtonWidth(_checkUpdatesButton));
+                _checkUpdatesButton.SetBounds(innerLeftPad, uy, updBtnW, updBtnH);
+                y += updatesH + gap;
+
+                // ---------- «Действия» ----------
+                int actionsPadTop = cardPad + headerH + Px(4);
+                _actionsHeader.SetBounds(innerLeftPad, cardPad, innerW, headerH);
+                ButtonRow[] rows = new ButtonRow[]
+                {
+                    new ButtonRow(_autoSelectButton, _startButton, _stopButton, _probeButton),
+                    new ButtonRow(_restartDiscordButton, _removePinsButton, _chooseFolderButton),
+                    new ButtonRow(_openFolderButton, _openLogButton)
+                };
+                int buttonsH = LayoutButtonRows(innerLeftPad, actionsPadTop, innerW, rows);
+                int actionsH = actionsPadTop + buttonsH + cardPad;
+                _actionsCard.SetBounds(cardX, y, cardW, actionsH);
+                // Кнопки — дочерние элементы карточки, поэтому их координаты относительно неё.
+                y += actionsH + pad;
+
+                _contentHeight = y;
+                _content.SetBounds(0, 0, formW, y);
+                int minH = _scroll.ClientSize.Height;
+                _scroll.AutoScrollMinSize = new Size(0, Math.Max(0, y));
+                _content.Invalidate(true);
+            }
+            finally
+            {
+                _inLayout = false;
+            }
         }
 
-        private static void AddRow(TableLayoutPanel grid, string caption, Control value, ref int row)
+        private void SetButton(FlatButton button, bool enabled, string hint)
         {
-            Label ignored;
-            AddRow(grid, caption, value, ref row, out ignored);
-        }
-
-        private static void AddRow(TableLayoutPanel grid, string caption, Control value, ref int row, out Label label)
-        {
-            label = new Label();
-            label.Text = caption;
-            label.AutoSize = true;
-            label.Anchor = AnchorStyles.Left | AnchorStyles.Top;
-            label.ForeColor = SystemColors.GrayText;
-            label.Margin = new Padding(0, 1, 10, 1);
-            grid.Controls.Add(label, 0, row);
-            grid.Controls.Add(value, 1, row);
-            row++;
-        }
-
-        private static void SetText(Label label, string text)
-        {
-            label.Text = text ?? "";
+            button.Enabled = enabled;
+            button.Hint = hint ?? "";
+            _tips.SetToolTip(button, button.Hint);
         }
 
         public void Bind(AppState s)
         {
             if (s == null) return;
+            _state = s;
             _updating = true;
             try
             {
-                SetText(_titleLabel, s.StatusTitle);
-                SetText(_descriptionLabel, s.StatusDescription);
-                SetText(_hintLabel, BuildHint(s));
+                StatusVerdict v = s.Verdict ?? new StatusVerdict();
 
+                // ---------- Баннер ----------
+                _banner.SetContent(v.Color, v.IconKind, v.Title, v.Description);
+                _banner.AccessibleName = string.IsNullOrEmpty(v.Title) ? Strings.AppTitle : (v.Title + ". " + (v.Description ?? ""));
+
+                // ---------- «Что проверено» ----------
+                List<CheckRow> checks = v.Checks ?? new List<CheckRow>();
+                for (int i = 0; i < _checkRows.Count; i++)
+                {
+                    CheckRowUi ui = _checkRows[i];
+                    if (i < checks.Count)
+                    {
+                        CheckRow c = checks[i];
+                        ui.Mark.Text = c.MarkText;
+                        ui.Mark.ForeColor = Theme.MarkColor(c.Mark);
+                        ui.Title.Text = c.Title ?? "";
+                        ui.Status.Text = c.Status ?? "";
+                        ui.Time.Text = c.Time ?? "";
+                        _tips.SetToolTip(ui.Status, ui.Status.Text);
+                        _tips.SetToolTip(ui.Title, ui.Title.Text);
+                    }
+                    else
+                    {
+                        ui.Mark.Text = Strings.MarkNone;
+                        ui.Mark.ForeColor = Theme.MarkNone;
+                        ui.Title.Text = "";
+                        ui.Status.Text = "";
+                        ui.Time.Text = "";
+                    }
+                }
+                DateTime evaluated = s.EvaluatedAtLocal == default(DateTime) ? DateTime.Now : s.EvaluatedAtLocal;
+                _checksTime.Text = string.Format(Strings.CheckTimeCheckedFormat, evaluated);
+
+                // ---------- «Подробности» ----------
                 if (s.Processes == null || s.Processes.Count == 0)
                 {
-                    SetText(_processesValue, Strings.ValueNotRunning);
+                    _processesRow.Value.Text = Strings.ValueNotRunning;
                 }
                 else
                 {
                     List<string> lines = new List<string>();
                     foreach (BypassProcessInfo p in s.Processes)
-                    {
                         lines.Add(string.Format(Strings.ValueProcessFormat, p.Name, p.Pid, p.StartTimeUtc.ToLocalTime()));
-                    }
-                    SetText(_processesValue, string.Join("\n", lines.ToArray()));
+                    _processesRow.Value.Text = string.Join("\n", lines.ToArray());
                 }
 
                 switch (s.BypassKind)
                 {
                     case BypassKind.NotRunning:
-                        SetText(_controlValue, Strings.ValueNotRunning);
+                        _controlRow.Value.Text = Strings.ValueNotRunning;
                         break;
                     case BypassKind.RunningManual:
-                        SetText(_controlValue, Strings.ValueManual);
+                        _controlRow.Value.Text = Strings.ValueManual;
                         break;
                     case BypassKind.ServiceManaged:
-                        SetText(_controlValue, string.Format(Strings.ValueServiceFormat,
-                            string.IsNullOrEmpty(s.RunningServiceName) ? "zapret" : s.RunningServiceName));
+                        _controlRow.Value.Text = string.Format(Strings.ValueServiceFormat,
+                            string.IsNullOrEmpty(s.RunningServiceName) ? "zapret" : s.RunningServiceName);
                         break;
                     default:
                         if (s.AnyServiceOwned)
-                            SetText(_controlValue, string.Format(Strings.ValueConflictWithServiceFormat,
-                                string.IsNullOrEmpty(s.RunningServiceName) ? "zapret" : s.RunningServiceName));
+                            _controlRow.Value.Text = string.Format(Strings.ValueConflictWithServiceFormat,
+                                string.IsNullOrEmpty(s.RunningServiceName) ? "zapret" : s.RunningServiceName);
                         else
-                            SetText(_controlValue, Strings.ValueConflict);
+                            _controlRow.Value.Text = Strings.ValueConflict;
                         break;
                 }
 
                 bool hasProcesses = s.Processes != null && s.Processes.Count > 0;
                 if (!hasProcesses)
-                    SetText(_activeConfigValue, Strings.ValueNone);
+                    _activeConfigRow.Value.Text = Strings.ValueNone;
                 else if (s.ConfigKnown)
-                    SetText(_activeConfigValue, string.Format(Strings.ValueConfigManualFormat, s.ClaimedConfig));
+                    _activeConfigRow.Value.Text = string.Format(Strings.ValueConfigManualFormat, s.ClaimedConfig);
                 else if (s.BypassKind == BypassKind.Conflict || s.BypassKind == BypassKind.ServiceManaged || s.AnyServiceOwned)
-                    SetText(_activeConfigValue, Strings.ValueConfigUndefined);
+                    _activeConfigRow.Value.Text = Strings.ValueConfigUndefined;
                 else
-                    SetText(_activeConfigValue, Strings.ValueExternalUnknown);
+                    _activeConfigRow.Value.Text = Strings.ValueExternalUnknown;
 
-                _configCombo.Items.Clear();
+                ComboBox combo = _selectedConfigRow.Combo;
+                combo.Items.Clear();
                 if (s.Configs != null)
                 {
-                    foreach (string config in s.Configs) _configCombo.Items.Add(config);
+                    foreach (string config in s.Configs) combo.Items.Add(config);
                 }
-                if (!string.IsNullOrEmpty(s.SelectedConfig) && _configCombo.Items.Contains(s.SelectedConfig))
-                    _configCombo.SelectedItem = s.SelectedConfig;
-                _configCombo.Enabled = s.CanSelectConfig;
-                _tips.SetToolTip(_configCombo, s.CanSelectConfig ? "" : (s.SelectConfigBlockedReason ?? ""));
+                if (!string.IsNullOrEmpty(s.SelectedConfig) && combo.Items.Contains(s.SelectedConfig))
+                    combo.SelectedItem = s.SelectedConfig;
+                combo.Enabled = s.CanSelectConfig;
+                _tips.SetToolTip(combo, s.CanSelectConfig ? "" : (s.SelectConfigBlockedReason ?? ""));
 
                 NetworkStatus network = s.Network ?? new NetworkStatus();
                 switch (network.Kind)
                 {
                     case NetworkStatusKind.Normal:
-                        SetText(_vpnValue, Strings.VpnNone);
+                        _vpnRow.Value.Text = Strings.VpnNone;
                         break;
                     case NetworkStatusKind.VpnIdle:
-                        SetText(_vpnValue, string.Format(Strings.VpnIdleFormat,
-                            string.IsNullOrEmpty(network.AdapterNames) ? "—" : network.AdapterNames));
+                        _vpnRow.Value.Text = string.Format(Strings.VpnIdleFormat,
+                            string.IsNullOrEmpty(network.AdapterNames) ? "—" : network.AdapterNames);
                         break;
                     case NetworkStatusKind.VpnDefault:
-                        SetText(_vpnValue, string.Format(Strings.VpnDefaultFormat,
-                            string.IsNullOrEmpty(network.AdapterNames) ? "VPN/TUN" : network.AdapterNames));
+                        _vpnRow.Value.Text = string.Format(Strings.VpnDefaultFormat,
+                            string.IsNullOrEmpty(network.AdapterNames) ? "VPN/TUN" : network.AdapterNames);
                         break;
                     default:
-                        SetText(_vpnValue, Strings.VpnUnknown);
+                        _vpnRow.Value.Text = Strings.VpnUnknown;
                         break;
                 }
 
                 if (!s.InstalledZapretService)
-                {
-                    SetText(_serviceValue, Strings.ServiceNotInstalled);
-                }
+                    _serviceRow.Value.Text = Strings.ServiceNotInstalled;
                 else if (string.Equals(s.ZapretServiceState, "Running", StringComparison.OrdinalIgnoreCase))
-                {
-                    SetText(_serviceValue, string.Format(Strings.ServiceInstalledRunningFormat, s.ZapretServiceProcessId));
-                }
+                    _serviceRow.Value.Text = string.Format(Strings.ServiceInstalledRunningFormat, s.ZapretServiceProcessId);
                 else
-                {
-                    SetText(_serviceValue, Strings.ServiceInstalledStopped);
-                }
+                    _serviceRow.Value.Text = Strings.ServiceInstalledStopped;
 
                 HostsBlockStatus hosts = s.Hosts ?? new HostsBlockStatus();
                 if (!hosts.Available)
                 {
-                    SetText(_hostsValue, string.Format(Strings.HostsErrorFormat, hosts.Error ?? ""));
+                    _hostsRow.Value.Text = string.Format(Strings.HostsErrorFormat, hosts.Error ?? "");
                 }
                 else if (!hosts.HasBlock)
                 {
-                    SetText(_hostsValue, Strings.HostsNotFound);
+                    _hostsRow.Value.Text = Strings.HostsNotFound;
                 }
                 else
                 {
@@ -468,75 +907,111 @@ namespace ZapretTray.UI
                         ? string.Format(Strings.HostsMultipleFormat, hosts.BlockCount) : "";
                     string names = hosts.HostNames != null && hosts.HostNames.Count > 0
                         ? string.Format(Strings.HostsNamesFormat, string.Join(", ", hosts.HostNames.ToArray())) : "";
-                    SetText(_hostsValue, string.Format(Strings.HostsFoundFormat,
-                        hosts.HostLineCount, hosts.Addresses == null ? 0 : hosts.Addresses.Count, multiple) + names);
+                    _hostsRow.Value.Text = string.Format(Strings.HostsFoundFormat,
+                        hosts.HostLineCount, hosts.Addresses == null ? 0 : hosts.Addresses.Count, multiple) + names;
                 }
 
                 LastEngineInfo last = s.LastEngine;
                 if (last == null)
-                {
-                    SetText(_lastRunValue, Strings.LastRunNone);
-                }
+                    _lastRunRow.Value.Text = Strings.LastRunNone;
                 else if (!last.Started)
+                    _lastRunRow.Value.Text = string.Format(Strings.LastRunNotStartedFormat, last.DisplayName, last.AtLocal);
+                else
+                    _lastRunRow.Value.Text = string.Format(Strings.LastRunFormat, last.DisplayName, last.AtLocal, last.ExitCode ?? -1);
+
+                if (s.IsBusy)
                 {
-                    SetText(_lastRunValue, string.Format(Strings.LastRunNotStartedFormat, last.DisplayName, last.AtLocal));
+                    _operationRow.Value.Text = string.Format(Strings.OperationElapsedFormat, s.BusyTitle,
+                        StatusEvaluator.FormatElapsed(s.BusyElapsed));
+                    _lastLineRow.Value.Text = string.IsNullOrEmpty(s.LastEngineLine) ? Strings.NoEngineLine : s.LastEngineLine;
                 }
                 else
                 {
-                    SetText(_lastRunValue, string.Format(Strings.LastRunFormat, last.DisplayName, last.AtLocal, last.ExitCode ?? -1));
+                    _operationRow.Value.Text = "";
+                    _lastLineRow.Value.Text = "";
                 }
 
-                _operationLabel.Visible = s.IsBusy;
-                _operationValue.Visible = s.IsBusy;
-                _lastLineLabel.Visible = s.IsBusy;
-                _lastLineValue.Visible = s.IsBusy;
-                if (s.IsBusy)
+                // ---------- «Обновления» ----------
+                UpdateCheckResult updates = s.Updates;
+                if (updates == null)
                 {
-                    SetText(_operationValue, string.Format(Strings.OperationElapsedFormat, s.BusyTitle,
-                        TrayStatusEvaluator.FormatElapsed(s.BusyElapsed)));
-                    SetText(_lastLineValue, string.IsNullOrEmpty(s.LastEngineLine) ? Strings.NoEngineLine : s.LastEngineLine);
+                    _updatesFlowseal.Text = Strings.UpdateFlowsealNotChecked;
+                    _updatesFlowseal.ForeColor = Theme.TextSecondary;
+                    _updatesTray.Text = Strings.UpdateTrayNotChecked;
+                    _updatesTray.ForeColor = Theme.TextSecondary;
+                    _updatesTime.Text = Strings.UpdateTimeNotChecked;
+                    _updatesHintShown = false;
+                    _updatesHint.Visible = false;
+                }
+                else
+                {
+                    UpdateCheckItem fs = updates.Flowseal ?? new UpdateCheckItem();
+                    UpdateCheckItem tr = updates.ZapretTray ?? new UpdateCheckItem();
+                    _updatesFlowseal.Text = string.IsNullOrEmpty(fs.Message) ? Strings.UpdateFlowsealNotChecked : fs.Message;
+                    _updatesFlowseal.ForeColor = fs.State == UpdateState.Error ? Theme.ErrorText : Theme.TextPrimary;
+                    _updatesTray.Text = string.IsNullOrEmpty(tr.Message) ? Strings.UpdateTrayNotChecked : tr.Message;
+                    _updatesTray.ForeColor = tr.State == UpdateState.Error ? Theme.ErrorText : Theme.TextPrimary;
+                    _updatesTime.Text = string.Format(Strings.UpdateTimeCheckedFormat, updates.CheckedAtUtc.ToLocalTime());
+                    _updatesHintShown = updates.AnyUpdate;
+                    _updatesHint.Visible = _updatesHintShown;
+                    _updatesHint.Text = Strings.HintUpdateInstallNextStep;
                 }
 
-                SetButton(_startButton, s.CanStart, s.StartBlockedReason);
-                SetButton(_stopButton, s.CanStop, s.StopBlockedReason);
-                SetButton(_restartDiscordButton, s.CanRestartDiscord, s.RestartDiscordBlockedReason);
-                SetButton(_removePinsButton, s.CanRemovePins, s.RemovePinsBlockedReason);
-                SetButton(_chooseFolderButton, s.CanChooseFolder, s.ChooseFolderBlockedReason);
-                SetButton(_openFolderButton, s.CanOpenZapretFolder, s.CanOpenZapretFolder ? "" : Strings.OpenFolderMissing);
-                SetButton(_openLogButton, true, "");
+                // ---------- Кнопки ----------
+                string selectedDisplay = string.IsNullOrEmpty(s.SelectedConfig) ? "—" : s.SelectedConfig;
+                string startHint = s.CanStart
+                    ? (hasProcesses ? string.Format(Strings.HintStartSwitchFormat, selectedDisplay) : "")
+                    : (s.StartBlockedReason ?? "");
+                SetButton(_startButton, s.CanStart, startHint);
+                SetButton(_stopButton, s.CanStop, s.CanStop ? "" : (s.StopBlockedReason ?? ""));
+                SetButton(_autoSelectButton, s.CanAutoSelect,
+                    s.CanAutoSelect ? Strings.HintAutoSelect : (s.AutoSelectBlockedReason ?? ""));
+                SetButton(_probeButton, s.CanProbe, s.CanProbe ? "" : (s.ProbeBlockedReason ?? ""));
+                SetButton(_restartDiscordButton, s.CanRestartDiscord,
+                    s.CanRestartDiscord ? "" : (s.RestartDiscordBlockedReason ?? ""));
+                SetButton(_removePinsButton, s.CanRemovePins,
+                    s.CanRemovePins ? "" : (s.RemovePinsBlockedReason ?? ""));
+                SetButton(_chooseFolderButton, s.CanChooseFolder,
+                    s.CanChooseFolder ? "" : (s.ChooseFolderBlockedReason ?? ""));
+                SetButton(_openFolderButton, s.CanOpenZapretFolder,
+                    s.CanOpenZapretFolder ? "" : Strings.OpenFolderMissing);
+                SetButton(_openLogButton, true, Strings.AccessibleOpenLog);
+                string updateHint = s.CanCheckUpdates
+                    ? (updates != null && updates.AnyUpdate ? Strings.HintUpdateInstallNextStep : "")
+                    : (s.CheckUpdatesBlockedReason ?? "");
+                SetButton(_checkUpdatesButton, s.CanCheckUpdates, updateHint);
+
+                _detailsCard.AccessibleName = Strings.GroupState;
+                _updatesCard.AccessibleName = Strings.CardUpdatesTitle;
+                _actionsCard.AccessibleName = Strings.CardActionsTitle;
             }
             finally
             {
                 _updating = false;
             }
+            LayoutContent();
+            Invalidate(true);
         }
 
-        private void SetButton(Button button, bool enabled, string reason)
+        protected override void OnResize(EventArgs e)
         {
-            button.Enabled = enabled;
-            _tips.SetToolTip(button, enabled ? "" : (reason ?? ""));
+            base.OnResize(e);
+            if (IsHandleCreated) LayoutContent();
         }
 
-        private static string BuildHint(AppState s)
+        protected override void Dispose(bool disposing)
         {
-            if (s.IsBusy) return string.Format(Strings.StatusHintBusyFormat, s.BusyTitle);
-            if (!s.Configured) return Strings.StatusHintNotConfigured;
-            if (s.BypassKind == BypassKind.ServiceManaged)
+            if (disposing)
             {
-                return string.Format(Strings.StatusHintServiceFormat,
-                    string.IsNullOrEmpty(s.RunningServiceName) ? "zapret" : s.RunningServiceName);
+                try { _tips.Dispose(); } catch (Exception) { }
+                try { _cardTitleFont.Dispose(); } catch (Exception) { }
+                try { _bodyFont.Dispose(); } catch (Exception) { }
+                try { _bodyBoldFont.Dispose(); } catch (Exception) { }
+                try { _smallFont.Dispose(); } catch (Exception) { }
+                try { _markFont.Dispose(); } catch (Exception) { }
+                try { _bannerSmallFont.Dispose(); } catch (Exception) { }
             }
-            if (s.BypassKind == BypassKind.Conflict) return Strings.StatusHintConflict;
-            if (s.Processes != null && s.Processes.Count > 0 && s.CanStart)
-            {
-                return string.Format(Strings.StatusHintSwitchFormat,
-                    string.IsNullOrEmpty(s.SelectedConfig) ? "—" : s.SelectedConfig);
-            }
-            if (s.InstalledZapretService)
-            {
-                return string.Format(Strings.StatusHintServiceInstalledFormat, "zapret");
-            }
-            return Strings.StatusHintReady;
+            base.Dispose(disposing);
         }
     }
 }

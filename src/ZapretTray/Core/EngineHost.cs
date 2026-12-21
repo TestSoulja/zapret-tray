@@ -79,6 +79,17 @@ namespace ZapretTray.Core
             };
         }
 
+        /// <summary>Автоподбор (шаг 2, §2.4): без -Config, с -RestartZapret -NoPrompt.</summary>
+        public static List<string> AutoSelect(string zapretDir)
+        {
+            return new List<string>
+            {
+                "-ZapretDir", zapretDir,
+                "-RestartZapret",
+                "-NoPrompt"
+            };
+        }
+
         public static List<string> RemovePins()
         {
             return new List<string>

@@ -6,24 +6,49 @@ using ZapretTray.Core;
 
 namespace ZapretTray.UI
 {
+    /// <summary>О программе в стиле 0.2.0: карточка на фоне #F4F6FA, плоские кнопки, Segoe UI.</summary>
     public sealed class AboutForm : Form
     {
-        public AboutForm(string appVersion, IAssetProvider assets)
+        private readonly float _scale;
+        private readonly float _fontSim;
+
+        public AboutForm(string appVersion, IAssetProvider assets) : this(appVersion, assets, 0f)
+        {
+        }
+
+        public AboutForm(string appVersion, IAssetProvider assets, float scaleOverride)
         {
             if (assets == null) assets = new EmbeddedAssets();
-            Font = SystemFonts.MessageBoxFont;
-            AutoScaleMode = AutoScaleMode.Font;
+            _scale = scaleOverride > 0f ? scaleOverride : DetectScale();
+            _fontSim = scaleOverride > 0f ? scaleOverride : 1f;
+
+            AutoScaleMode = AutoScaleMode.None;
+            Font = Theme.Font(10f * _fontSim, FontStyle.Regular);
             Text = Strings.AboutTitle;
             StartPosition = FormStartPosition.CenterScreen;
             ShowIcon = false;
             MinimizeBox = false;
             MaximizeBox = false;
-            ClientSize = new Size(660, 580);
-            MinimumSize = new Size(540, 420);
+            BackColor = Theme.PageBackground;
+            ClientSize = new Size(Px(700), Px(620));
+            MinimumSize = new Size(Px(580), Px(440));
+
+            CardPanel card = new CardPanel();
+            card.UiScale = _scale;
+            card.LogicalRadius = 16;
+            card.Dock = DockStyle.Fill;
+            card.AccessibleName = Strings.AboutTitle;
+            Controls.Add(card);
+
+            Panel inner = new Panel();
+            inner.Dock = DockStyle.Fill;
+            inner.BackColor = Theme.CardBackground;
+            inner.Padding = new Padding(Px(24), Px(20), Px(24), Px(20));
+            card.Controls.Add(inner);
 
             TableLayoutPanel root = new TableLayoutPanel();
             root.Dock = DockStyle.Fill;
-            root.Padding = new Padding(14, 12, 14, 10);
+            root.BackColor = Theme.CardBackground;
             root.ColumnCount = 1;
             root.RowCount = 5;
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
@@ -31,63 +56,110 @@ namespace ZapretTray.UI
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38f));
-            Controls.Add(root);
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.Margin = new Padding(0);
+            root.Padding = new Padding(0);
+            inner.Controls.Add(root);
 
             Label header = new Label();
+            header.UseMnemonic = false;
             header.Text = string.Format(Strings.AboutHeaderFormat, appVersion);
-            header.Font = new Font(Font.FontFamily, 13f, FontStyle.Bold);
+            header.Font = Theme.Font(16f * _fontSim, FontStyle.Bold);
+            header.ForeColor = Theme.TextPrimary;
+            header.BackColor = Theme.CardBackground;
             header.AutoSize = true;
-            header.Margin = new Padding(0, 0, 0, 8);
+            header.Margin = new Padding(0, 0, 0, Px(8));
+            header.AccessibleName = header.Text;
             root.Controls.Add(header, 0, 0);
 
             Label info = new Label();
+            info.UseMnemonic = false;
             info.AutoSize = true;
-            info.MaximumSize = new Size(620, 0);
+            info.MaximumSize = new Size(Px(620), 0);
+            info.Font = Theme.Font(10f * _fontSim, FontStyle.Regular);
+            info.ForeColor = Theme.TextSecondary;
+            info.BackColor = Theme.CardBackground;
             info.Text = Strings.AboutIndependent + "\n\n" + string.Format(
                 Strings.AboutEngineFormat,
                 EngineInfo.Version, EngineInfo.Tag, EngineInfo.CommitShort,
                 EngineInfo.ScriptSha256.ToLowerInvariant());
-            info.Margin = new Padding(0, 0, 0, 10);
+            info.Margin = new Padding(0, 0, 0, Px(12));
             root.Controls.Add(info, 0, 1);
 
             Label licenseLabel = new Label();
+            licenseLabel.UseMnemonic = false;
             licenseLabel.AutoSize = true;
             licenseLabel.Text = Strings.AboutLicenseLabel;
-            licenseLabel.Margin = new Padding(0, 0, 0, 4);
+            licenseLabel.Font = Theme.Font(10f * _fontSim, FontStyle.Bold);
+            licenseLabel.ForeColor = Theme.TextPrimary;
+            licenseLabel.BackColor = Theme.CardBackground;
+            licenseLabel.Margin = new Padding(0, 0, 0, Px(6));
             root.Controls.Add(licenseLabel, 0, 2);
 
             TextBox text = new TextBox();
             text.Multiline = true;
             text.ReadOnly = true;
-            text.TabStop = false;
+            text.TabStop = true;
             text.ScrollBars = ScrollBars.Both;
             text.WordWrap = true;
             text.Dock = DockStyle.Fill;
-            text.BackColor = SystemColors.Window;
-            text.Font = new Font("Consolas", 9f);
+            text.BackColor = Color.FromArgb(248, 250, 252);
+            text.ForeColor = Theme.TextPrimary;
+            text.BorderStyle = BorderStyle.FixedSingle;
+            text.Font = new Font("Consolas", 9.5f * _fontSim, FontStyle.Regular, GraphicsUnit.Point);
             text.Text = BuildLicenseText(assets);
-            text.Margin = new Padding(0, 0, 0, 8);
+            text.Margin = new Padding(0, 0, 0, Px(12));
+            text.AccessibleName = Strings.AccessibleLicenseText;
             root.Controls.Add(text, 0, 3);
 
             FlowLayoutPanel buttons = new FlowLayoutPanel();
             buttons.FlowDirection = FlowDirection.RightToLeft;
             buttons.Dock = DockStyle.Fill;
-            buttons.AutoSize = false;
+            buttons.AutoSize = true;
+            buttons.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             buttons.WrapContents = false;
+            buttons.BackColor = Theme.CardBackground;
             buttons.Margin = new Padding(0);
-            buttons.Padding = new Padding(0, 4, 0, 0);
-            Button ok = new Button();
+            buttons.Padding = new Padding(0);
+            FlatButton ok = new FlatButton();
+            ok.StyleKind = FlatButtonStyle.Primary;
             ok.Text = Strings.ButtonOk;
+            ok.Font = Theme.Font(10f * _fontSim, FontStyle.Bold);
             ok.DialogResult = DialogResult.OK;
-            ok.AutoSize = true;
-            ok.MinimumSize = new Size(92, 26);
+            ok.Size = new Size(Px(104), Px(38));
+            ok.Margin = new Padding(0);
+            ok.AccessibleName = Strings.ButtonOk;
+            ok.TabIndex = 0;
+            text.TabIndex = 1;
             buttons.Controls.Add(ok);
             root.Controls.Add(buttons, 0, 4);
 
             AcceptButton = ok;
             CancelButton = ok;
             Shown += delegate { ok.Focus(); };
+        }
+
+        private float DetectScale()
+        {
+            try
+            {
+                using (Graphics g = CreateGraphics())
+                {
+                    float s = g.DpiY / 96f;
+                    if (s < 1f) s = 1f;
+                    if (s > 3f) s = 3f;
+                    return s;
+                }
+            }
+            catch (Exception)
+            {
+                return 1f;
+            }
+        }
+
+        private int Px(int logical)
+        {
+            return (int)Math.Round(logical * _scale);
         }
 
         public static string BuildLicenseText(IAssetProvider assets)

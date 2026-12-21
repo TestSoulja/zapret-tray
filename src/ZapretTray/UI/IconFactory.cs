@@ -144,6 +144,41 @@ namespace ZapretTray.UI
                         }
                         break;
 
+                    case TrayIconKind.DiscordFailed:
+                        FillEllipse(g, Red, circle);
+                        using (Pen pen = new Pen(Color.White, Math.Max(1.8f, size * 0.14f)))
+                        {
+                            pen.StartCap = LineCap.Round;
+                            pen.EndCap = LineCap.Round;
+                            g.DrawLine(pen, size * 0.32f, size * 0.32f, size * 0.68f, size * 0.68f);
+                            g.DrawLine(pen, size * 0.68f, size * 0.32f, size * 0.32f, size * 0.68f);
+                        }
+                        break;
+
+                    case TrayIconKind.EngineError:
+                        FillRoundedRect(g, Red, circle, size * 0.22f);
+                        DrawGlyph(g, "!", Color.White, size, size * 0.64f, size * 0.02f);
+                        break;
+
+                    case TrayIconKind.NotChecked:
+                        DrawDiamond(g, Yellow, size, pad);
+                        DrawGlyph(g, "?", YellowGlyph, size, size * 0.62f, size * 0.02f);
+                        break;
+
+                    case TrayIconKind.YoutubeWarning:
+                        DrawDiamond(g, Yellow, size, pad);
+                        using (SolidBrush brush = new SolidBrush(YellowGlyph))
+                        {
+                            PointF[] play = new PointF[]
+                            {
+                                new PointF(size * 0.40f, size * 0.32f),
+                                new PointF(size * 0.40f, size * 0.68f),
+                                new PointF(size * 0.70f, size * 0.50f)
+                            };
+                            g.FillPolygon(brush, play);
+                        }
+                        break;
+
                     default:
                         FillEllipse(g, Gray, circle);
                         break;
@@ -171,6 +206,18 @@ namespace ZapretTray.UI
         private static void FillEllipse(Graphics g, Color color, RectangleF rect)
         {
             using (SolidBrush brush = new SolidBrush(color)) g.FillEllipse(brush, rect);
+        }
+
+        private static void DrawDiamond(Graphics g, Color color, int size, float pad)
+        {
+            PointF[] diamond = new PointF[]
+            {
+                new PointF(size / 2f, pad),
+                new PointF(size - pad, size / 2f),
+                new PointF(size / 2f, size - pad),
+                new PointF(pad, size / 2f)
+            };
+            using (SolidBrush brush = new SolidBrush(color)) g.FillPolygon(brush, diamond);
         }
 
         private static void FillRoundedRect(Graphics g, Color color, RectangleF rect, float radius)

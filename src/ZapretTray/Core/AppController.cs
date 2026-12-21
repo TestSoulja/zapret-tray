@@ -17,7 +17,12 @@ namespace ZapretTray.Core
         ServiceInstalledWarning,
         UnknownConfig,
         KnownWarning,
-        Running
+        Running,
+        // Шаг 2: новые виды вердикта (добавлены в конец, индексы прежних не меняются).
+        DiscordFailed,
+        EngineError,
+        NotChecked,
+        YoutubeWarning
     }
 
     public enum OperationKind
@@ -33,7 +38,8 @@ namespace ZapretTray.Core
         AutoSelect,
         FlowsealUpdate,
         SelfUpdate,
-        Chain
+        Chain,
+        CheckUpdates
     }
 
     public sealed class LastEngineInfo
@@ -83,6 +89,13 @@ namespace ZapretTray.Core
         public string StatusTitle { get; set; }
         public string StatusDescription { get; set; }
 
+        // Шаг 2: единый вердикт, карточка «Что проверено», проверки и обновления.
+        public StatusVerdict Verdict { get; set; }
+        public ProbeResults Probe { get; set; }
+        public bool ProbeStale { get; set; }
+        public UpdateCheckResult Updates { get; set; }
+        public DateTime EvaluatedAtLocal { get; set; }
+
         public bool CanStart { get; set; }
         public string StartBlockedReason { get; set; }
         public bool CanStop { get; set; }
@@ -98,6 +111,12 @@ namespace ZapretTray.Core
         public bool CanOpenZapretFolder { get; set; }
         public bool CanChooseFolder { get; set; }
         public string ChooseFolderBlockedReason { get; set; }
+        public bool CanAutoSelect { get; set; }
+        public string AutoSelectBlockedReason { get; set; }
+        public bool CanProbe { get; set; }
+        public string ProbeBlockedReason { get; set; }
+        public bool CanCheckUpdates { get; set; }
+        public string CheckUpdatesBlockedReason { get; set; }
 
         public AppState()
         {
@@ -116,6 +135,8 @@ namespace ZapretTray.Core
             Tooltip = "";
             StatusTitle = "";
             StatusDescription = "";
+            Verdict = new StatusVerdict();
+            ProbeStale = false;
             StartBlockedReason = "";
             StopBlockedReason = "";
             SelectConfigBlockedReason = "";
@@ -123,6 +144,9 @@ namespace ZapretTray.Core
             RestartDiscordBlockedReason = "";
             ExitBlockedReason = "";
             ChooseFolderBlockedReason = "";
+            AutoSelectBlockedReason = "";
+            ProbeBlockedReason = "";
+            CheckUpdatesBlockedReason = "";
         }
     }
 
@@ -144,163 +168,15 @@ namespace ZapretTray.Core
         public OperationOutcomeEventArgs(OperationOutcome outcome) { Outcome = outcome; }
     }
 
+    /// <summary>Совместимая обёртка: вердикт считает StatusEvaluator (единый источник в Core).</summary>
     public static class TrayStatusEvaluator
     {
-        public const int TooltipMaxLength = 63;
+        public const int TooltipMaxLength = StatusEvaluator.TooltipMaxLength;
 
-        public static string ShortConfigName(string configName)
-        {
-            if (string.IsNullOrEmpty(configName)) return "";
-            string name = configName.Trim();
-            try { name = Path.GetFileName(name); }
-            catch (Exception) { }
-            if (name.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - 4);
-            if (string.Equals(name, "general", StringComparison.OrdinalIgnoreCase)) return "general";
-            if (name.StartsWith("general (", StringComparison.OrdinalIgnoreCase) && name.EndsWith(")", StringComparison.Ordinal))
-            {
-                string inner = name.Substring("general (".Length, name.Length - "general (".Length - 1).Trim();
-                if (inner.Length > 0) return inner;
-            }
-            return name.Trim();
-        }
-
-        public static string ClampTooltip(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return Strings.AppTitle;
-            if (text.Length <= TooltipMaxLength) return text;
-            return text.Substring(0, TooltipMaxLength - 1) + "…";
-        }
-
-        public static string FormatElapsed(TimeSpan elapsed)
-        {
-            if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
-            int totalMinutes = (int)Math.Floor(elapsed.TotalMinutes);
-            return totalMinutes.ToString("00") + ":" + elapsed.Seconds.ToString("00");
-        }
-
-        public static void Evaluate(AppState s)
-        {
-            if (s == null) return;
-
-            if (s.IsBusy)
-            {
-                s.IconKind = TrayIconKind.Busy;
-                s.Tooltip = ClampTooltip(string.Format(Strings.TooltipBusyFormat, FormatElapsed(s.BusyElapsed)));
-                s.StatusTitle = Strings.StatusBusyTitle;
-                s.StatusDescription = Strings.StatusBusyDescription;
-                return;
-            }
-
-            if (!s.Configured)
-            {
-                s.IconKind = TrayIconKind.NotConfigured;
-                s.Tooltip = Strings.TooltipNotConfigured;
-                s.StatusTitle = Strings.StatusNotConfiguredTitle;
-                s.StatusDescription = Strings.StatusNotConfiguredDescription;
-                return;
-            }
-
-            if (s.BypassKind == BypassKind.Conflict)
-            {
-                s.IconKind = TrayIconKind.Conflict;
-                s.Tooltip = Strings.TooltipConflict;
-                s.StatusTitle = Strings.StatusConflictTitle;
-                s.StatusDescription = Strings.StatusConflictDescription;
-                return;
-            }
-
-            if (s.Processes == null || s.Processes.Count == 0)
-            {
-                s.IconKind = TrayIconKind.Off;
-                s.Tooltip = Strings.TooltipOff;
-                s.StatusTitle = Strings.StatusOffTitle;
-                s.StatusDescription = Strings.StatusOffDescription;
-                return;
-            }
-
-            if (s.Network != null && s.Network.Kind == NetworkStatusKind.VpnDefault)
-            {
-                s.IconKind = TrayIconKind.VpnDefault;
-                s.Tooltip = Strings.TooltipVpn;
-                s.StatusTitle = Strings.StatusVpnTitle;
-                s.StatusDescription = Strings.StatusVpnDescription;
-                return;
-            }
-
-            if (s.BypassKind == BypassKind.ServiceManaged)
-            {
-                string serviceName = string.IsNullOrEmpty(s.RunningServiceName) ? "zapret" : s.RunningServiceName;
-                s.IconKind = TrayIconKind.ServiceManaged;
-                s.Tooltip = ClampTooltip(string.Format(Strings.TooltipServiceFormat, serviceName));
-                s.StatusTitle = string.Format(Strings.StatusServiceTitleFormat, serviceName);
-                s.StatusDescription = Strings.StatusServiceDescription;
-                return;
-            }
-
-            if (!s.ConfigKnown)
-            {
-                s.IconKind = TrayIconKind.UnknownConfig;
-                s.Tooltip = Strings.TooltipUnknownConfig;
-                s.StatusTitle = Strings.StatusUnknownConfigTitle;
-                s.StatusDescription = Strings.StatusUnknownConfigDescription;
-                return;
-            }
-
-            string shortName = ShortConfigName(s.ClaimedConfig);
-            if (shortName.Length == 0) shortName = "ALT";
-
-            // Зелёный/оговорки по коду — только по последнему запуску ALT в этой сессии.
-            // Запуск движка для других операций (например, удаление пинов) его не подтверждает.
-            if (s.LastLaunch == null || s.LastLaunch.Kind != OperationKind.LaunchAlt)
-            {
-                s.IconKind = TrayIconKind.KnownWarning;
-                s.Tooltip = ClampTooltip(string.Format(Strings.TooltipRestartCheckFormat, shortName));
-                s.StatusTitle = string.Format(Strings.StatusKnownRestartTitleFormat, shortName);
-                s.StatusDescription = Strings.StatusKnownRestartDescription;
-                return;
-            }
-
-            if (!s.LastLaunch.Started)
-            {
-                s.IconKind = TrayIconKind.KnownWarning;
-                s.Tooltip = ClampTooltip(string.Format(Strings.TooltipEngineNotStartedFormat, shortName));
-                s.StatusTitle = string.Format(Strings.StatusKnownNotStartedTitleFormat, shortName);
-                s.StatusDescription = Strings.StatusKnownNotStartedDescription;
-                return;
-            }
-
-            int code = s.LastLaunch.ExitCode ?? -1;
-            if (code == 2)
-            {
-                s.IconKind = TrayIconKind.KnownWarning;
-                s.Tooltip = ClampTooltip(string.Format(Strings.TooltipMediaUnconfirmedFormat, shortName));
-                s.StatusTitle = string.Format(Strings.StatusKnownMediaTitleFormat, shortName);
-                s.StatusDescription = Strings.StatusKnownMediaDescription;
-                return;
-            }
-            if (code != 0)
-            {
-                s.IconKind = TrayIconKind.KnownWarning;
-                s.Tooltip = ClampTooltip(string.Format(Strings.TooltipEngineCodeFormat, shortName, code));
-                s.StatusTitle = string.Format(Strings.StatusKnownCodeTitleFormat, shortName, code);
-                s.StatusDescription = Strings.StatusKnownCodeDescription;
-                return;
-            }
-
-            if (s.InstalledZapretService)
-            {
-                s.IconKind = TrayIconKind.ServiceInstalledWarning;
-                s.Tooltip = ClampTooltip(string.Format(Strings.TooltipServiceInstalledFormat, "zapret"));
-                s.StatusTitle = string.Format(Strings.StatusKnownServiceTitleFormat, shortName, "zapret");
-                s.StatusDescription = Strings.StatusKnownServiceDescription;
-                return;
-            }
-
-            s.IconKind = TrayIconKind.Running;
-            s.Tooltip = ClampTooltip(string.Format(Strings.TooltipRunningFormat, shortName));
-            s.StatusTitle = string.Format(Strings.StatusKnownTitleFormat, shortName);
-            s.StatusDescription = Strings.StatusKnownDescription;
-        }
+        public static string ShortConfigName(string configName) { return StatusEvaluator.ShortConfigName(configName); }
+        public static string ClampTooltip(string text) { return StatusEvaluator.ClampTooltip(text); }
+        public static string FormatElapsed(TimeSpan elapsed) { return StatusEvaluator.FormatElapsed(elapsed); }
+        public static void Evaluate(AppState s) { StatusEvaluator.Evaluate(s); }
     }
 
     public static class OutcomeBuilder
@@ -500,6 +376,124 @@ namespace ZapretTray.Core
             return o;
         }
 
+        public static OperationOutcome BuildAutoSelect(EngineRunResult result, string winner, bool pidChanged,
+            bool configClaimed, int liveProcessCount, bool conflictOrService, string activeSaveError, string lastChoiceRaw)
+        {
+            OperationOutcome o = new OperationOutcome();
+            o.Kind = OperationKind.AutoSelect;
+            string log = result == null ? "" : (result.LogPath ?? "");
+            o.LogPath = log;
+
+            if (result == null || !result.Started)
+            {
+                o.IsError = true;
+                o.Title = Strings.LaunchStartFailedTitle;
+                string err = result == null ? "неизвестная ошибка" : (result.LaunchError ?? "");
+                o.Message = string.Format(Strings.LaunchStartFailedMessageFormat, err, log);
+                return o;
+            }
+
+            if (result.ExitCode == 3)
+            {
+                o.IsError = true;
+                o.Title = Strings.LaunchCode3Title;
+                o.Message = string.Format(Strings.Code3VpnMessage, log);
+                return o;
+            }
+
+            if (result.ExitCode == 0)
+            {
+                if (configClaimed && pidChanged && liveProcessCount > 0 && !string.IsNullOrEmpty(winner))
+                {
+                    o.Title = Strings.AutoSelectSuccessTitle;
+                    o.Message = string.Format(Strings.AutoSelectSuccessMessageFormat, winner);
+                    return o;
+                }
+                if (liveProcessCount == 0)
+                {
+                    o.IsError = true;
+                    o.Title = Strings.AutoSelectNoProcessTitle;
+                    o.Message = string.Format(Strings.AutoSelectNoProcessMessage, log);
+                    return o;
+                }
+                if (conflictOrService)
+                {
+                    o.IsWarning = true;
+                    o.Title = Strings.AutoSelectNotConfirmedTitle;
+                    o.Message = string.Format(Strings.AutoSelectConflictMessage, log);
+                    return o;
+                }
+                if (!pidChanged)
+                {
+                    o.IsWarning = true;
+                    o.Title = Strings.AutoSelectNotConfirmedTitle;
+                    o.Message = string.Format(Strings.AutoSelectNoChangeMessage, log);
+                    return o;
+                }
+                if (!string.IsNullOrEmpty(activeSaveError))
+                {
+                    o.IsWarning = true;
+                    o.Title = Strings.AutoSelectNotConfirmedTitle;
+                    o.Message = string.Format(Strings.LaunchActiveSaveFailedMessage, activeSaveError, log);
+                    return o;
+                }
+                o.IsWarning = true;
+                o.Title = Strings.AutoSelectNoWinnerTitle;
+                string raw = string.IsNullOrEmpty(lastChoiceRaw) ? Strings.AutoSelectLastChoiceEmpty : lastChoiceRaw;
+                o.Message = string.Format(Strings.AutoSelectNoWinnerMessageFormat, raw, log);
+                return o;
+            }
+
+            if (result.ExitCode == 2)
+            {
+                if (liveProcessCount > 0)
+                {
+                    o.IsWarning = true;
+                    o.Title = Strings.LaunchCode2Title;
+                    o.Message = string.Format(Strings.AutoSelectCode2LiveMessage, log);
+                }
+                else
+                {
+                    o.IsError = true;
+                    o.Title = Strings.LaunchCode2Title;
+                    o.Message = string.Format(Strings.LaunchCode2NoProcessMessage, log);
+                }
+                return o;
+            }
+
+            if (result.ExitCode == 1)
+            {
+                o.IsError = true;
+                o.Title = Strings.LaunchCode1Title;
+                o.Message = string.Format(Strings.LaunchCode1Message, log);
+                return o;
+            }
+
+            o.IsError = true;
+            o.Title = string.Format(Strings.LaunchOtherCodeTitleFormat, result.ExitCode);
+            o.Message = string.Format(Strings.LaunchOtherCodeMessageFormat, result.ExitCode,
+                liveProcessCount > 0 ? Strings.LaunchOtherCodeLiveNote : "", log);
+            return o;
+        }
+
+        public static OperationOutcome BuildUpdates(UpdateCheckResult result)
+        {
+            OperationOutcome o = new OperationOutcome();
+            o.Kind = OperationKind.CheckUpdates;
+            if (result == null)
+            {
+                o.IsError = true;
+                o.Title = Strings.UpdateErrorTitle;
+                o.Message = Strings.UpdateBadJson;
+                return o;
+            }
+            o.Title = result.HadError ? Strings.UpdateErrorTitle : Strings.UpdateDoneTitle;
+            o.Message = result.Summary ?? "";
+            if (result.AllFailed) o.IsError = true;
+            else if (result.HadError) o.IsWarning = true;
+            return o;
+        }
+
         public static OperationOutcome BuildDiscord(DiscordRestartResult result)
         {
             OperationOutcome o = new OperationOutcome();
@@ -576,6 +570,8 @@ namespace ZapretTray.Core
         private readonly BypassStopper _stopper;
         private readonly HostsInspector _hostsInspector;
         private readonly IDiscordController _discord;
+        private readonly IProbeService _probe;
+        private readonly IUpdateCheckService _updateCheck;
         private readonly string _localAppData;
         private readonly Func<DateTime> _utcNow;
         private readonly SynchronizationContext _uiContext;
@@ -598,9 +594,19 @@ namespace ZapretTray.Core
         private volatile string _lastEngineLine;
         private AppState _state;
         private bool _settingsWereCorrupt;
+        private ProbeResults _probeResults;
+        private bool _probeStale;
+        private bool _probeHadBypass;
+        private UpdateCheckResult _updateResults;
 
         public event EventHandler StateChanged;
         public event EventHandler<OperationOutcomeEventArgs> OperationCompleted;
+
+        /// <summary>
+        /// Запрос автоматической проверки Discord/YouTube (после запуска ALT или автоподбора).
+        /// UI-оболочка запускает TryProbe() в UI-потоке; контроллер сам проверку не стартует.
+        /// </summary>
+        public event EventHandler AutoProbeRequested;
 
         public string LogDirectory { get { return _engineHost.LogDirectory; } }
         public bool SettingsWereCorrupt { get { return _settingsWereCorrupt; } }
@@ -608,7 +614,8 @@ namespace ZapretTray.Core
 
         public AppController(SettingsStore settingsStore, ActiveRunStore activeStore, IEngineHost engineHost,
             BypassMonitor monitor, BypassStopper stopper, HostsInspector hostsInspector, IDiscordController discord,
-            string localAppData, Func<DateTime> utcNow = null, SynchronizationContext uiContext = null)
+            string localAppData, Func<DateTime> utcNow = null, SynchronizationContext uiContext = null,
+            IProbeService probeService = null, IUpdateCheckService updateCheckService = null)
         {
             if (settingsStore == null) throw new ArgumentNullException("settingsStore");
             if (activeStore == null) throw new ArgumentNullException("activeStore");
@@ -629,6 +636,8 @@ namespace ZapretTray.Core
             _localAppData = localAppData;
             _utcNow = utcNow ?? (() => DateTime.UtcNow);
             _uiContext = uiContext ?? SynchronizationContext.Current;
+            _probe = probeService ?? new ProbeService(engineHost.LogDirectory);
+            _updateCheck = updateCheckService ?? new UpdateCheckService(engineHost.LogDirectory, AppInfo.Version, null, UpdateCheckService.DefaultTimeoutMs, _utcNow);
             _configs = new List<string>();
             _selectedConfig = "";
             _busyKind = OperationKind.None;
@@ -720,6 +729,7 @@ namespace ZapretTray.Core
             _activeStore.Clear();
             _active = null;
             _previousActiveFileExists = false;
+            if (_probeResults != null) _probeStale = true;
             RefreshRaw(true, true, true);
             RefreshActiveMatching();
             LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.FolderChangedLogFormat, full));
@@ -816,6 +826,11 @@ namespace ZapretTray.Core
             s.LastEngine = _lastEngine;
             s.LastLaunch = _lastLaunch;
 
+            s.Probe = _probeResults;
+            s.ProbeStale = _probeResults != null && (_probeStale || (_probeHadBypass && s.Processes.Count == 0));
+            s.Updates = _updateResults;
+            s.EvaluatedAtLocal = _utcNow().ToLocalTime();
+
             bool busy = s.IsBusy;
             bool selectedValid = _configured && _configs.Count > 0 && FlowsealConfigs.FindIgnoreCase(_configs, _selectedConfig) != null;
             bool serviceManaged = s.BypassKind == BypassKind.ServiceManaged;
@@ -879,7 +894,30 @@ namespace ZapretTray.Core
 
             s.CanOpenZapretFolder = s.Configured && !string.IsNullOrEmpty(s.ZapretDir) && SafeDirectoryExists(s.ZapretDir);
 
-            TrayStatusEvaluator.Evaluate(s);
+            // Автоподбор: те же ограничения, что у запуска ALT (без проверки выбранного ALT).
+            if (busy) { s.CanAutoSelect = false; s.AutoSelectBlockedReason = Strings.ReasonBusy; }
+            else if (!s.Configured) { s.CanAutoSelect = false; s.AutoSelectBlockedReason = Strings.ReasonNotConfigured; }
+            else if (s.Configs.Count == 0) { s.CanAutoSelect = false; s.AutoSelectBlockedReason = Strings.ReasonNoConfigs; }
+            else if (serviceManaged || serviceOwnedConflict)
+            {
+                s.CanAutoSelect = false;
+                s.AutoSelectBlockedReason = string.Format(Strings.ReasonServiceManagedFormat,
+                    string.IsNullOrEmpty(s.RunningServiceName) ? "zapret" : s.RunningServiceName);
+            }
+            else if (conflict) { s.CanAutoSelect = false; s.AutoSelectBlockedReason = Strings.ReasonConflict; }
+            else { s.CanAutoSelect = true; s.AutoSelectBlockedReason = ""; }
+
+            // Проверка Discord/YouTube
+            if (busy) { s.CanProbe = false; s.ProbeBlockedReason = Strings.ReasonProbeBusy; }
+            else if (!s.Configured) { s.CanProbe = false; s.ProbeBlockedReason = Strings.ReasonNotConfigured; }
+            else { s.CanProbe = true; s.ProbeBlockedReason = ""; }
+
+            // Проверка обновлений (только по кнопке)
+            if (busy) { s.CanCheckUpdates = false; s.CheckUpdatesBlockedReason = Strings.ReasonCheckUpdatesBusy; }
+            else if (!s.Configured) { s.CanCheckUpdates = false; s.CheckUpdatesBlockedReason = Strings.ReasonNotConfigured; }
+            else { s.CanCheckUpdates = true; s.CheckUpdatesBlockedReason = ""; }
+
+            StatusEvaluator.Evaluate(s);
             _state = s;
             EventHandler handler = StateChanged;
             if (handler != null) handler(this, EventArgs.Empty);
@@ -1091,6 +1129,8 @@ namespace ZapretTray.Core
                 }
             }
             if (!claimed) RefreshActiveMatching();
+            // Прежние результаты проверок относились к другому запуску — до новой проверки они устарели.
+            if (_probeResults != null) _probeStale = true;
 
             EndBusy();
             RebuildState();
@@ -1100,7 +1140,15 @@ namespace ZapretTray.Core
                 _snapshot.Processes.Count, conflictOrService, activeSaveError);
             LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.EngineResultLogFormat,
                 "запуск ALT", result.Started, result.Started ? result.ExitCode.ToString() : "нет", _snapshot.Processes.Count, result.LogPath ?? ""));
+            if (result.Started && (result.ExitCode == 0 || result.ExitCode == 2) && ShouldAutoProbeAfterLaunch()) RequestAutoProbe();
             RaiseCompleted(outcome);
+        }
+
+        /// <summary>Автопроверка после запуска/автоподбора: только живой одиночный ручной bypass.</summary>
+        private bool ShouldAutoProbeAfterLaunch()
+        {
+            return _snapshot != null && _snapshot.Kind == BypassKind.RunningManual
+                && _snapshot.Processes.Count > 0 && _configured;
         }
 
         private static bool SetEquals(List<int> a, List<int> b)
@@ -1147,6 +1195,8 @@ namespace ZapretTray.Core
                 _activeStore.Clear();
                 _active = null;
                 _previousActiveFileExists = false;
+                // После остановки автопроверка не запускается; прежние результаты помечаются устаревшими.
+                if (_probeResults != null) _probeStale = true;
             }
             RefreshRaw(true, false, false);
             RefreshActiveMatching();
@@ -1251,6 +1301,227 @@ namespace ZapretTray.Core
             LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.EngineResultLogFormat,
                 "удаление пинов", result.Started, result.Started ? result.ExitCode.ToString() : "нет", _snapshot.Processes.Count,
                 result.LogPath ?? ""));
+            RaiseCompleted(outcome);
+        }
+
+        // ======================= Шаг 2: проверки, автоподбор, проверка обновлений =======================
+
+        /// <summary>Проверка Discord-медиа и YouTube по кнопке. Во время другой операции недоступна.</summary>
+        public bool TryProbe()
+        {
+            if (_busyKind != OperationKind.None) return false;
+            RefreshRaw(true, false, false);
+            RefreshActiveMatching();
+            RebuildState();
+            if (!_state.CanProbe) return false;
+            StartProbe();
+            return true;
+        }
+
+        /// <summary>Автоматическая проверка после старта трея (вызывается UI-таймером через 2 с).</summary>
+        public bool TryAutoProbeOnStartup()
+        {
+            if (_busyKind != OperationKind.None) return false;
+            if (!_configured) return false;
+            RefreshRaw(true, false, false);
+            RefreshActiveMatching();
+            RebuildState();
+            if (!_state.CanProbe) return false;
+            StartProbe();
+            return true;
+        }
+
+        private void RequestAutoProbe()
+        {
+            EventHandler handler = AutoProbeRequested;
+            if (handler != null) handler(this, EventArgs.Empty);
+        }
+
+        private void StartProbe()
+        {
+            BeginBusy(OperationKind.CheckDiscordYoutube, Strings.OpProbe);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                ProbeResults results;
+                try { results = _probe.Run(); }
+                catch (Exception ex) { results = ProbeResults.InternalError(ex.Message); }
+                if (results == null) results = ProbeResults.InternalError("нет результата");
+                PostToUi(delegate { CompleteProbe(results); });
+            });
+        }
+
+        private void CompleteProbe(ProbeResults results)
+        {
+            if (results == null) results = ProbeResults.InternalError("нет результата");
+            if (results.SkippedBusy)
+            {
+                EndBusy();
+                RebuildState();
+                return;
+            }
+            _probeResults = results;
+            _probeStale = false;
+            _probeHadBypass = _snapshot != null && _snapshot.Processes.Count > 0;
+            EndBusy();
+            RebuildState();
+        }
+
+        /// <summary>Автоподбор конфига движком: без -Config, с -RestartZapret -NoPrompt.</summary>
+        public bool TryAutoSelect()
+        {
+            if (_busyKind != OperationKind.None) return false;
+            ReloadConfigsCore();
+            RefreshRaw(true, false, false);
+            RefreshActiveMatching();
+            RebuildState();
+            if (!_state.CanAutoSelect) return false;
+
+            string dir = _settings.ZapretDir;
+            List<int> beforePids = _snapshot.Processes.Select(p => p.Pid).OrderBy(p => p).ToList();
+
+            BeginBusy(OperationKind.AutoSelect, Strings.OpAutoSelect);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                EngineRunResult result;
+                try
+                {
+                    result = _engineHost.Run(EngineCommands.AutoSelect(dir),
+                        delegate (string line) { _lastEngineLine = line ?? ""; });
+                }
+                catch (Exception ex)
+                {
+                    result = new EngineRunResult();
+                    result.Started = false;
+                    result.ExitCode = -1;
+                    result.LaunchError = ex.Message;
+                    result.LogPath = "";
+                    result.FinishedAtUtc = _utcNow();
+                }
+                PostToUi(delegate { CompleteAutoSelect(beforePids, result); });
+            });
+            return true;
+        }
+
+        private void CompleteAutoSelect(List<int> beforePids, EngineRunResult result)
+        {
+            if (result == null)
+            {
+                result = new EngineRunResult();
+                result.Started = false;
+                result.ExitCode = -1;
+                result.LaunchError = "нет результата";
+            }
+
+            LastEngineInfo info = new LastEngineInfo();
+            info.Kind = OperationKind.AutoSelect;
+            info.DisplayName = Strings.OperationAutoSelectDisplay;
+            info.AtLocal = _utcNow().ToLocalTime();
+            info.Started = result.Started;
+            info.ExitCode = result.Started ? (int?)result.ExitCode : null;
+            info.LogPath = result.LogPath ?? "";
+            info.LaunchError = result.LaunchError ?? "";
+            _lastEngine = info;
+            _lastLaunch = info;
+
+            RefreshRaw(true, true, true);
+            List<int> afterPids = _snapshot.Processes.Select(p => p.Pid).OrderBy(p => p).ToList();
+            bool pidChanged = !SetEquals(beforePids, afterPids);
+
+            string lastChoiceRaw = FlowsealConfigs.ReadLastChoice(_localAppData);
+            string winner = "";
+            bool configClaimed = false;
+            string activeSaveError = "";
+            bool conflictOrService = _snapshot.Kind == BypassKind.Conflict || _snapshot.Kind == BypassKind.ServiceManaged;
+
+            if (result.Started && result.ExitCode == 0 && !conflictOrService && pidChanged
+                && _snapshot.Kind == BypassKind.RunningManual && _snapshot.Processes.Count == 1)
+            {
+                string found = FlowsealConfigs.FindIgnoreCase(_configs, lastChoiceRaw);
+                if (found != null)
+                {
+                    winner = found;
+                    _selectedConfig = found;
+                    if (_settings != null)
+                    {
+                        _settings.SelectedConfig = found;
+                        TrySaveSettings();
+                    }
+                    ActiveRun run = new ActiveRun();
+                    run.Config = found;
+                    run.Source = "auto";
+                    run.StartedAtUtc = _utcNow();
+                    foreach (BypassProcessInfo process in _snapshot.Processes)
+                    {
+                        ActiveProcessInfo item = new ActiveProcessInfo();
+                        item.Name = process.Name;
+                        item.Pid = process.Pid;
+                        item.StartTimeUtc = process.StartTimeUtc;
+                        run.Processes.Add(item);
+                    }
+                    try
+                    {
+                        _activeStore.Save(run);
+                        _active = run;
+                        _previousActiveFileExists = true;
+                        configClaimed = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        activeSaveError = ex.Message;
+                        _active = null;
+                        _previousActiveFileExists = File.Exists(_activeStore.FilePath);
+                    }
+                }
+            }
+            if (!configClaimed) RefreshActiveMatching();
+            if (_probeResults != null) _probeStale = true;
+
+            EndBusy();
+            RebuildState();
+
+            OperationOutcome outcome = OutcomeBuilder.BuildAutoSelect(result, winner, pidChanged, configClaimed,
+                _snapshot.Processes.Count, conflictOrService, activeSaveError, lastChoiceRaw);
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.EngineResultLogFormat,
+                "автоподбор", result.Started, result.Started ? result.ExitCode.ToString() : "нет",
+                _snapshot.Processes.Count, result.LogPath ?? ""));
+            if (configClaimed && !string.IsNullOrEmpty(winner))
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.ConfigSelectedLogFormat, winner));
+            if (result.Started && (result.ExitCode == 0 || result.ExitCode == 2) && ShouldAutoProbeAfterLaunch()) RequestAutoProbe();
+            RaiseCompleted(outcome);
+        }
+
+        /// <summary>Проверка обновлений Flowseal и Zapret Tray по GitHub Releases (только проверка).</summary>
+        public bool TryCheckUpdates()
+        {
+            if (_busyKind != OperationKind.None) return false;
+            ReloadConfigsCore();
+            RefreshRaw(false, false, false);
+            RebuildState();
+            if (!_state.CanCheckUpdates) return false;
+
+            string dir = _settings.ZapretDir;
+            BeginBusy(OperationKind.CheckUpdates, Strings.OpCheckUpdates);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                UpdateCheckResult result;
+                try { result = _updateCheck.Check(dir); }
+                catch (Exception ex) { result = UpdateCheckService.ErrorResult(ex.Message, _utcNow()); }
+                if (result == null) result = UpdateCheckService.ErrorResult("нет результата", _utcNow());
+                PostToUi(delegate { CompleteUpdateCheck(result); });
+            });
+            return true;
+        }
+
+        private void CompleteUpdateCheck(UpdateCheckResult result)
+        {
+            if (result == null) result = UpdateCheckService.ErrorResult("нет результата", _utcNow());
+            _updateResults = result;
+            EndBusy();
+            RebuildState();
+            OperationOutcome outcome = OutcomeBuilder.BuildUpdates(result);
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.UpdateLogFormat,
+                result.Flowseal == null ? "" : result.Flowseal.Message,
+                result.ZapretTray == null ? "" : result.ZapretTray.Message));
             RaiseCompleted(outcome);
         }
     }

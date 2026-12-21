@@ -52,6 +52,7 @@ namespace ZapretTray.UI
     {
         private const int PollIntervalMs = 2000;
         private const int BusyTickMs = 500;
+        private const int StartupProbeDelayMs = 2000;
         private const int BalloonTimeoutMs = 3000;
         private const int BalloonTextMax = 250;
         private const int BalloonTitleMax = 60;
@@ -62,6 +63,7 @@ namespace ZapretTray.UI
         private readonly StatusForm _statusForm;
         private readonly System.Windows.Forms.Timer _pollTimer;
         private readonly System.Windows.Forms.Timer _busyTimer;
+        private readonly System.Windows.Forms.Timer _startupProbeTimer;
         private readonly Dictionary<TrayIconKind, Icon> _statusIcons;
         private readonly Icon _appIcon;
         private TrayIconKind? _currentIconKind;
@@ -77,7 +79,10 @@ namespace ZapretTray.UI
 
             _statusForm = new StatusForm(_appIcon);
             _statusForm.StartRequested += delegate { ConfirmAndStart(); };
-            _statusForm.StopRequested += delegate { _controller.TryStopBypass(); };
+            _statusForm.StopRequested += delegate { if (!_exiting) _controller.TryStopBypass(); };
+            _statusForm.AutoSelectRequested += delegate { ConfirmAndAutoSelect(); };
+            _statusForm.ProbeRequested += delegate { if (!_exiting) _controller.TryProbe(); };
+            _statusForm.CheckUpdatesRequested += delegate { CheckUpdates(); };
             _statusForm.RestartDiscordRequested += delegate { ConfirmAndRestartDiscord(); };
             _statusForm.RemovePinsRequested += delegate { ConfirmAndRemovePins(); };
             _statusForm.ChooseFolderRequested += delegate { ChooseFolder(); };
@@ -88,6 +93,8 @@ namespace ZapretTray.UI
 
             _menu = new ContextMenuStrip();
             _menu.ShowItemToolTips = true;
+            _menu.Renderer = new TrayMenuRenderer();
+            _menu.Font = Theme.Font(10f, FontStyle.Regular);
             _menu.Opening += delegate
             {
                 if (_exiting) return;
@@ -125,10 +132,28 @@ namespace ZapretTray.UI
                 else _busyTimer.Stop();
             };
 
+            // Автопроверка Discord/YouTube через 2 с после старта трея (один раз, не по таймеру).
+            _startupProbeTimer = new System.Windows.Forms.Timer();
+            _startupProbeTimer.Interval = StartupProbeDelayMs;
+            _startupProbeTimer.Tick += delegate
+            {
+                _startupProbeTimer.Stop();
+                if (_exiting) return;
+                _controller.TryAutoProbeOnStartup();
+            };
+            _startupProbeTimer.Start();
+
             _controller.StateChanged += OnStateChanged;
             _controller.OperationCompleted += OnOperationCompleted;
+            _controller.AutoProbeRequested += OnAutoProbeRequested;
 
             ApplyState(_controller.State);
+        }
+
+        private void OnAutoProbeRequested(object sender, EventArgs e)
+        {
+            if (_exiting) return;
+            _controller.TryProbe();
         }
 
         private void OnStateChanged(object sender, EventArgs e)
@@ -233,19 +258,24 @@ namespace ZapretTray.UI
                 delegate { ConfirmAndRestartDiscord(); });
             AddAction(Strings.MenuRemovePins, s.CanRemovePins, s.RemovePinsBlockedReason,
                 delegate { ConfirmAndRemovePins(); });
-
-            // Группа шага 2 («Проверить», «Подобрать автоматически») добавляется здесь
-            // отдельной группой с разделителем.
-
             _menu.Items.Add(new ToolStripSeparator());
 
-            // Группа 3: папка, лог, справка
+            // Группа 2 (шаг 2): автоподбор и проверка Discord/YouTube
+            ToolStripMenuItem autoItem = AddAction(Strings.MenuAutoSelect, s.CanAutoSelect, s.AutoSelectBlockedReason,
+                delegate { ConfirmAndAutoSelect(); });
+            autoItem.ToolTipText = s.CanAutoSelect ? Strings.HintAutoSelect : (s.AutoSelectBlockedReason ?? "");
+            AddAction(Strings.MenuProbe, s.CanProbe, s.CanProbe ? "" : s.ProbeBlockedReason,
+                delegate { CheckProbe(); });
+            _menu.Items.Add(new ToolStripSeparator());
+
+            // Группа 3: папка, лог, обновления, справка
             AddAction(Strings.MenuOpenFolder, s.CanOpenZapretFolder,
                 s.CanOpenZapretFolder ? "" : Strings.OpenFolderMissing, delegate { OpenZapretFolder(); });
             AddAction(Strings.MenuOpenLog, true, "", delegate { OpenLog(); });
-
-            // Группа шага 3 (обновления, автозапуск, цепочка) добавляется здесь
-            // отдельной группой с разделителем.
+            ToolStripMenuItem updatesItem = AddAction(Strings.MenuCheckUpdates, s.CanCheckUpdates,
+                s.CanCheckUpdates ? "" : s.CheckUpdatesBlockedReason, delegate { CheckUpdates(); });
+            if (s.CanCheckUpdates && s.Updates != null && s.Updates.AnyUpdate)
+                updatesItem.ToolTipText = Strings.HintUpdateInstallNextStep;
 
             AddAction(Strings.MenuChooseFolder, s.CanChooseFolder, s.ChooseFolderBlockedReason,
                 delegate { ChooseFolder(); });
@@ -328,6 +358,26 @@ namespace ZapretTray.UI
             if (_exiting || !_controller.State.CanStart) return;
             if (AnyDiscordRunning() && !Confirm(Strings.ConfirmDiscordRestart)) return;
             _controller.TryStartLaunchAlt();
+        }
+
+        private void ConfirmAndAutoSelect()
+        {
+            if (_exiting || !_controller.State.CanAutoSelect) return;
+            string text = AnyDiscordRunning() ? Strings.ConfirmAutoSelectDiscord : Strings.ConfirmAutoSelect;
+            if (!Confirm(text)) return;
+            _controller.TryAutoSelect();
+        }
+
+        private void CheckProbe()
+        {
+            if (_exiting) return;
+            _controller.TryProbe();
+        }
+
+        private void CheckUpdates()
+        {
+            if (_exiting || !_controller.State.CanCheckUpdates) return;
+            _controller.TryCheckUpdates();
         }
 
         private void ConfirmAndRestartDiscord()
@@ -458,7 +508,14 @@ namespace ZapretTray.UI
             _cleanedUp = true;
             try { _pollTimer.Stop(); _pollTimer.Dispose(); } catch (Exception) { }
             try { _busyTimer.Stop(); _busyTimer.Dispose(); } catch (Exception) { }
-            try { _controller.StateChanged -= OnStateChanged; _controller.OperationCompleted -= OnOperationCompleted; } catch (Exception) { }
+            try { _startupProbeTimer.Stop(); _startupProbeTimer.Dispose(); } catch (Exception) { }
+            try
+            {
+                _controller.StateChanged -= OnStateChanged;
+                _controller.OperationCompleted -= OnOperationCompleted;
+                _controller.AutoProbeRequested -= OnAutoProbeRequested;
+            }
+            catch (Exception) { }
             try
             {
                 _notifyIcon.Visible = false;
