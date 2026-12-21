@@ -105,6 +105,29 @@ namespace ZapretTray.Core
             return name.Trim();
         }
 
+        /// <summary>0.5.0: строка закреплённого ALT для окна и tooltip.</summary>
+        public static string PinnedLine(string pinnedConfig)
+        {
+            if (string.IsNullOrEmpty(pinnedConfig) || pinnedConfig.Trim().Length == 0) return "";
+            return string.Format(Strings.PinnedLineFormat, ShortConfigName(pinnedConfig));
+        }
+
+        /// <summary>Короткая подпись статуса для tooltip рядом с закреплённым ALT.</summary>
+        public static string ShortStatusLabel(TrayIconKind kind)
+        {
+            switch (kind)
+            {
+                case TrayIconKind.Busy: return Strings.TooltipShortBusy;
+                case TrayIconKind.NotConfigured: return Strings.TooltipShortNotConfigured;
+                case TrayIconKind.Conflict: return Strings.TooltipShortConflict;
+                case TrayIconKind.Off: return Strings.TooltipShortOff;
+                case TrayIconKind.Running: return Strings.TooltipShortRunning;
+                case TrayIconKind.DiscordFailed:
+                case TrayIconKind.EngineError: return Strings.TooltipShortError;
+                default: return Strings.TooltipShortAttention;
+            }
+        }
+
         public static string ClampTooltip(string text)
         {
             if (string.IsNullOrEmpty(text)) return Strings.AppTitle;
@@ -141,6 +164,9 @@ namespace ZapretTray.Core
             StatusVerdict v = new StatusVerdict();
             List<string> remarks = v.Remarks;
             DateTime localNow = s.EvaluatedAtLocal == default(DateTime) ? DateTime.Now : s.EvaluatedAtLocal;
+            // 0.5.0: пояснение автозапуска/отказа («закреплённый ALT не работает», «автоподбор отменён»).
+            string flowNotice = (s.FlowNotice ?? "").Trim();
+            if (flowNotice.Length > 0) remarks.Add(flowNotice);
 
             int procCount = s.Processes == null ? 0 : s.Processes.Count;
             bool running = procCount > 0;
@@ -240,8 +266,8 @@ namespace ZapretTray.Core
                 v.Color = StatusColor.Red;
                 v.IconKind = TrayIconKind.Off;
                 v.Title = Strings.VerdictRedTitle;
-                v.Description = Strings.VerdictOffDescription;
-                v.Tooltip = Strings.TooltipOff;
+                v.Description = flowNotice.Length > 0 ? flowNotice : Strings.VerdictOffDescription;
+                v.Tooltip = flowNotice.Length > 0 ? ClampTooltip(flowNotice) : Strings.TooltipOff;
                 remarks.Add(Strings.RemarkOffRunning);
                 Apply(s, v);
                 return;
@@ -322,8 +348,10 @@ namespace ZapretTray.Core
                 v.Color = StatusColor.Red;
                 v.IconKind = TrayIconKind.DiscordFailed;
                 v.Title = Strings.VerdictRedTitle;
-                v.Description = string.Format(Strings.VerdictDiscordFailedDescriptionFormat, discordFailReason);
-                v.Tooltip = Strings.TooltipDiscordFailed;
+                v.Description = flowNotice.Length > 0
+                    ? flowNotice
+                    : string.Format(Strings.VerdictDiscordFailedDescriptionFormat, discordFailReason);
+                v.Tooltip = flowNotice.Length > 0 ? ClampTooltip(flowNotice) : Strings.TooltipDiscordFailed;
                 Apply(s, v);
                 return;
             }
@@ -432,8 +460,9 @@ namespace ZapretTray.Core
             v.IconKind = TrayIconKind.Running;
             v.Title = Strings.VerdictGreenTitle;
             bool viaDoh = youtube != null && youtube.ViaDoh;
-            v.Description = string.Format(viaDoh ? Strings.VerdictGreenDescriptionDohFormat : Strings.VerdictGreenDescriptionFormat,
+            string greenDescription = string.Format(viaDoh ? Strings.VerdictGreenDescriptionDohFormat : Strings.VerdictGreenDescriptionFormat,
                 sourceLabel, shortName);
+            v.Description = flowNotice.Length > 0 ? flowNotice + " · " + greenDescription : greenDescription;
             v.Tooltip = ClampTooltip(string.Format(Strings.TooltipRunningFullFormat, shortName));
             Apply(s, v);
         }
@@ -451,6 +480,13 @@ namespace ZapretTray.Core
 
         private static void Apply(AppState s, StatusVerdict v)
         {
+            // 0.5.0: при закреплённом ALT tooltip содержит статус и строку закрепления.
+            if (s.IsPinned && !string.IsNullOrEmpty(s.PinnedConfig))
+            {
+                string pinnedLine = PinnedLine(s.PinnedConfig);
+                if (pinnedLine.Length > 0)
+                    v.Tooltip = ClampTooltip(ShortStatusLabel(v.IconKind) + " · " + pinnedLine);
+            }
             s.Verdict = v;
             s.IconKind = v.IconKind;
             s.Tooltip = ClampTooltip(v.Tooltip);

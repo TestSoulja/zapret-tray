@@ -569,6 +569,13 @@ namespace ZapretTray.Tests
                 RunGroup("auto-step4", TestCombinedAuto);
                 RunGroup("chain-step4", TestCombinedChain);
                 RunGroup("ui-step4", TestUiStep4);
+            RunGroup("ui-dark", TestUiDark);
+            RunGroup("startup-flow", TestStartupFlow);
+            RunGroup("startup-controller", TestStartupController);
+            RunGroup("pin", TestPin);
+            RunGroup("dialogs", TestDialogs);
+            RunGroup("geometry", TestGeometry);
+            RunGroup("icons-static", TestIconsStatic);
             }
             catch (Exception ex)
             {

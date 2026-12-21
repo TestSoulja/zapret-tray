@@ -9,15 +9,15 @@ using ZapretTray.Core;
 using ZapretTray.UI;
 
 [assembly: AssemblyTitle("Zapret Tray")]
-[assembly: AssemblyDescription("Zapret Tray — независимый трей-менеджер для Flowseal/zapret-discord-youtube 2.0.0")]
+[assembly: AssemblyDescription("Zapret Tray — автоматический однокнопочный подбор конфига (Discord + YouTube) для Flowseal/zapret-discord-youtube 2.0.0")]
 [assembly: AssemblyCompany("TestSoulja")]
 [assembly: AssemblyProduct("Zapret Tray")]
 [assembly: AssemblyCopyright("Copyright © 2026 TestSoulja")]
 [assembly: ComVisible(false)]
 [assembly: Guid("6b0f8e2c-5c1d-4a57-9d0e-7a1c2f3b4d5e")]
-[assembly: AssemblyVersion("0.4.0.0")]
-[assembly: AssemblyFileVersion("0.4.0.0")]
-[assembly: AssemblyInformationalVersion("0.4.0")]
+[assembly: AssemblyVersion("0.5.0.0")]
+[assembly: AssemblyFileVersion("0.5.0.0")]
+[assembly: AssemblyInformationalVersion("0.5.0")]
 
 namespace ZapretTray
 {
@@ -42,8 +42,10 @@ namespace ZapretTray
             {
                 if (!guard.IsOwner)
                 {
-                    MessageBox.Show(Strings.AlreadyRunning, Strings.AppTitle,
-                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    using (MessageDialog dialog = MessageDialog.Info(Strings.AppTitle, Strings.AppTitle, Strings.AlreadyRunning))
+                    {
+                        DialogOnTop.ShowModal(dialog, null);
+                    }
                     return 0;
                 }
 
@@ -52,8 +54,11 @@ namespace ZapretTray
                     LogFiles.AppendAppLog(logDir, string.Format(Strings.UnexpectedErrorFormat, e.Exception));
                     try
                     {
-                        MessageBox.Show(string.Format(Strings.UnexpectedErrorFormat, e.Exception.Message),
-                            Strings.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        using (MessageDialog dialog = MessageDialog.Error(Strings.AppTitle, Strings.AppTitle,
+                            string.Format(Strings.UnexpectedErrorFormat, e.Exception.Message)))
+                        {
+                            DialogOnTop.ShowModal(dialog, null);
+                        }
                     }
                     catch (Exception) { }
                 };
@@ -110,7 +115,7 @@ namespace ZapretTray
                                 detected ?? "", detected != null, controller.SettingsWereCorrupt,
                                 controller.SetZapretDirectory, appIcon))
                             {
-                                if (dialog.ShowDialog() != DialogResult.OK)
+                                if (DialogOnTop.ShowModal(dialog, null) != DialogResult.OK)
                                 {
                                     LogFiles.AppendAppLog(logDir, "Первый запуск отменён пользователем.");
                                     return 0;
@@ -127,8 +132,15 @@ namespace ZapretTray
                 catch (Exception ex)
                 {
                     LogFiles.AppendAppLog(logDir, string.Format(Strings.UnexpectedErrorFormat, ex));
-                    MessageBox.Show(string.Format(Strings.UnexpectedErrorFormat, ex.Message),
-                        Strings.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    try
+                    {
+                        using (MessageDialog dialog = MessageDialog.Error(Strings.AppTitle, Strings.AppTitle,
+                            string.Format(Strings.UnexpectedErrorFormat, ex.Message)))
+                        {
+                            DialogOnTop.ShowModal(dialog, null);
+                        }
+                    }
+                    catch (Exception) { }
                     return 1;
                 }
             }

@@ -225,7 +225,7 @@ namespace ZapretTray
         // О программе
         public const string AboutTitle = "О программе Zapret Tray";
         public const string AboutHeaderFormat = "Zapret Tray {0}";
-        public const string AboutIndependent = "Независимый трей-менеджер для Flowseal/zapret-discord-youtube 2.0.0. Не является официальным продуктом Flowseal.";
+        public const string AboutIndependent = "Автоматический однокнопочный подбор конфига (Discord + YouTube) для Flowseal/zapret-discord-youtube 2.0.0. Независимый проект, не является официальным продуктом Flowseal.";
         public const string AboutEngineFormat = "Движок: TestSoulja/discord-media-hosts-fix {0} (тег {1}), без изменений.\nСодержимое = v{0} (коммит {2}), вшитый файл с CRLF, sha256 {3}.";
         public const string AboutLicenseLabel = "Лицензия Zapret Tray (MIT) и уведомление движка:";
         public const string AboutResourceMissingFormat = "Не удалось прочитать встроенный ресурс: {0}";
@@ -719,5 +719,63 @@ namespace ZapretTray
         public const string UpdateTrayRowUpdatedFormat = "Zapret Tray: {0} → {1} — обновлено";
         public const string ChainLaunchConfirmFormat = "Цепочка запустит выбранный ALT «{0}» через движок. Продолжить?";
         public const string UpdateFlowsealRowUpdatedFormat = "Flowseal: {0} → {1} — обновлено";
+
+        // ======================= 0.5.0: автозапуск автоподбора при старте =======================
+        public const string OpStartupAutoSelect = "Автозапуск: проверка и автоподбор ALT";
+        public const string StartupDiscordNotOkReason = "Discord-медиа не отвечает";
+        public const string StartupFlowLogStart = "Автозапуск при старте: начало (закреплённый → сохранённый → автоподбор)";
+        public const string StartupFlowLogPrefix = "Автозапуск при старте: ";
+        public const string StartupFlowLogPinnedOkFormat = "закреплённый ALT {0} работает (YouTube: {1})";
+        public const string StartupFlowLogSavedOkFormat = "сохранённый ALT {0} работает (Discord и YouTube OK) — оставлен";
+        public const string StartupPinnedNotFoundFormat = "Закреплённый ALT «{0}» не работает: не найден в папке Flowseal. Автоподбор не запускался.";
+        public const string StartupPinnedFailedFormat = "Закреплённый ALT {0} не работает: {1}. Автоподбор не запускался.";
+        public const string StartupFlowDeclinedReason = "Автоподбор отменён: перезапуск открытого Discord не подтверждён.";
+        public const string StartupSavedFailedNoteFormat = "сохранённый ALT {0} не сработал ({1})";
+        public const string StartupFlowCancelledReason = "Автоподбор отменён пользователем.";
+        public const string StartupAutoSelectFailedFormat = "Автоподбор не подтверждён: {0}";
+        public const string StartupNotConfirmedNotice = "Автоподбор не подтвердил Discord — перебор не запускался.";
+        public const string StartupDiscordRestartTitle = "Перезапуск Discord";
+        public const string StartupDiscordRestartHeader = "Перезапустить Discord?";
+        public const string StartupDiscordRestartQuestion = "Zapret Tray перезапустит Discord, чтобы подобрать/запустить конфиг. Продолжить?";
+        public const string StartupDiscordConfigChoiceFormat = "ALT {0}";
+        public const string ChainPinnedAlreadyRunningFormat = "закреплённый ALT {0} уже работает — проверен";
+        public const string ChainSavedAlreadyRunningFormat = "сохранённый ALT {0} уже работает — проверен";
+
+        // ======================= 0.5.0: ручная фиксация ALT (pin) =======================
+        public const string MenuPinAltFormat = "Закрепить ALT «{0}»";
+        public const string MenuUnpinAlt = "Снять закрепление";
+        public const string PinCheckBox = "Закрепить этот ALT";
+        public const string AccessiblePinCheck = "Закрепить выбранный ALT";
+        public const string PinnedLineFormat = "Закреплён: {0} — автоподбор его не меняет";
+        public const string PinnedDialogTitle = "Закрепление ALT";
+        public const string PinnedQuestionChangeHeader = "Сменить закреплённый ALT?";
+        public const string PinnedQuestionChangeFormat = "Сменить закреплённый ALT на «{0}»?";
+        public const string PinnedQuestionAutoSelectHeader = "Снять закрепление и подобрать?";
+        public const string PinnedQuestionAutoSelectFormat = "ALT {0} закреплён. Снять закрепление и подобрать?";
+        public const string PinnedLogSetFormat = "Закреплён ALT: {0}";
+        public const string PinnedLogCleared = "Закрепление ALT снято";
+        public const string PinNotFoundFormat = "ALT «{0}» не найден в папке Flowseal.";
+        public const string PinnedBadgePrefix = "Закреплён: ";
+
+        // ======================= 0.5.0: короткие подписи статуса для tooltip =======================
+        public const string TooltipShortBusy = "Выполняется";
+        public const string TooltipShortNotConfigured = "Не настроено";
+        public const string TooltipShortConflict = "Конфликт";
+        public const string TooltipShortOff = "Выключен";
+        public const string TooltipShortAttention = "Внимание";
+        public const string TooltipShortRunning = "Работает";
+        public const string TooltipShortError = "Ошибка";
+
+        // ======================= 0.5.0: собственные тёмные модальные диалоги =======================
+        public const string DialogButtonOk = "OK";
+        public const string DialogConfirmTitle = "Подтверждение";
+        public const string DialogDefaultNoConfirmHint = "По умолчанию выбрано «Нет».";
+        public const string DialogDefaultOkHint = "Enter или Esc — закрыть.";
+        public const string AccessibleDialogMessage = "Текст сообщения";
+        public const string AccessibleDialogHeading = "Заголовок сообщения";
+        public const string AccessibleDialogIconError = "Ошибка";
+        public const string AccessibleDialogIconWarning = "Предупреждение";
+        public const string AccessibleDialogIconInfo = "Сообщение";
+        public const string AccessibleDialogIconQuestion = "Вопрос";
     }
 }

@@ -11,12 +11,18 @@ namespace ZapretTray.Core
         public int Schema { get; set; }
         public string ZapretDir { get; set; }
         public string SelectedConfig { get; set; }
+        // 0.5.0: ручная фиксация ALT (пусто = не закреплён).
+        public string PinnedConfig { get; set; }
+        // Неизвестные поля из settings.json: сохраняются при записи, схема не ломается.
+        internal Dictionary<string, object> ExtraFields { get; set; }
 
         public AppSettings()
         {
             Schema = SettingsStore.CurrentSchema;
             ZapretDir = "";
             SelectedConfig = "";
+            PinnedConfig = "";
+            ExtraFields = new Dictionary<string, object>(StringComparer.Ordinal);
         }
     }
 
@@ -76,15 +82,25 @@ namespace ZapretTray.Core
 
                 object dirValue;
                 object cfgValue;
+                object pinValue;
                 obj.TryGetValue("zapretDir", out dirValue);
                 obj.TryGetValue("selectedConfig", out cfgValue);
+                obj.TryGetValue("pinnedConfig", out pinValue);
                 if (dirValue != null && !(dirValue is string)) throw new FormatException("zapretDir");
                 if (cfgValue != null && !(cfgValue is string)) throw new FormatException("selectedConfig");
+                if (pinValue != null && !(pinValue is string)) throw new FormatException("pinnedConfig");
 
                 AppSettings settings = new AppSettings();
                 settings.Schema = schema;
                 settings.ZapretDir = dirValue == null ? "" : ((string)dirValue).Trim();
                 settings.SelectedConfig = cfgValue == null ? "" : ((string)cfgValue).Trim();
+                // Старые settings.json без pinnedConfig читаются: поле пустое.
+                settings.PinnedConfig = pinValue == null ? "" : ((string)pinValue).Trim();
+                foreach (KeyValuePair<string, object> pair in obj)
+                {
+                    if (pair.Key == "schema" || pair.Key == "zapretDir" || pair.Key == "selectedConfig" || pair.Key == "pinnedConfig") continue;
+                    settings.ExtraFields[pair.Key] = pair.Value;
+                }
                 return settings;
             }
             catch (Exception)
@@ -115,9 +131,14 @@ namespace ZapretTray.Core
             if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
 
             Dictionary<string, object> obj = new Dictionary<string, object>();
+            if (settings.ExtraFields != null)
+            {
+                foreach (KeyValuePair<string, object> pair in settings.ExtraFields) obj[pair.Key] = pair.Value;
+            }
             obj["schema"] = CurrentSchema;
             obj["zapretDir"] = settings.ZapretDir ?? "";
             obj["selectedConfig"] = settings.SelectedConfig ?? "";
+            obj["pinnedConfig"] = settings.PinnedConfig ?? "";
 
             JavaScriptSerializer serializer = new JavaScriptSerializer();
             string json = serializer.Serialize(obj);

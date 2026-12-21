@@ -24,7 +24,7 @@ foreach ($dir in @('src\ZapretTray\Core', 'src\ZapretTray\Resources')) {
     $src += @(Get-ChildItem -LiteralPath (Join-Path $root $dir) -Filter '*.cs' -File | ForEach-Object { $_.FullName })
 }
 $ui = Join-Path $root 'src\ZapretTray\UI'
-foreach ($name in @('IconFactory.cs', 'Theme.cs', 'AboutForm.cs', 'StatusForm.cs', 'FirstRunDialog.cs', 'UpdateDialog.cs')) {
+foreach ($name in @('IconFactory.cs', 'Theme.cs', 'AboutForm.cs', 'StatusForm.cs', 'FirstRunDialog.cs', 'UpdateDialog.cs', 'ConfirmDialog.cs')) {
     $src += Join-Path $ui $name
 }
 $src += @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | ForEach-Object { $_.FullName })

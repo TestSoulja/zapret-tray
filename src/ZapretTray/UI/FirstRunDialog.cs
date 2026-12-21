@@ -7,7 +7,7 @@ using ZapretTray.Core;
 namespace ZapretTray.UI
 {
     /// <summary>
-    /// Первый запуск в стиле 0.2.0: предлагает папку Flowseal, внутри которой лежит exe,
+    /// Первый запуск в тёмной теме 0.5.0: предлагает папку Flowseal, внутри которой лежит exe,
     /// либо ручной выбор. Произвольного поиска по диску не выполняет.
     /// </summary>
     public sealed class FirstRunDialog : Form
@@ -49,7 +49,7 @@ namespace ZapretTray.UI
 
             CardPanel card = new CardPanel();
             card.UiScale = _scale;
-            card.LogicalRadius = 16;
+            card.Padding = new Padding(Px(8));
             card.Dock = DockStyle.Fill;
             card.AccessibleName = Strings.FirstRunTitle;
             Controls.Add(card);
@@ -57,7 +57,7 @@ namespace ZapretTray.UI
             Panel inner = new Panel();
             inner.Dock = DockStyle.Fill;
             inner.BackColor = Theme.CardBackground;
-            inner.Padding = new Padding(Px(24), Px(20), Px(24), Px(20));
+            inner.Padding = new Padding(Px(16), Px(16), Px(16), Px(16));
             card.Controls.Add(inner);
 
             TableLayoutPanel root = new TableLayoutPanel();
@@ -95,7 +95,7 @@ namespace ZapretTray.UI
             description.BackColor = Theme.CardBackground;
             description.AutoSize = true;
             description.MaximumSize = new Size(Px(610), 0);
-            description.Margin = new Padding(0, 0, 0, Px(10));
+            description.Margin = new Padding(0, 0, 0, Px(12));
             root.Controls.Add(description, 0, 1);
 
             string notice = "";
@@ -109,7 +109,7 @@ namespace ZapretTray.UI
             noticeLabel.UseMnemonic = false;
             noticeLabel.Text = notice;
             noticeLabel.Font = Theme.Font(10f * _fontSim, FontStyle.Bold);
-            noticeLabel.ForeColor = Theme.PrimaryButton;
+            noticeLabel.ForeColor = Theme.MarkOk;
             noticeLabel.BackColor = Theme.CardBackground;
             noticeLabel.AutoSize = true;
             noticeLabel.MaximumSize = new Size(Px(610), 0);
@@ -123,7 +123,7 @@ namespace ZapretTray.UI
             folderRow.BackColor = Theme.CardBackground;
             folderRow.ColumnCount = 3;
             folderRow.RowCount = 1;
-            folderRow.Margin = new Padding(0, 0, 0, Px(10));
+            folderRow.Margin = new Padding(0, 0, 0, Px(12));
             folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -135,27 +135,30 @@ namespace ZapretTray.UI
             folderLabel.BackColor = Theme.CardBackground;
             folderLabel.AutoSize = true;
             folderLabel.Anchor = AnchorStyles.Left;
-            folderLabel.Margin = new Padding(0, 0, Px(10), 0);
+            folderLabel.Margin = new Padding(0, 0, Px(12), 0);
             folderRow.Controls.Add(folderLabel, 0, 0);
 
-            _pathBox = new TextBox();
+            InputHostPanel pathHost = new InputHostPanel();
+            pathHost.Dock = DockStyle.Fill;
+            pathHost.Height = Px(Theme.ButtonHeight);
+            pathHost.MinimumSize = new Size(0, Px(Theme.ButtonHeight));
+            pathHost.Padding = new Padding(Px(8), Px(6), Px(8), Px(6));
+            pathHost.Margin = new Padding(0, 0, Px(8), 0);
+            _pathBox = new DarkTextBox();
             _pathBox.Text = initialPath ?? "";
             _pathBox.Dock = DockStyle.Fill;
             _pathBox.Font = Theme.Font(10f * _fontSim, FontStyle.Regular);
-            _pathBox.BackColor = Color.White;
-            _pathBox.ForeColor = Theme.TextPrimary;
-            _pathBox.BorderStyle = BorderStyle.FixedSingle;
-            _pathBox.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            _pathBox.Margin = new Padding(0, Px(4), Px(8), 0);
             _pathBox.AccessibleName = Strings.FirstRunFolderLabel;
             _pathBox.TabIndex = 0;
-            folderRow.Controls.Add(_pathBox, 1, 0);
+            pathHost.Attach(_pathBox);
+            pathHost.Controls.Add(_pathBox);
+            folderRow.Controls.Add(pathHost, 1, 0);
 
             FlatButton browse = new FlatButton();
             browse.StyleKind = FlatButtonStyle.Secondary;
             browse.Text = Strings.ButtonBrowse;
             browse.Font = Theme.Font(10f * _fontSim, FontStyle.Bold);
-            browse.Size = new Size(Px(112), Px(38));
+            browse.Size = new Size(Px(112), Px(Theme.ButtonHeight));
             browse.Margin = new Padding(0);
             browse.AccessibleName = "Обзор: выбрать папку Flowseal 2.0.0";
             browse.TabIndex = 1;
@@ -176,7 +179,7 @@ namespace ZapretTray.UI
             cancel.StyleKind = FlatButtonStyle.Secondary;
             cancel.Text = Strings.ButtonCancel;
             cancel.Font = Theme.Font(10f * _fontSim, FontStyle.Bold);
-            cancel.Size = new Size(Px(112), Px(38));
+            cancel.Size = new Size(Px(112), Px(Theme.ButtonHeight));
             cancel.Margin = new Padding(0);
             cancel.DialogResult = DialogResult.Cancel;
             cancel.AccessibleName = Strings.ButtonCancel;
@@ -185,7 +188,7 @@ namespace ZapretTray.UI
             ok.StyleKind = FlatButtonStyle.Primary;
             ok.Text = Strings.ButtonOk;
             ok.Font = Theme.Font(10f * _fontSim, FontStyle.Bold);
-            ok.Size = new Size(Px(124), Px(38));
+            ok.Size = new Size(Px(112), Px(Theme.ButtonHeight));
             ok.Margin = new Padding(0, 0, Px(8), 0);
             ok.AccessibleName = "OK: применить выбранную папку";
             ok.TabIndex = 3;
@@ -198,9 +201,22 @@ namespace ZapretTray.UI
             CancelButton = cancel;
             Shown += delegate
             {
+                Theme.ApplyDarkTitleBar(this);
                 _pathBox.Focus();
                 _pathBox.SelectAll();
             };
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Theme.ApplyDarkTitleBar(this);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            Theme.ApplyDarkTitleBar(this);
         }
 
         private float DetectScale()
@@ -238,7 +254,7 @@ namespace ZapretTray.UI
                     if (current.Length > 0 && Directory.Exists(current)) dialog.SelectedPath = current;
                 }
                 catch (Exception) { }
-                if (dialog.ShowDialog(this) == DialogResult.OK)
+                if (DialogOnTop.ShowFolder(dialog, this) == DialogResult.OK)
                 {
                     _pathBox.Text = dialog.SelectedPath;
                 }
@@ -251,16 +267,22 @@ namespace ZapretTray.UI
             string validation = FlowsealConfigs.ValidateFolder(path);
             if (validation != null)
             {
-                MessageBox.Show(this, string.Format(Strings.FirstRunInvalidFormat, validation),
-                    Strings.FirstRunInvalidTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                using (MessageDialog message = MessageDialog.Warning(Strings.FirstRunInvalidTitle,
+                    Strings.FirstRunInvalidTitle, string.Format(Strings.FirstRunInvalidFormat, validation)))
+                {
+                    DialogOnTop.ShowModal(message, this);
+                }
                 return;
             }
 
             string error = _applyFolder(path);
             if (error != null)
             {
-                MessageBox.Show(this, error, Strings.FirstRunInvalidTitle,
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                using (MessageDialog message = MessageDialog.Warning(Strings.FirstRunInvalidTitle,
+                    Strings.FirstRunInvalidTitle, error))
+                {
+                    DialogOnTop.ShowModal(message, this);
+                }
                 return;
             }
             SelectedPath = path;

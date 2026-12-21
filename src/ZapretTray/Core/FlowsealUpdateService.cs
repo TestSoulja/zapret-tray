@@ -128,7 +128,8 @@ namespace ZapretTray.Core
 
     /// <summary>
     /// Обновление Flowseal 2.0.0 из официального GitHub Releases: staging, бэкап, сохранение
-    /// lists\*user*.txt и last-config.txt, полный откат при любой ошибке замены.
+    /// lists\*user*.txt, last-config.txt и собственных ZapretTray.exe / ZapretTray.exe.old,
+    /// полный откат при любой ошибке замены.
     /// </summary>
     public sealed class FlowsealUpdateService : IFlowsealUpdateService
     {
@@ -142,6 +143,13 @@ namespace ZapretTray.Core
             "last-config.txt",
             Path.Combine("lists", "list-general-user.txt"),
             Path.Combine("lists", "list-exclude-user.txt")
+        };
+
+        /// <summary>Собственные файлы Zapret Tray в папке Flowseal (основной сценарий — exe лежит рядом с general.bat).</summary>
+        private static readonly string[] OwnFiles = new string[]
+        {
+            "ZapretTray.exe",
+            "ZapretTray.exe.old"
         };
 
         private static readonly uint[] CrcTable = BuildCrcTable();
@@ -468,6 +476,20 @@ namespace ZapretTray.Core
                     log.Write("Сохранён пользовательский файл: " + relative);
                 }
 
+                // 4b. Собственные файлы Zapret Tray (exe рядом с Flowseal): копия во временную папку,
+                // при замене не удаляются и возвращаются в zapretDir, даже если exe запущен из этой папки.
+                string ownDir = Path.Combine(tempDir, "own");
+                List<string> ownFilesPresent = new List<string>();
+                foreach (string relative in OwnFiles)
+                {
+                    string oldPath = UpdateFiles.ResolveUnderRoot(zapretDir, relative);
+                    if (!File.Exists(oldPath)) continue;
+                    Directory.CreateDirectory(ownDir);
+                    File.Copy(oldPath, Path.Combine(ownDir, relative), true);
+                    ownFilesPresent.Add(relative);
+                    log.Write("Сохранён собственный файл: " + relative);
+                }
+
                 // 5. Остановка только ручного bypass (служба не трогается).
                 bool manualWasRunning = snapshot.Kind == BypassKind.RunningManual;
                 result.ManualWasRunning = manualWasRunning;
@@ -505,10 +527,11 @@ namespace ZapretTray.Core
                 try
                 {
                     if (BeforeSwapHook != null) BeforeSwapHook(zapretDir);
-                    UpdateFiles.DeleteDirectoryContents(zapretDir);
-                    UpdateFiles.CopyDirectory(flowsealRoot, zapretDir);
+                    UpdateFiles.DeleteDirectoryContents(zapretDir, OwnFiles);
+                    UpdateFiles.CopyDirectory(flowsealRoot, zapretDir, OwnFiles);
                     if (AfterCopyHook != null) AfterCopyHook(zapretDir);
-                    VerifyInstalled(zapretDir, flowsealRoot, plan.LatestVersion);
+                    RestoreOwnFiles(zapretDir, ownDir, ownFilesPresent, log);
+                    VerifyInstalled(zapretDir, flowsealRoot, plan.LatestVersion, ownFilesPresent.ToArray());
                 }
                 catch (Exception ex)
                 {
@@ -656,9 +679,23 @@ namespace ZapretTray.Core
             }
         }
 
-        private static void VerifyInstalled(string zapretDir, string flowsealRoot, string expectedVersion)
+        private static void RestoreOwnFiles(string zapretDir, string ownDir, List<string> ownFiles, UpdateLogFile log)
         {
-            if (!UpdateFiles.TreesHaveSameFiles(flowsealRoot, zapretDir))
+            foreach (string relative in ownFiles)
+            {
+                string saved = Path.Combine(ownDir, relative);
+                if (!File.Exists(saved)) continue;
+                string target = UpdateFiles.ResolveUnderRoot(zapretDir, relative);
+                if (UpdateFiles.FilesEqual(saved, target)) continue;
+                File.Copy(saved, target, true);
+                log.Write("Возвращён собственный файл: " + relative);
+            }
+        }
+
+        private static void VerifyInstalled(string zapretDir, string flowsealRoot, string expectedVersion, string[] allowedOwnFiles)
+        {
+            // В zapretDir допустимы только собственные файлы Zapret Tray (exe/.old), произвольный чужой файл — ошибка.
+            if (!UpdateFiles.TreesHaveSameFiles(flowsealRoot, zapretDir, allowedOwnFiles))
                 throw new IOException(string.Format(Strings.UpdateFlowsealVerifyFailedFormat, "состав файлов не совпадает"));
             if (!File.Exists(Path.Combine(Path.Combine(zapretDir, "bin"), "winws2.exe")))
                 throw new IOException(string.Format(Strings.UpdateFlowsealVerifyFailedFormat, "нет bin\\winws2.exe"));
@@ -679,8 +716,17 @@ namespace ZapretTray.Core
             error = "";
             try
             {
-                UpdateFiles.DeleteDirectoryContents(zapretDir);
-                UpdateFiles.CopyDirectory(backupDir, zapretDir);
+                // Собственные файлы, уже совпадающие с бэкапом (в т.ч. запущенный exe), не удаляем и не перезаписываем.
+                List<string> ownKeep = new List<string>();
+                foreach (string relative in OwnFiles)
+                {
+                    string current = UpdateFiles.ResolveUnderRoot(zapretDir, relative);
+                    string saved = UpdateFiles.ResolveUnderRoot(backupDir, relative);
+                    if (UpdateFiles.FilesEqual(saved, current)) ownKeep.Add(relative);
+                }
+                string[] keep = ownKeep.ToArray();
+                UpdateFiles.DeleteDirectoryContents(zapretDir, keep);
+                UpdateFiles.CopyDirectory(backupDir, zapretDir, keep);
                 if (!UpdateFiles.TreesHaveSameFiles(backupDir, zapretDir))
                 {
                     error = "состав файлов не совпадает с бэкапом";

@@ -113,8 +113,32 @@ namespace ZapretTray.Core
             return combined;
         }
 
+        /// <summary>Побайтовое (по SHA-256) сравнение двух файлов.</summary>
+        public static bool FilesEqual(string left, string right)
+        {
+            try
+            {
+                if (!File.Exists(left) || !File.Exists(right)) return false;
+                if (new FileInfo(left).Length != new FileInfo(right).Length) return false;
+                return string.Equals(Sha256File(left), Sha256File(right), StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         /// <summary>Копирует дерево каталогов без ссылок; назначение создаётся заново или дополняется.</summary>
         public static void CopyDirectory(string source, string destination)
+        {
+            CopyDirectory(source, destination, null);
+        }
+
+        /// <summary>
+        /// Копирует дерево каталогов без ссылок; файлы верхнего уровня из skipExistingTopLevelNames
+        /// не перезаписываются, если уже существуют в назначении (собственные файлы Zapret Tray).
+        /// </summary>
+        public static void CopyDirectory(string source, string destination, string[] skipExistingTopLevelNames)
         {
             if (!Directory.Exists(source)) throw new DirectoryNotFoundException(source);
             EnsureNoReparsePoints(source);
@@ -129,6 +153,7 @@ namespace ZapretTray.Core
             {
                 string rel = MakeRelative(source, file);
                 string target = ResolveUnderRoot(destination, rel);
+                if (IsTopLevelName(rel) && ContainsName(skipExistingTopLevelNames, rel) && File.Exists(target)) continue;
                 string parent = Path.GetDirectoryName(target);
                 if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
                 File.Copy(file, target, true);
@@ -138,15 +163,30 @@ namespace ZapretTray.Core
         /// <summary>Сравнивает деревья по относительным путям файлов и размерам.</summary>
         public static bool TreesHaveSameFiles(string left, string right)
         {
+            return TreesHaveSameFiles(left, right, null);
+        }
+
+        /// <summary>
+        /// Сравнивает деревья по относительным путям и размерам; в right допускаются дополнительные
+        /// файлы верхнего уровня из allowedExtraTopLevelNames (собственные файлы Zapret Tray).
+        /// </summary>
+        public static bool TreesHaveSameFiles(string left, string right, string[] allowedExtraTopLevelNames)
+        {
             try
             {
                 Dictionary<string, long> a = ListFiles(left);
                 Dictionary<string, long> b = ListFiles(right);
-                if (a.Count != b.Count) return false;
+                Dictionary<string, long> effective = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                foreach (KeyValuePair<string, long> pair in b)
+                {
+                    if (!a.ContainsKey(pair.Key) && IsTopLevelName(pair.Key) && ContainsName(allowedExtraTopLevelNames, pair.Key)) continue;
+                    effective[pair.Key] = pair.Value;
+                }
+                if (a.Count != effective.Count) return false;
                 foreach (KeyValuePair<string, long> pair in a)
                 {
                     long size;
-                    if (!b.TryGetValue(pair.Key, out size) || size != pair.Value) return false;
+                    if (!effective.TryGetValue(pair.Key, out size) || size != pair.Value) return false;
                 }
                 return true;
             }
@@ -154,6 +194,21 @@ namespace ZapretTray.Core
             {
                 return false;
             }
+        }
+
+        private static bool IsTopLevelName(string relative)
+        {
+            return !string.IsNullOrEmpty(relative) && relative.IndexOf('\\') < 0 && relative.IndexOf('/') < 0;
+        }
+
+        private static bool ContainsName(string[] names, string name)
+        {
+            if (names == null || string.IsNullOrEmpty(name)) return false;
+            foreach (string item in names)
+            {
+                if (string.Equals(item, name, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
         }
 
         private static Dictionary<string, long> ListFiles(string root)
@@ -181,10 +236,20 @@ namespace ZapretTray.Core
         /// <summary>Удаляет всё содержимое папки, не выходя за её пределы и не заходя в ссылки.</summary>
         public static void DeleteDirectoryContents(string root)
         {
+            DeleteDirectoryContents(root, null);
+        }
+
+        /// <summary>
+        /// Удаляет содержимое папки, не выходя за её пределы и не заходя в ссылки; файлы верхнего уровня
+        /// из keepTopLevelNames не удаляются (собственные файлы Zapret Tray, в т.ч. запущенный exe).
+        /// </summary>
+        public static void DeleteDirectoryContents(string root, string[] keepTopLevelNames)
+        {
             if (!Directory.Exists(root)) return;
             EnsureNoReparsePoints(root);
             foreach (string file in Directory.GetFiles(root))
             {
+                if (ContainsName(keepTopLevelNames, Path.GetFileName(file))) continue;
                 FileAttributes attrs = File.GetAttributes(file);
                 if ((attrs & FileAttributes.ReparsePoint) != 0)
                     throw new IOException(Strings.UpdateErrorReparseFormat.Replace("{0}", file));

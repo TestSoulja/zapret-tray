@@ -11,11 +11,15 @@ namespace ZapretTray.Core
         public string SelectedConfig { get; set; }
         public bool ResumeFromChain { get; set; }
         public DateTime StartedAtUtc { get; set; }
+        // 0.5.0: шаг 3 выполняет StartupAutoFlow (закреплённый → сохранённый → автоподбор).
+        public bool UseStartupAutoFlow { get; set; }
+        public string PinnedConfig { get; set; }
 
         public ChainRunOptions()
         {
             ZapretDir = "";
             SelectedConfig = "";
+            PinnedConfig = "";
         }
     }
 
@@ -24,6 +28,9 @@ namespace ZapretTray.Core
         public Func<FlowsealUpdatePlan, bool> ConfirmFlowseal { get; set; }
         public Func<TrayUpdatePlan, bool> ConfirmTray { get; set; }
         public Func<string, bool> ConfirmLaunchDiscord { get; set; }
+        // 0.5.0: подтверждение перезапуска открытого Discord в StartupAutoFlow (шаг 3).
+        public Func<string, bool> ConfirmStartupDiscord { get; set; }
+        public Func<bool> IsDiscordRunning { get; set; }
         public Action<int> StepStarted { get; set; }
         public Action<string> EngineLine { get; set; }
         public Func<BypassSnapshot, string> GetKnownManualConfig { get; set; }
@@ -47,6 +54,8 @@ namespace ZapretTray.Core
         public List<string> CheckedConfigs { get; set; }
         public bool YoutubeOk { get; set; }
         public bool Cancelled { get; set; }
+        // 0.5.0: StartupAutoFlow уже выполнил финальную проверку — шаг 4 не проверяет повторно.
+        public bool SkipFinalProbe { get; set; }
 
         public ChainAutoSelectInfo()
         {
@@ -107,12 +116,27 @@ namespace ZapretTray.Core
         public ProbeResults Probe { get; set; }
         public ChainAutoSelectInfo AutoSelect { get; set; }
         public ChainLaunchInfo Launch { get; set; }
+        // 0.5.0: итог StartupAutoFlow в шаге 3 (для CompleteChain и статуса).
+        public StartupFlowOutcome StartupOutcome { get; set; }
+        public string StartupConfig { get; set; }
+        public string StartupSource { get; set; }
+        public bool StartupLaunched { get; set; }
+        public bool StartupLeftLive { get; set; }
+        public bool StartupPinned { get; set; }
+        public string StartupReason { get; set; }
+        public string StartupNotice { get; set; }
+        public EngineRunResult StartupEngineResult { get; set; }
         public List<string> Warnings { get; set; }
         public List<string> Errors { get; set; }
         public DateTime StartedAtUtc { get; set; }
 
         public ChainResult()
         {
+            StartupOutcome = StartupFlowOutcome.None;
+            StartupConfig = "";
+            StartupSource = "";
+            StartupReason = "";
+            StartupNotice = "";
             Summary = "";
             Message = "";
             Error = "";
@@ -217,6 +241,188 @@ namespace ZapretTray.Core
             if (!string.IsNullOrEmpty(probe.Discord.Reason) && !string.Equals(probe.Discord.Reason, ProbeConstants.ReasonOk, StringComparison.Ordinal))
                 return StatusEvaluator.DiscordShortState(state) + ": " + ProbeText.DescribeReason(probe.Discord.Reason);
             return StatusEvaluator.DiscordShortState(state);
+        }
+
+        /// <summary>
+        /// Шаг 3 в режиме 0.5.0: StartupAutoFlow (закреплённый → сохранённый → автоподбор)
+        /// с маппингом в ChainAutoSelectInfo/ChainResult. Возвращает true при отмене цепочки.
+        /// </summary>
+        private bool RunStartupStep(ChainRunOptions options, ChainCallbacks callbacks, Func<bool> isCancelled,
+            ChainResult result, string dir, ChainAutoSelectInfo auto, ref string altPart, ref string cancelledText)
+        {
+            string selected = options.SelectedConfig ?? "";
+            if (callbacks.ResolveSelectedConfig != null)
+            {
+                try
+                {
+                    string resolved = callbacks.ResolveSelectedConfig() ?? "";
+                    if (resolved.Length > 0) selected = resolved;
+                }
+                catch (Exception) { }
+            }
+            bool discordRunning = false;
+            if (callbacks.IsDiscordRunning != null)
+            {
+                try { discordRunning = callbacks.IsDiscordRunning(); }
+                catch (Exception) { discordRunning = false; }
+            }
+            StartupFlowRequest request = new StartupFlowRequest();
+            request.PinnedConfig = options.PinnedConfig ?? "";
+            request.SelectedConfig = selected;
+            request.DiscordRunning = discordRunning;
+            StartupFlowResult sr;
+            try
+            {
+                StartupAutoFlow flow = new StartupAutoFlow(_engine, _probe,
+                    delegate { return _monitor.GetBypassSnapshot(true); },
+                    delegate { return _monitor.GetNetworkStatus(true); },
+                    _localAppData, _logDirectory, dir, callbacks.EngineLine, null, isCancelled, _utcNow);
+                sr = flow.Run(request, callbacks.ConfirmStartupDiscord, callbacks.GetKnownManualConfig);
+            }
+            catch (Exception ex)
+            {
+                sr = new StartupFlowResult();
+                sr.Outcome = StartupFlowOutcome.AutoSelectFailed;
+                sr.Reason = string.Format(Strings.StartupAutoSelectFailedFormat, ex.Message ?? "");
+            }
+            if (sr == null)
+            {
+                sr = new StartupFlowResult();
+                sr.Outcome = StartupFlowOutcome.AutoSelectFailed;
+                sr.Reason = string.Format(Strings.StartupAutoSelectFailedFormat, "нет результата");
+            }
+
+            result.StartupOutcome = sr.Outcome;
+            result.StartupConfig = sr.Config ?? "";
+            result.StartupSource = sr.Source ?? "";
+            result.StartupLaunched = sr.Launched;
+            result.StartupLeftLive = sr.LeftLive;
+            result.StartupPinned = sr.Pinned;
+            result.StartupReason = sr.Reason ?? "";
+            result.StartupNotice = "";
+            result.StartupEngineResult = sr.EngineResult;
+            if (sr.Probe != null) result.Probe = sr.Probe;
+            auto.Result = sr.EngineResult;
+            auto.TotalConfigs = sr.TotalConfigs;
+            auto.CheckedCount = sr.CheckedCount;
+            auto.CheckedConfigs = new List<string>(sr.CheckedConfigs ?? new List<string>());
+
+            switch (sr.Outcome)
+            {
+                case StartupFlowOutcome.Blocked:
+                    auto.Blocked = true;
+                    auto.Reason = sr.BlockedReason ?? "";
+                    altPart = auto.Reason;
+                    result.Warnings.Add(auto.Reason);
+                    Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect, auto.Reason));
+                    break;
+                case StartupFlowOutcome.Declined:
+                    auto.Ran = true;
+                    auto.LeftLive = false;
+                    auto.Reason = sr.Reason ?? "";
+                    result.StartupNotice = sr.Reason ?? "";
+                    altPart = sr.Reason ?? "";
+                    if (!string.IsNullOrEmpty(altPart)) result.Warnings.Add(altPart);
+                    Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect, altPart));
+                    break;
+                case StartupFlowOutcome.PinnedFailed:
+                    auto.Ran = true;
+                    auto.LeftLive = sr.LeftLive;
+                    auto.Winner = sr.Config ?? "";
+                    auto.YoutubeOk = sr.YoutubeOk;
+                    auto.Reason = sr.Reason ?? "";
+                    auto.SkipFinalProbe = sr.LeftLive && sr.Probe != null;
+                    result.StartupNotice = sr.Reason ?? "";
+                    altPart = sr.Reason ?? "";
+                    if (!string.IsNullOrEmpty(altPart) && !result.Warnings.Contains(altPart)) result.Warnings.Add(altPart);
+                    if (sr.LeftLive && !string.IsNullOrEmpty(sr.Config)) result.SelectedConfig = sr.Config;
+                    Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect, altPart));
+                    break;
+                case StartupFlowOutcome.PinnedOk:
+                case StartupFlowOutcome.SavedOk:
+                    auto.Ran = true;
+                    auto.LeftLive = sr.LeftLive;
+                    auto.Winner = sr.Config ?? "";
+                    auto.YoutubeOk = sr.YoutubeOk;
+                    auto.SkipFinalProbe = sr.Probe != null;
+                    if (!string.IsNullOrEmpty(sr.Config)) result.SelectedConfig = sr.Config;
+                    altPart = sr.Launched
+                        ? string.Format(Strings.ChainAltFormat, sr.Config)
+                        : string.Format(sr.Pinned ? Strings.ChainPinnedAlreadyRunningFormat : Strings.ChainSavedAlreadyRunningFormat, sr.Config);
+                    Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect, altPart));
+                    break;
+                case StartupFlowOutcome.AutoSelected:
+                    auto.Ran = true;
+                    auto.LeftLive = true;
+                    auto.Winner = sr.Winner ?? sr.Config ?? "";
+                    auto.YoutubeOk = true;
+                    if (!string.IsNullOrEmpty(auto.Winner)) result.SelectedConfig = auto.Winner;
+                    result.Probe = sr.Probe ?? result.Probe;
+                    altPart = string.Format(Strings.ChainAutoSelectYoutubeOkFormat, auto.Winner, sr.CheckedCount, sr.TotalConfigs);
+                    Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect,
+                        "победитель " + auto.Winner + " (Discord + YouTube OK, проверено " + sr.CheckedCount + " из " + sr.TotalConfigs + ")"));
+                    break;
+                case StartupFlowOutcome.AutoSelectDiscordOnly:
+                    auto.Ran = true;
+                    auto.LeftLive = true;
+                    auto.Winner = sr.FirstDiscordOk ?? "";
+                    auto.YoutubeOk = false;
+                    if (!string.IsNullOrEmpty(auto.Winner)) result.SelectedConfig = auto.Winner;
+                    result.Probe = sr.Probe ?? result.Probe;
+                    string note = string.Format(Strings.AutoSelectFallbackNoteFormat, sr.TotalConfigs, sr.CheckedNames);
+                    altPart = string.Format(Strings.ChainAutoSelectYoutubeFailedFormat, auto.Winner, sr.TotalConfigs);
+                    if (!result.Warnings.Contains(note)) result.Warnings.Add(note);
+                    if (!sr.RestoreVerifiedDiscord && !string.IsNullOrEmpty(auto.Winner))
+                        result.Warnings.Add(string.Format(Strings.AutoSelectRestoreFailedNoteFormat, auto.Winner));
+                    Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect, altPart + "; " + note));
+                    break;
+                case StartupFlowOutcome.AutoSelectCancelled:
+                    auto.Ran = true;
+                    auto.Cancelled = true;
+                    auto.LeftLive = sr.LeftLive;
+                    auto.Winner = sr.FirstDiscordOk ?? "";
+                    auto.YoutubeOk = false;
+                    if (!string.IsNullOrEmpty(auto.Winner)) result.SelectedConfig = auto.Winner;
+                    result.Probe = sr.Probe ?? result.Probe;
+                    result.StartupNotice = sr.Reason ?? "";
+                    cancelledText = string.Format(Strings.ChainAutoSelectCancelledFormat, sr.CheckedCount, sr.TotalConfigs);
+                    Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect, cancelledText));
+                    return true;
+                case StartupFlowOutcome.AutoSelectFailed:
+                    auto.Ran = true;
+                    result.Probe = sr.Probe ?? result.Probe;
+                    if (sr.Launched && !string.IsNullOrEmpty(sr.Config))
+                    {
+                        auto.LeftLive = sr.LeftLive;
+                        auto.Winner = sr.Config;
+                        auto.YoutubeOk = false;
+                        result.SelectedConfig = sr.Config;
+                        altPart = string.Format(Strings.ChainAltFormat, sr.Config);
+                        Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect,
+                            "победитель " + sr.Config + " (Discord не OK — перебор YouTube не запускался)"));
+                    }
+                    else
+                    {
+                        auto.LeftLive = false;
+                        string reason = sr.Reason ?? "";
+                        if (reason.Length == 0) reason = Strings.StartupNotConfirmedNotice;
+                        auto.Reason = reason;
+                        result.StartupNotice = reason;
+                        altPart = reason;
+                        if (!result.Warnings.Contains(reason)) result.Warnings.Add(reason);
+                        Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect, reason));
+                    }
+                    break;
+                default:
+                    auto.Ran = true;
+                    auto.LeftLive = false;
+                    altPart = sr.Reason ?? "";
+                    if (altPart.Length > 0 && !result.Warnings.Contains(altPart)) result.Warnings.Add(altPart);
+                    Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepAutoSelect, altPart));
+                    break;
+            }
+            if (string.IsNullOrEmpty(altPart)) altPart = Strings.ChainAltNotNeeded;
+            return false;
         }
 
         public ChainResult Run(ChainRunOptions options, ChainCallbacks callbacks, Func<bool> isCancelled)
@@ -492,9 +698,18 @@ namespace ZapretTray.Core
                 if (Cancelled(isCancelled))
                     return FinishCancelled(result, flowsealPart, trayPart, altPart, "отменено перед автоподбором");
 
+                ChainAutoSelectInfo auto = result.AutoSelect;
+
+                if (options.UseStartupAutoFlow)
+                {
+                    string cancelledText = "";
+                    if (RunStartupStep(options, callbacks, isCancelled, result, dir, auto, ref altPart, ref cancelledText))
+                        return FinishCancelled(result, flowsealPart, trayPart, cancelledText, cancelledText);
+                }
+                else
+                {
                 BypassSnapshot snap = _monitor.GetBypassSnapshot(true);
                 NetworkStatus network = _monitor.GetNetworkStatus(true);
-                ChainAutoSelectInfo auto = result.AutoSelect;
 
                 if (snap.Kind == BypassKind.ServiceManaged || snap.AnyServiceOwned)
                 {
@@ -649,6 +864,7 @@ namespace ZapretTray.Core
                         }
                     }
                 }
+                }
 
                 if (Cancelled(isCancelled))
                     return FinishCancelled(result, flowsealPart, trayPart, altPart, "отменено после автоподбора");
@@ -660,7 +876,15 @@ namespace ZapretTray.Core
 
                 if (auto.Ran)
                 {
-                    if (auto.LeftLive)
+                    if (auto.LeftLive && auto.SkipFinalProbe)
+                    {
+                        // StartupAutoFlow уже проверил живой процесс — повторная проверка не нужна.
+                        finalProbe = result.Probe;
+                        finalProbeDone = true;
+                        Log(_logDirectory, string.Format(Strings.ChainLogFormat, Strings.ChainStepLaunch,
+                            "процесс уже запущен и проверен на шаге 3; повторная проверка не требуется"));
+                    }
+                    else if (auto.LeftLive)
                     {
                         // Автоподбор оставил живой процесс: не дублируем запуск, одна финальная проверка.
                         try { finalProbe = _probe.Run(); }

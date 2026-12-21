@@ -791,14 +791,16 @@ namespace ZapretTray.Tests
                 }
             }
 
-            // Shape/colour families are distinguishable: blue, gray, red, yellow, green.
+            // 0.5.0: форма иконки одна (щит + молния), статус — цвет фиксированной точки-индикатора.
+            // Семейства цветов проверяем по пикселю в центре индикатора: синий, серый, красный, жёлтый, зелёный.
             Color[] samples = new Color[kinds.Length];
             int index = 0;
             foreach (TrayIconKind kind in kinds)
             {
                 using (Bitmap bmp = IconFactory.CreateStatusBitmap(kind, 32))
                 {
-                    samples[index++] = AverageOpaque(bmp);
+                    PointF c = IconFactory.IndicatorCenter(32);
+                    samples[index++] = bmp.GetPixel((int)Math.Round(c.X), (int)Math.Round(c.Y));
                 }
             }
             Func<TrayIconKind, Color> color = delegate (TrayIconKind k) { return samples[(int)k]; };
@@ -808,13 +810,18 @@ namespace ZapretTray.Tests
             Color yellow = color(TrayIconKind.VpnDefault);
             Color green = color(TrayIconKind.Running);
             Check("icon busy blue", busy.B > busy.R + 20, busy.ToString());
-            Check("icon not configured gray", Math.Abs(gray.R - gray.B) < 15 && Math.Abs(gray.R - gray.G) < 15 && gray.R < 220, gray.ToString());
+            Check("icon not configured gray", gray.G >= gray.R && gray.B >= gray.G && gray.B - gray.R < 60 && gray.B < 235, gray.ToString());
             Check("icon off red", red.R > red.G + 40 && red.R > red.B + 40, red.ToString());
             Check("icon vpn yellow", yellow.R > yellow.B + 60 && yellow.G > yellow.B + 40, yellow.ToString());
             Check("icon running green", green.G > green.R + 30 && green.G > green.B + 20, green.ToString());
             Check("icon conflict same red family as off", Math.Abs(color(TrayIconKind.Conflict).R - red.R) < 30);
             Check("icon warning kinds yellow", color(TrayIconKind.UnknownConfig).R > color(TrayIconKind.UnknownConfig).B + 60 &&
                 color(TrayIconKind.ServiceManaged).R > color(TrayIconKind.ServiceManaged).B + 60);
+            Check("icon indicator palette match", DarkNear(busy, IconFactory.IndicatorColor(TrayIconKind.Busy), 24) &&
+                DarkNear(red, IconFactory.IndicatorColor(TrayIconKind.Off), 24) &&
+                DarkNear(yellow, IconFactory.IndicatorColor(TrayIconKind.VpnDefault), 24) &&
+                DarkNear(green, IconFactory.IndicatorColor(TrayIconKind.Running), 24),
+                busy + " / " + red + " / " + yellow + " / " + green);
 
             using (Icon app32 = IconFactory.CreateAppIcon(32))
             {

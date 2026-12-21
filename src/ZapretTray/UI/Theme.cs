@@ -1,53 +1,93 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using ZapretTray.Core;
 
 namespace ZapretTray.UI
 {
-    /// <summary>Цвета, шрифты, скруглённые фигуры и проверка контраста (WCAG AA ≥ 4.5:1).</summary>
+    /// <summary>
+    /// Единый источник тёмной темы 0.5.0: цвета, шрифты, прямоугольная геометрия 0 px
+    /// (без скруглений), проверка контраста WCAG AA (≥ 4.5:1) и нативная тёмная хромировка окон.
+    /// </summary>
     public static class Theme
     {
-        public static readonly Color PageBackground = Color.FromArgb(244, 246, 250);   // #F4F6FA
-        public static readonly Color CardBackground = Color.FromArgb(255, 255, 255);
-        public static readonly Color CardBorder = Color.FromArgb(221, 227, 236);
-        public static readonly Color Separator = Color.FromArgb(232, 236, 242);
+        /// <summary>0.5.0: все углы строго прямые — радиус скругления 0 px.</summary>
+        public const int CornerRadius = 0;
 
-        public static readonly Color TextPrimary = Color.FromArgb(26, 36, 51);        // #1A2433
-        public static readonly Color TextSecondary = Color.FromArgb(74, 86, 102);     // #4A5666
-        public static readonly Color TextMuted = Color.FromArgb(95, 107, 122);        // #5F6B7A
+        /// <summary>Единая высота кнопок (логические пиксели, масштабируется DPI).</summary>
+        public const int ButtonHeight = 32;
 
-        public static readonly Color PrimaryButton = Color.FromArgb(21, 122, 52);     // #157A34
-        public static readonly Color PrimaryButtonHover = Color.FromArgb(18, 105, 44);
-        public static readonly Color PrimaryButtonPressed = Color.FromArgb(15, 90, 38);
+        // ------------------------------------------------------------ фон, карточки, границы
+        public static readonly Color PageBackground = Color.FromArgb(0x0E, 0x13, 0x1B);   // #0E131B
+        public static readonly Color PageBackgroundAlt = Color.FromArgb(0x12, 0x1A, 0x25); // #121A25
+        public static readonly Color CardBackground = Color.FromArgb(0x16, 0x1E, 0x29);   // #161E29
+        public static readonly Color CardBackgroundTop = Color.FromArgb(0x1A, 0x23, 0x30); // #1A2330
+        public static readonly Color CardElevated = Color.FromArgb(0x1D, 0x27, 0x35);     // #1D2735
+        public static readonly Color CardBorder = Color.FromArgb(0x24, 0x30, 0x40);        // #243040
+        public static readonly Color CardBorderStrong = Color.FromArgb(0x2A, 0x37, 0x49);  // #2A3749
+        public static readonly Color Separator = Color.FromArgb(0x24, 0x30, 0x40);         // #243040
 
-        public static readonly Color AccentButton = Color.FromArgb(26, 95, 196);      // #1A5FC4
-        public static readonly Color AccentButtonHover = Color.FromArgb(22, 83, 172);
-        public static readonly Color AccentButtonPressed = Color.FromArgb(18, 69, 148);
+        // ------------------------------------------------------------ поля ввода, чипы, меню
+        public static readonly Color InputBackground = Color.FromArgb(0x11, 0x19, 0x23);   // #111923
+        public static readonly Color InputBorder = Color.FromArgb(0x2A, 0x37, 0x49);       // #2A3749
+        public static readonly Color BadgeBackground = Color.FromArgb(0x11, 0x19, 0x23);   // #111923
+        public static readonly Color BadgeBorder = Color.FromArgb(0x28, 0x34, 0x45);       // #283445
 
-        public static readonly Color DangerButton = Color.FromArgb(179, 38, 30);      // #B3261E
-        public static readonly Color DangerButtonHover = Color.FromArgb(156, 32, 25);
-        public static readonly Color DangerButtonPressed = Color.FromArgb(132, 27, 21);
+        public static readonly Color MenuBackground = Color.FromArgb(0x18, 0x21, 0x2D);    // #18212D
+        public static readonly Color MenuBorder = Color.FromArgb(0x2A, 0x37, 0x49);        // #2A3749
+        public static readonly Color MenuHover = Color.FromArgb(0x24, 0x32, 0x47);         // #243247
+        public static readonly Color MenuPressed = Color.FromArgb(0x2D, 0x3F, 0x58);       // #2D3F58
+        public static readonly Color MenuDisabledText = Color.FromArgb(0x6F, 0x80, 0x96);  // #6F8096
 
-        public static readonly Color SecondaryButton = Color.FromArgb(255, 255, 255);
-        public static readonly Color SecondaryButtonHover = Color.FromArgb(238, 243, 251);
-        public static readonly Color SecondaryButtonPressed = Color.FromArgb(226, 234, 246);
-        public static readonly Color SecondaryBorder = Color.FromArgb(195, 204, 216);
+        // ------------------------------------------------------------ текст
+        public static readonly Color TextPrimary = Color.FromArgb(0xEA, 0xF0, 0xF8);       // #EAF0F8
+        public static readonly Color TextSecondary = Color.FromArgb(0x95, 0xA6, 0xBC);     // #95A6BC
+        public static readonly Color TextMuted = Color.FromArgb(0x7F, 0x93, 0xB0);         // #7F93B0
+        public static readonly Color TextOnColor = Color.FromArgb(0xFF, 0xFF, 0xFF);       // #FFFFFF
 
-        public static readonly Color DisabledBackground = Color.FromArgb(232, 236, 241);
-        public static readonly Color DisabledBorder = Color.FromArgb(213, 220, 230);
-        public static readonly Color DisabledText = Color.FromArgb(107, 118, 132);
+        // ------------------------------------------------------------ акценты
+        public static readonly Color AccentGreen = Color.FromArgb(0x36, 0xCC, 0x86);       // #36CC86
+        public static readonly Color AccentYellow = Color.FromArgb(0xF5, 0xB9, 0x42);      // #F5B942
+        public static readonly Color AccentRed = Color.FromArgb(0xF0, 0x65, 0x65);         // #F06565
+        public static readonly Color AccentBlue = Color.FromArgb(0x5A, 0x9B, 0xFF);        // #5A9BFF
+        public static readonly Color AccentNeutral = Color.FromArgb(0x7F, 0x93, 0xB0);     // #7F93B0
 
-        public static readonly Color MarkOk = Color.FromArgb(21, 122, 52);
-        public static readonly Color MarkWarn = Color.FromArgb(138, 90, 0);
-        public static readonly Color MarkFail = Color.FromArgb(179, 38, 30);
-        public static readonly Color MarkNone = Color.FromArgb(95, 107, 122);
+        // ------------------------------------------------------------ кнопки
+        // #22A06B с белым текстом даёт только 3.33:1, поэтому для основной кнопки взят
+        // более тёмный зелёный #188457 (4.69:1), а #22A06B используется как акцент (чекбокс).
+        public static readonly Color PrimaryButton = Color.FromArgb(0x18, 0x84, 0x57);    // #188457
+        public static readonly Color PrimaryButtonHover = Color.FromArgb(0x15, 0x7A, 0x4F);
+        public static readonly Color PrimaryButtonPressed = Color.FromArgb(0x11, 0x68, 0x43);
 
-        public static readonly Color NoticeAmberText = Color.FromArgb(107, 74, 0);
-        public static readonly Color ErrorText = Color.FromArgb(140, 29, 24);
+        public static readonly Color AccentButton = Color.FromArgb(0x2F, 0x6F, 0xE0);     // #2F6FE0
+        public static readonly Color AccentButtonHover = Color.FromArgb(0x2A, 0x63, 0xC8);
+        public static readonly Color AccentButtonPressed = Color.FromArgb(0x24, 0x56, 0xAD);
 
-        public static readonly Color FocusRing = Color.FromArgb(26, 95, 196);
+        public static readonly Color DangerButton = Color.FromArgb(0xC9, 0x48, 0x4D);     // #C9484D
+        public static readonly Color DangerButtonHover = Color.FromArgb(0xB9, 0x3F, 0x45);
+        public static readonly Color DangerButtonPressed = Color.FromArgb(0xA6, 0x36, 0x3C);
+
+        public static readonly Color SecondaryButton = Color.FromArgb(0x1E, 0x28, 0x36);  // #1E2836
+        public static readonly Color SecondaryButtonHover = Color.FromArgb(0x26, 0x34, 0x47);
+        public static readonly Color SecondaryButtonPressed = Color.FromArgb(0x2D, 0x3D, 0x54);
+        public static readonly Color SecondaryBorder = Color.FromArgb(0x2E, 0x3B, 0x4E); // #2E3B4E
+
+        public static readonly Color DisabledBackground = Color.FromArgb(0x15, 0x1D, 0x28);
+        public static readonly Color DisabledBorder = Color.FromArgb(0x23, 0x2E, 0x3D);
+        public static readonly Color DisabledText = Color.FromArgb(0x6F, 0x80, 0x96);     // #6F8096
+
+        // ------------------------------------------------------------ марки проверок и текст-статусы
+        public static readonly Color MarkOk = Color.FromArgb(0x36, 0xCC, 0x86);           // #36CC86
+        public static readonly Color MarkWarn = Color.FromArgb(0xF5, 0xB9, 0x42);         // #F5B942
+        public static readonly Color MarkFail = Color.FromArgb(0xF0, 0x65, 0x65);         // #F06565
+        public static readonly Color MarkNone = Color.FromArgb(0x7F, 0x93, 0xB0);         // #7F93B0
+
+        public static readonly Color NoticeAmberText = Color.FromArgb(0xFF, 0xD5, 0x87);  // #FFD587
+        public static readonly Color ErrorText = Color.FromArgb(0xFF, 0x9B, 0x9B);        // #FF9B9B
+
+        public static readonly Color FocusRing = Color.FromArgb(0x5A, 0x9B, 0xFF);        // #5A9BFF
 
         public static readonly Font BodyFont = new Font("Segoe UI", 10f, FontStyle.Regular, GraphicsUnit.Point);
         public static readonly Font BodyBoldFont = new Font("Segoe UI", 10f, FontStyle.Bold, GraphicsUnit.Point);
@@ -59,6 +99,82 @@ namespace ZapretTray.UI
         public static Font Font(float pointSize, FontStyle style)
         {
             return new Font("Segoe UI", pointSize, style, GraphicsUnit.Point);
+        }
+
+        // ------------------------------------------------------------ тёмная хромировка Win32
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(IntPtr hwnd, string subAppName, string subIdList);
+
+        private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+        private const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
+        private const int DWMWA_BORDER_COLOR = 34;
+        private const int DWMWA_CAPTION_COLOR = 35;
+        private const int DWMWA_TEXT_COLOR = 36;
+
+        private static int ColorRef(Color color)
+        {
+            return color.R | (color.G << 8) | (color.B << 16);
+        }
+
+        private static bool TryDwm(IntPtr hwnd, int attribute, int value)
+        {
+            try
+            {
+                int v = value;
+                return DwmSetWindowAttribute(hwnd, attribute, ref v, sizeof(int)) == 0;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Тёмная строка заголовка: DWMWA_USE_IMMERSIVE_DARK_MODE (20), fallback 19;
+        /// на Windows 11 дополнительно цвет заголовка, рамки и текста. На старых ОС тихо игнорируется.
+        /// </summary>
+        public static bool ApplyDarkTitleBar(Form form)
+        {
+            if (form == null) return false;
+            IntPtr hwnd;
+            try
+            {
+                if (!form.IsHandleCreated) return false;
+                hwnd = form.Handle;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+            if (hwnd == IntPtr.Zero) return false;
+            bool dark = TryDwm(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, 1);
+            if (!dark) dark = TryDwm(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1, 1);
+            // Цвета есть только в Windows 11; ошибки/неподдержка просто игнорируются.
+            TryDwm(hwnd, DWMWA_CAPTION_COLOR, ColorRef(PageBackground));
+            TryDwm(hwnd, DWMWA_BORDER_COLOR, ColorRef(CardBorder));
+            TryDwm(hwnd, DWMWA_TEXT_COLOR, ColorRef(TextPrimary));
+            return dark;
+        }
+
+        /// <summary>Тёмная полоса прокрутки и список проводника (SetWindowTheme "DarkMode_Explorer").</summary>
+        public static bool ApplyDarkExplorerTheme(Control control)
+        {
+            if (control == null) return false;
+            try
+            {
+                if (!control.IsHandleCreated) return false;
+                IntPtr hwnd = control.Handle;
+                if (hwnd == IntPtr.Zero) return false;
+                return SetWindowTheme(hwnd, "DarkMode_Explorer", null) == 0;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         /// <summary>Палитра баннера для цвета вердикта.</summary>
@@ -77,39 +193,39 @@ namespace ZapretTray.UI
             switch (color)
             {
                 case StatusColor.Green:
-                    p.Background = Color.FromArgb(227, 244, 232);
-                    p.Border = Color.FromArgb(169, 216, 183);
-                    p.Accent = Color.FromArgb(21, 122, 52);
-                    p.Title = Color.FromArgb(15, 90, 38);
-                    p.Text = Color.FromArgb(18, 58, 36);
+                    p.Background = Color.FromArgb(0x12, 0x29, 0x1F);   // #12291F
+                    p.Border = Color.FromArgb(0x1F, 0x51, 0x38);       // #1F5138
+                    p.Accent = AccentGreen;
+                    p.Title = Color.FromArgb(0x7B, 0xE3, 0xAE);        // #7BE3AE
+                    p.Text = Color.FromArgb(0x7B, 0xE3, 0xAE);         // #7BE3AE
                     break;
                 case StatusColor.Yellow:
-                    p.Background = Color.FromArgb(255, 244, 214);
-                    p.Border = Color.FromArgb(232, 199, 102);
-                    p.Accent = Color.FromArgb(154, 103, 0);
-                    p.Title = Color.FromArgb(107, 74, 0);
-                    p.Text = Color.FromArgb(77, 54, 0);
+                    p.Background = Color.FromArgb(0x2A, 0x23, 0x13);   // #2A2313
+                    p.Border = Color.FromArgb(0x5C, 0x4A, 0x1F);       // #5C4A1F
+                    p.Accent = AccentYellow;
+                    p.Title = Color.FromArgb(0xFF, 0xD5, 0x87);        // #FFD587
+                    p.Text = Color.FromArgb(0xFF, 0xD5, 0x87);         // #FFD587
                     break;
                 case StatusColor.Red:
-                    p.Background = Color.FromArgb(253, 231, 229);
-                    p.Border = Color.FromArgb(240, 169, 162);
-                    p.Accent = Color.FromArgb(179, 38, 30);
-                    p.Title = Color.FromArgb(140, 29, 24);
-                    p.Text = Color.FromArgb(78, 23, 19);
+                    p.Background = Color.FromArgb(0x2C, 0x16, 0x18);   // #2C1618
+                    p.Border = Color.FromArgb(0x5C, 0x2A, 0x2E);       // #5C2A2E
+                    p.Accent = AccentRed;
+                    p.Title = Color.FromArgb(0xFF, 0x9B, 0x9B);        // #FF9B9B
+                    p.Text = Color.FromArgb(0xFF, 0x9B, 0x9B);         // #FF9B9B
                     break;
                 case StatusColor.Blue:
-                    p.Background = Color.FromArgb(228, 238, 252);
-                    p.Border = Color.FromArgb(168, 199, 245);
-                    p.Accent = Color.FromArgb(26, 95, 196);
-                    p.Title = Color.FromArgb(22, 74, 153);
-                    p.Text = Color.FromArgb(27, 43, 69);
+                    p.Background = Color.FromArgb(0x16, 0x24, 0x3D);   // #16243D
+                    p.Border = Color.FromArgb(0x2C, 0x4A, 0x80);       // #2C4A80
+                    p.Accent = AccentBlue;
+                    p.Title = Color.FromArgb(0x9C, 0xC2, 0xFF);        // #9CC2FF
+                    p.Text = Color.FromArgb(0x9C, 0xC2, 0xFF);         // #9CC2FF
                     break;
                 default:
-                    p.Background = Color.FromArgb(236, 239, 243);
-                    p.Border = Color.FromArgb(203, 210, 219);
-                    p.Accent = Color.FromArgb(95, 107, 122);
-                    p.Title = Color.FromArgb(46, 55, 66);
-                    p.Text = Color.FromArgb(58, 68, 80);
+                    p.Background = Color.FromArgb(0x1B, 0x24, 0x30);   // #1B2430
+                    p.Border = Color.FromArgb(0x2A, 0x37, 0x49);       // #2A3749
+                    p.Accent = AccentNeutral;
+                    p.Title = TextPrimary;                              // #EAF0F8
+                    p.Text = Color.FromArgb(0xC5, 0xD0, 0xDF);         // #C5D0DF
                     break;
             }
             return p;
@@ -124,24 +240,6 @@ namespace ZapretTray.UI
                 case CheckMark.Fail: return MarkFail;
                 default: return MarkNone;
             }
-        }
-
-        public static GraphicsPath RoundedRect(RectangleF box, float radius)
-        {
-            GraphicsPath path = new GraphicsPath();
-            if (box.Width <= 0 || box.Height <= 0) return path;
-            float d = Math.Min(radius * 2f, Math.Min(box.Width, box.Height));
-            if (d <= 0.5f)
-            {
-                path.AddRectangle(box);
-                return path;
-            }
-            path.AddArc(box.Left, box.Top, d, d, 180, 90);
-            path.AddArc(box.Right - d, box.Top, d, d, 270, 90);
-            path.AddArc(box.Right - d, box.Bottom - d, d, d, 0, 90);
-            path.AddArc(box.Left, box.Bottom - d, d, d, 90, 90);
-            path.CloseFigure();
-            return path;
         }
 
         // ---------------------------------------------------------------- контраст WCAG
@@ -179,7 +277,7 @@ namespace ZapretTray.UI
         Secondary
     }
 
-    /// <summary>Плоская кнопка со своим рисованием: скругление, hover/pressed, фокус, disabled.</summary>
+    /// <summary>Плоская тёмная кнопка 0 px (прямоугольная, 1 px рамка): hover/pressed, фокус, disabled.</summary>
     public sealed class FlatButton : Button
     {
         private bool _hover;
@@ -269,13 +367,14 @@ namespace ZapretTray.UI
         protected override void OnPaint(PaintEventArgs pevent)
         {
             Graphics g = pevent.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.SmoothingMode = SmoothingMode.None;
             Color parentColor = Parent != null ? Parent.BackColor : Theme.CardBackground;
             g.Clear(parentColor);
+            if (Width <= 0 || Height <= 0) return;
 
             Color fill;
             Color fore;
-            Color border = Color.Empty;
+            Color border;
             if (!Enabled)
             {
                 fill = Theme.DisabledBackground;
@@ -288,54 +387,53 @@ namespace ZapretTray.UI
                 {
                     case FlatButtonStyle.Primary:
                         fill = _pressed ? Theme.PrimaryButtonPressed : (_hover ? Theme.PrimaryButtonHover : Theme.PrimaryButton);
-                        fore = Color.White;
+                        fore = Theme.TextOnColor;
+                        border = Theme.PrimaryButtonPressed;
                         break;
                     case FlatButtonStyle.Accent:
                         fill = _pressed ? Theme.AccentButtonPressed : (_hover ? Theme.AccentButtonHover : Theme.AccentButton);
-                        fore = Color.White;
+                        fore = Theme.TextOnColor;
+                        border = Theme.AccentButtonPressed;
                         break;
                     case FlatButtonStyle.Danger:
                         fill = _pressed ? Theme.DangerButtonPressed : (_hover ? Theme.DangerButtonHover : Theme.DangerButton);
-                        fore = Color.White;
+                        fore = Theme.TextOnColor;
+                        border = Theme.DangerButtonPressed;
                         break;
                     default:
                         fill = _pressed ? Theme.SecondaryButtonPressed : (_hover ? Theme.SecondaryButtonHover : Theme.SecondaryButton);
                         fore = Theme.TextPrimary;
-                        border = Theme.SecondaryBorder;
+                        border = _hover ? Theme.FocusRing : Theme.SecondaryBorder;
                         break;
                 }
             }
 
-            RectangleF box = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-            float radius = Math.Max(3f, Height * 0.22f);
-            using (GraphicsPath path = Theme.RoundedRect(box, radius))
-            {
-                using (SolidBrush brush = new SolidBrush(fill)) g.FillPath(brush, path);
-                if (!border.IsEmpty)
-                {
-                    using (Pen pen = new Pen(border, 1f)) g.DrawPath(pen, path);
-                }
-            }
+            // Прямоугольник 0 px: заливка + 1 px рамка.
+            Rectangle box = new Rectangle(0, 0, Width, Height);
+            using (SolidBrush brush = new SolidBrush(fill)) g.FillRectangle(brush, box);
+            using (Pen pen = new Pen(border, 1f)) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
 
-            Rectangle textRect = new Rectangle(4, 0, Math.Max(0, Width - 8), Height);
+            Rectangle textRect = new Rectangle(6, 0, Math.Max(0, Width - 12), Height);
             TextRenderer.DrawText(g, Text ?? "", Font, textRect, fore,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                 TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-            if (Focused && Enabled && ShowFocusCues)
+            if (Focused && Enabled)
             {
-                using (Pen pen = new Pen(fore, 1f))
+                // Прямоугольное кольцо фокуса (0 px).
+                int inset = StyleKind == FlatButtonStyle.Secondary ? 2 : 2;
+                using (Pen pen = new Pen(Theme.FocusRing, 2f))
+                    g.DrawRectangle(pen, inset, inset, Math.Max(0, Width - inset * 2 - 1), Math.Max(0, Height - inset * 2 - 1));
+                if (StyleKind != FlatButtonStyle.Secondary)
                 {
-                    pen.DashStyle = DashStyle.Dot;
-                    RectangleF ring = new RectangleF(3f, 3f, Width - 6f, Height - 6f);
-                    using (GraphicsPath path = Theme.RoundedRect(ring, Math.Max(2f, radius - 2f)))
-                        g.DrawPath(pen, path);
+                    using (Pen white = new Pen(Color.FromArgb(230, Theme.TextOnColor), 1f))
+                        g.DrawRectangle(white, inset + 2, inset + 2, Math.Max(0, Width - (inset + 2) * 2 - 1), Math.Max(0, Height - (inset + 2) * 2 - 1));
                 }
             }
         }
     }
 
-    /// <summary>Плоский чекбокс в стиле окна: квадрат со скруглением, галочка, фокус, disabled.</summary>
+    /// <summary>Плоский тёмный чекбокс: квадрат 0 px, галочка, прямоугольное кольцо фокуса, disabled.</summary>
     public sealed class FlatCheckBox : CheckBox
     {
         private bool _hover;
@@ -402,23 +500,23 @@ namespace ZapretTray.UI
         protected override void OnPaint(PaintEventArgs pevent)
         {
             Graphics g = pevent.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.SmoothingMode = SmoothingMode.None;
             g.Clear(BackColor);
 
-            int box = Math.Max(14, Math.Min(20, Height - 8));
-            float x = 2f;
-            float y = (Height - box) / 2f;
-            RectangleF boxRect = new RectangleF(x, y, box, box);
-            Color border = !Enabled ? Theme.DisabledBorder : (Checked ? Theme.PrimaryButton : (_hover ? Theme.AccentButton : Theme.SecondaryBorder));
-            Color fill = !Enabled ? Theme.DisabledBackground : (Checked ? Theme.PrimaryButton : Color.White);
-            using (GraphicsPath path = Theme.RoundedRect(boxRect, 4f))
-            {
-                using (SolidBrush brush = new SolidBrush(fill)) g.FillPath(brush, path);
-                using (Pen pen = new Pen(border, 1.5f)) g.DrawPath(pen, path);
-            }
+            int box = Math.Max(16, Math.Min(20, Height - 8));
+            int x = 4;
+            int y = (Height - box) / 2;
+            Color border = !Enabled ? Theme.DisabledBorder
+                : (Checked ? Theme.AccentGreen : (_hover ? Theme.FocusRing : Theme.SecondaryBorder));
+            Color fill = !Enabled ? Theme.DisabledBackground
+                : (Checked ? Theme.AccentGreen : Theme.InputBackground);
+            using (SolidBrush brush = new SolidBrush(fill)) g.FillRectangle(brush, x, y, box, box);
+            using (Pen pen = new Pen(border, 1f)) g.DrawRectangle(pen, x, y, box - 1, box - 1);
             if (Checked)
             {
-                Color mark = Enabled ? Color.White : Theme.DisabledText;
+                // Галочка — смысловой элемент, её штрихи могут быть скруглёнными.
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Color mark = Enabled ? Theme.TextOnColor : Theme.DisabledText;
                 using (Pen pen = new Pen(mark, Math.Max(2f, box / 8f)))
                 {
                     pen.StartCap = LineCap.Round;
@@ -432,19 +530,16 @@ namespace ZapretTray.UI
                     };
                     g.DrawLines(pen, pts);
                 }
+                g.SmoothingMode = SmoothingMode.None;
             }
-            if (Focused && Enabled && ShowFocusCues)
+            if (Focused && Enabled)
             {
-                RectangleF ring = new RectangleF(x - 2f, y - 2f, box + 4f, box + 4f);
                 using (Pen pen = new Pen(Theme.FocusRing, 1f))
-                {
-                    pen.DashStyle = DashStyle.Dot;
-                    using (GraphicsPath path = Theme.RoundedRect(ring, 6f)) g.DrawPath(pen, path);
-                }
+                    g.DrawRectangle(pen, Math.Max(0, x - 2), Math.Max(0, y - 2), box + 4, box + 4);
             }
 
             Color fore = Enabled ? ForeColor : Theme.DisabledText;
-            int textX = (int)Math.Ceiling(x + box + 10f);
+            int textX = x + box + 8;
             Rectangle textRect = new Rectangle(textX, 0, Math.Max(0, Width - textX - 2), Height);
             TextRenderer.DrawText(g, Text ?? "", Font, textRect, fore,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
@@ -452,38 +547,59 @@ namespace ZapretTray.UI
         }
     }
 
-    /// <summary>Белая карточка со скруглёнными углами (рисуется в OnPaint).</summary>
+    /// <summary>Тёмная прямоугольная карточка 0 px: тонкая рамка 1 px и мягкая тень.</summary>
     public class CardPanel : Panel
     {
         public float UiScale { get; set; }
-        public int LogicalRadius { get; set; }
+        public bool DrawShadow { get; set; }
+        /// <summary>0.5.0: радиус всегда 0 px (прямые углы).</summary>
+        public int CornerRadius { get { return Theme.CornerRadius; } }
 
         public CardPanel()
         {
             UiScale = 1f;
-            LogicalRadius = 14;
+            DrawShadow = true;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            BackColor = Theme.PageBackground;
+            // Дочерние элементы (кнопки, подписи) рисуют фон по BackColor родителя; он равен фону карточки.
+            BackColor = Theme.CardBackground;
             Margin = new Padding(0);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.SmoothingMode = SmoothingMode.None;
             g.Clear(Theme.PageBackground);
-            RectangleF box = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-            float radius = LogicalRadius * (UiScale > 0 ? UiScale : 1f);
-            using (GraphicsPath path = Theme.RoundedRect(box, radius))
+            float scale = UiScale > 0 ? UiScale : 1f;
+            int inset = DrawShadow ? Math.Max(2, (int)Math.Round(4f * scale)) : 0;
+            if (Width <= inset * 2 + 2 || Height <= inset * 2 + 2) return;
+
+            if (DrawShadow)
             {
-                using (SolidBrush brush = new SolidBrush(Theme.CardBackground)) g.FillPath(brush, path);
-                using (Pen pen = new Pen(Theme.CardBorder, 1f)) g.DrawPath(pen, path);
+                // Мягкая тень: несколько полупрозрачных прямоугольных слоёв со смещением вниз.
+                for (int i = 0; i < 4; i++)
+                {
+                    int grow = Math.Max(1, (int)Math.Round((4 - i) * 1.0f * scale));
+                    Rectangle shadow = new Rectangle(
+                        inset - grow, inset - grow + Math.Max(1, (int)Math.Round(2f * scale)),
+                        Width - 2 * (inset - grow), Height - 2 * inset + 2 * grow - Math.Max(1, (int)Math.Round(2f * scale)));
+                    if (shadow.Width <= 1 || shadow.Height <= 1) continue;
+                    int alpha = 14 + i * 9;
+                    using (SolidBrush sb = new SolidBrush(Color.FromArgb(alpha, 0, 0, 0)))
+                        g.FillRectangle(sb, shadow);
+                }
             }
+
+            // Прямоугольник 0 px: заливка + 1 px рамка.
+            Rectangle box = new Rectangle(inset, inset, Width - 2 * inset, Height - 2 * inset - (DrawShadow ? 1 : 0));
+            if (box.Width <= 0 || box.Height <= 0) return;
+            using (SolidBrush brush = new SolidBrush(Theme.CardBackground)) g.FillRectangle(brush, box);
+            using (Pen pen = new Pen(Theme.CardBorder, 1f)) g.DrawRectangle(pen, box.X, box.Y, box.Width - 1, box.Height - 1);
         }
     }
 
-    /// <summary>Верхний баннер вердикта: крупная иконка, жирный заголовок, пояснение.</summary>
+    /// <summary>Верхний баннер вердикта 0 px: прямоугольная полоса во всю ширину, рамка 1 px, акцент слева 4 px.</summary>
     public sealed class BannerPanel : Panel
     {
         private readonly float _scale;
@@ -520,7 +636,8 @@ namespace ZapretTray.UI
 
         public void SetContent(StatusColor color, TrayIconKind iconKind, string title, string description)
         {
-            if (_icon != null && _iconKind == iconKind && _iconSize == Px(52)) { }
+            int wantedIcon = Px(48);
+            if (_icon != null && _iconKind == iconKind && _iconSize == wantedIcon) { }
             else
             {
                 if (_icon != null) { try { _icon.Dispose(); } catch (Exception) { } _icon = null; }
@@ -529,18 +646,20 @@ namespace ZapretTray.UI
             _iconKind = iconKind;
             _title = title ?? "";
             _description = description ?? "";
-            _iconSize = Px(52);
+            _iconSize = wantedIcon;
             if (_icon == null) _icon = IconFactory.CreateStatusBitmap(iconKind, _iconSize);
             Invalidate();
         }
 
-        private int PadH { get { return Px(24); } }
-        private int PadV { get { return Px(18); } }
-        private int Gap { get { return Px(18); } }
+        private int PadH { get { return Px(16); } }
+        private int PadV { get { return Px(16); } }
+        private int Gap { get { return Px(16); } }
+        private int AccentWidth { get { return Px(4); } }
+        private int ContentLeft { get { return AccentWidth + PadH; } }
 
         private int TextWidth(int width)
         {
-            return Math.Max(Px(80), width - PadH * 2 - _iconSize - Gap);
+            return Math.Max(Px(80), width - ContentLeft - _iconSize - Gap - PadH);
         }
 
         public int MeasureHeight(int width)
@@ -557,18 +676,22 @@ namespace ZapretTray.UI
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.SmoothingMode = SmoothingMode.None;
             g.Clear(Theme.PageBackground);
+            if (Width <= 1 || Height <= 1) return;
             Theme.BannerPalette palette = Theme.BannerPaletteFor(_color);
-            RectangleF box = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-            float radius = 16f * _scale;
-            using (GraphicsPath path = Theme.RoundedRect(box, radius))
+            // Прямоугольная полоса во всю ширину: фон, акцентная полоса слева 4 px, рамка 1 px.
+            using (SolidBrush brush = new SolidBrush(palette.Background))
+                g.FillRectangle(brush, 0, 0, Width, Height);
+            if (Height > 2)
             {
-                using (SolidBrush brush = new SolidBrush(palette.Background)) g.FillPath(brush, path);
-                using (Pen pen = new Pen(palette.Border, 1f)) g.DrawPath(pen, path);
+                using (SolidBrush accent = new SolidBrush(palette.Accent))
+                    g.FillRectangle(accent, 0, 0, AccentWidth, Height);
             }
+            using (Pen pen = new Pen(palette.Border, 1f))
+                g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
 
-            int iconX = PadH;
+            int iconX = ContentLeft;
             int iconY = PadV;
             if (_icon != null)
             {
@@ -576,8 +699,8 @@ namespace ZapretTray.UI
                 g.DrawImage(_icon, new Rectangle(iconX, iconY, _iconSize, _iconSize));
             }
 
-            int textX = PadH + _iconSize + Gap;
-            int textWidth = TextWidth(Width);
+            int textX = ContentLeft + _iconSize + Gap;
+            int textWidth = Math.Max(1, Width - textX - PadH);
             Size titleSize = TextRenderer.MeasureText(_title, _titleFont, new Size(textWidth, 0),
                 TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             Rectangle titleRect = new Rectangle(textX, PadV, textWidth, titleSize.Height);
@@ -602,25 +725,212 @@ namespace ZapretTray.UI
         }
     }
 
-    /// <summary>Плоская цветовая таблица и рендерер для контекстного меню трея в стиле окна.</summary>
+    /// <summary>Тёмный выпадающий список ALT (OwnerDraw): закрытое поле и список читаемы на тёмном фоне.</summary>
+    public sealed class DarkComboBox : ComboBox
+    {
+        public DarkComboBox()
+        {
+            DrawMode = DrawMode.OwnerDrawFixed;
+            DropDownStyle = ComboBoxStyle.DropDownList;
+            FlatStyle = FlatStyle.Flat;
+            BackColor = Theme.InputBackground;
+            ForeColor = Theme.TextPrimary;
+            IntegralHeight = false;
+            ItemHeight = 24;
+        }
+
+        protected override void OnDrawItem(DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= Items.Count) return;
+            bool selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
+            Color background = !Enabled ? Theme.DisabledBackground
+                : (selected ? Theme.MenuHover : Theme.InputBackground);
+            using (SolidBrush brush = new SolidBrush(background))
+                e.Graphics.FillRectangle(brush, e.Bounds);
+            string text = GetItemText(Items[e.Index]);
+            Color fore = !Enabled ? Theme.DisabledText : Theme.TextPrimary;
+            Rectangle textRect = new Rectangle(e.Bounds.X + 10, e.Bounds.Y,
+                Math.Max(0, e.Bounds.Width - 20), e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics, text, Font, textRect, fore,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            if (selected && Enabled)
+            {
+                using (Pen pen = new Pen(Theme.FocusRing, 1f))
+                    e.Graphics.DrawRectangle(pen, e.Bounds.X, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 1), Math.Max(0, e.Bounds.Height - 1));
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Theme.ApplyDarkExplorerTheme(this);
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            base.OnGotFocus(e);
+            Invalidate();
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            Invalidate();
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            base.OnEnabledChanged(e);
+            Invalidate();
+        }
+
+        protected override void OnSelectedIndexChanged(EventArgs e)
+        {
+            base.OnSelectedIndexChanged(e);
+            Invalidate();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            Invalidate();
+        }
+
+        private void PaintClosed(Graphics g)
+        {
+            // Закрытое поле ComboBox рисуем сами: прямоугольник 0 px, рамка 1 px, без системной светлой кнопки.
+            g.SmoothingMode = SmoothingMode.None;
+            if (Width <= 1 || Height <= 1) return;
+            // Заливаем только собственные границы: Graphics.Clear затёр бы весь HDC (WM_PRINT/DrawToBitmap).
+            Color parent = Parent != null ? Parent.BackColor : Theme.CardBackground;
+            using (SolidBrush back = new SolidBrush(parent)) g.FillRectangle(back, 0, 0, Width, Height);
+            Color fill = Enabled ? Theme.InputBackground : Theme.DisabledBackground;
+            Color border = !Enabled ? Theme.DisabledBorder : (Focused ? Theme.FocusRing : Theme.InputBorder);
+            using (SolidBrush brush = new SolidBrush(fill)) g.FillRectangle(brush, 0, 0, Width, Height);
+            using (Pen pen = new Pen(border, 1f)) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            string text = SelectedIndex >= 0 && SelectedIndex < Items.Count ? GetItemText(Items[SelectedIndex]) : "";
+            Color fore = Enabled ? Theme.TextPrimary : Theme.DisabledText;
+            int right = Math.Max(0, Width - 28);
+            Rectangle textRect = new Rectangle(12, 0, Math.Max(0, right - 12), Height);
+            TextRenderer.DrawText(g, text, Font, textRect, fore,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            // Шеврон вместо системной стрелки (смысловая стрелка, прямые штрихи).
+            int cx = Width - 16;
+            int cy = Height / 2;
+            using (Pen chevron = new Pen(Enabled ? Theme.TextSecondary : Theme.DisabledText, 1.5f))
+            {
+                chevron.StartCap = LineCap.Flat;
+                chevron.EndCap = LineCap.Flat;
+                chevron.LineJoin = LineJoin.Miter;
+                g.DrawLines(chevron, new PointF[]
+                {
+                    new PointF(cx - 4.5f, cy - 2f),
+                    new PointF(cx, cy + 2.5f),
+                    new PointF(cx + 4.5f, cy - 2f)
+                });
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (!IsHandleCreated) return;
+            if (m.Msg == 0x000F)
+            {
+                using (Graphics g = Graphics.FromHwnd(Handle)) PaintClosed(g);
+            }
+            else if (m.Msg == 0x0318 || m.Msg == 0x0317)
+            {
+                // WM_PRINT/WM_PRINTCLIENT: так DrawToBitmap и скриншоты получают клиентскую часть.
+                // Для WM_PRINT рисуем только при флаге PRF_CLIENT (0x4).
+                if (m.Msg == 0x0318 || (((long)m.LParam) & 4L) != 0)
+                {
+                    using (Graphics g = Graphics.FromHdc(m.WParam)) PaintClosed(g);
+                }
+            }
+        }
+    }
+
+    /// <summary>Тёмное текстовое поле без системной светлой рамки; помещается в InputHostPanel.</summary>
+    public sealed class DarkTextBox : TextBox
+    {
+        public DarkTextBox()
+        {
+            BorderStyle = BorderStyle.None;
+            BackColor = Theme.InputBackground;
+            ForeColor = Theme.TextPrimary;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Theme.ApplyDarkExplorerTheme(this);
+        }
+    }
+
+    /// <summary>Прямоугольная тёмная рамка 0 px вокруг DarkTextBox; при фокусе подсвечивается акцентом.</summary>
+    public sealed class InputHostPanel : Panel
+    {
+        private Control _child;
+
+        public InputHostPanel()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.CardBackground;
+            Padding = new Padding(1);
+            Margin = new Padding(0);
+        }
+
+        public void Attach(Control child)
+        {
+            _child = child;
+            if (child == null) return;
+            child.Enter += delegate { Invalidate(); };
+            child.Leave += delegate { Invalidate(); };
+            child.GotFocus += delegate { Invalidate(); };
+            child.LostFocus += delegate { Invalidate(); };
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.None;
+            if (Width <= 1 || Height <= 1) return;
+            Color parent = Parent != null ? Parent.BackColor : Theme.CardBackground;
+            using (SolidBrush back = new SolidBrush(parent)) g.FillRectangle(back, 0, 0, Width, Height);
+            bool focused = _child != null && _child.Focused;
+            using (SolidBrush brush = new SolidBrush(Theme.InputBackground)) g.FillRectangle(brush, 0, 0, Width, Height);
+            using (Pen pen = new Pen(focused ? Theme.FocusRing : Theme.InputBorder, 1f))
+                g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        }
+    }
+
+    /// <summary>Тёмная цветовая таблица и рендерер для контекстного меню трея.</summary>
     public sealed class TrayColorTable : ProfessionalColorTable
     {
-        public override Color ToolStripDropDownBackground { get { return Theme.CardBackground; } }
-        public override Color MenuBorder { get { return Theme.CardBorder; } }
-        public override Color MenuItemBorder { get { return Theme.AccentButton; } }
-        public override Color MenuItemSelected { get { return Color.FromArgb(228, 238, 252); } }
-        public override Color MenuItemSelectedGradientBegin { get { return Color.FromArgb(228, 238, 252); } }
-        public override Color MenuItemSelectedGradientEnd { get { return Color.FromArgb(228, 238, 252); } }
-        public override Color MenuItemPressedGradientBegin { get { return Color.FromArgb(228, 238, 252); } }
-        public override Color MenuItemPressedGradientEnd { get { return Color.FromArgb(228, 238, 252); } }
-        public override Color ImageMarginGradientBegin { get { return Theme.CardBackground; } }
-        public override Color ImageMarginGradientMiddle { get { return Theme.CardBackground; } }
-        public override Color ImageMarginGradientEnd { get { return Theme.CardBackground; } }
-        public override Color SeparatorDark { get { return Theme.Separator; } }
-        public override Color SeparatorLight { get { return Theme.Separator; } }
-        public override Color CheckBackground { get { return Color.FromArgb(228, 238, 252); } }
-        public override Color CheckSelectedBackground { get { return Color.FromArgb(210, 226, 250); } }
-        public override Color CheckPressedBackground { get { return Color.FromArgb(210, 226, 250); } }
+        public override Color ToolStripDropDownBackground { get { return Theme.MenuBackground; } }
+        public override Color MenuBorder { get { return Theme.MenuBorder; } }
+        public override Color MenuItemBorder { get { return Theme.MenuHover; } }
+        public override Color MenuItemSelected { get { return Theme.MenuHover; } }
+        public override Color MenuItemSelectedGradientBegin { get { return Theme.MenuHover; } }
+        public override Color MenuItemSelectedGradientEnd { get { return Theme.MenuHover; } }
+        public override Color MenuItemPressedGradientBegin { get { return Theme.MenuPressed; } }
+        public override Color MenuItemPressedGradientEnd { get { return Theme.MenuPressed; } }
+        public override Color ImageMarginGradientBegin { get { return Theme.MenuBackground; } }
+        public override Color ImageMarginGradientMiddle { get { return Theme.MenuBackground; } }
+        public override Color ImageMarginGradientEnd { get { return Theme.MenuBackground; } }
+        public override Color SeparatorDark { get { return Theme.MenuBorder; } }
+        public override Color SeparatorLight { get { return Theme.MenuBorder; } }
+        public override Color CheckBackground { get { return Theme.MenuHover; } }
+        public override Color CheckSelectedBackground { get { return Theme.MenuPressed; } }
+        public override Color CheckPressedBackground { get { return Theme.MenuPressed; } }
+        public override Color ToolStripBorder { get { return Theme.MenuBorder; } }
+        public override Color ToolStripGradientBegin { get { return Theme.MenuBackground; } }
+        public override Color ToolStripGradientMiddle { get { return Theme.MenuBackground; } }
+        public override Color ToolStripGradientEnd { get { return Theme.MenuBackground; } }
     }
 
     public sealed class TrayMenuRenderer : ToolStripProfessionalRenderer
@@ -628,6 +938,19 @@ namespace ZapretTray.UI
         public TrayMenuRenderer() : base(new TrayColorTable())
         {
             RoundedEdges = false;
+        }
+
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        {
+            using (SolidBrush brush = new SolidBrush(Theme.MenuBackground))
+                e.Graphics.FillRectangle(brush, new Rectangle(Point.Empty, e.ToolStrip.Size));
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            Rectangle r = new Rectangle(0, 0, Math.Max(1, e.ToolStrip.Width - 1), Math.Max(1, e.ToolStrip.Height - 1));
+            using (Pen pen = new Pen(Theme.MenuBorder, 1f))
+                e.Graphics.DrawRectangle(pen, r);
         }
 
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
@@ -638,25 +961,68 @@ namespace ZapretTray.UI
                 base.OnRenderMenuItemBackground(e);
                 return;
             }
+            Rectangle bounds = new Rectangle(0, 0, item.Width, item.Height);
+            Color fill = Theme.MenuBackground;
+            if (item.Enabled && (item.Selected || item.Pressed))
+                fill = item.Pressed ? Theme.MenuPressed : Theme.MenuHover;
+            using (SolidBrush brush = new SolidBrush(fill))
+                e.Graphics.FillRectangle(brush, bounds);
             if (item.Selected && item.Enabled)
             {
                 Rectangle r = new Rectangle(4, 0, Math.Max(0, item.Width - 8), item.Height);
-                using (SolidBrush brush = new SolidBrush(Color.FromArgb(228, 238, 252)))
-                    e.Graphics.FillRectangle(brush, r);
-                using (Pen pen = new Pen(Color.FromArgb(168, 199, 245)))
-                    e.Graphics.DrawRectangle(pen, r.X, r.Y, r.Width - 1, r.Height - 1);
-            }
-            else
-            {
-                using (SolidBrush brush = new SolidBrush(Theme.CardBackground))
-                    e.Graphics.FillRectangle(brush, new Rectangle(0, 0, item.Width, item.Height));
+                using (Pen pen = new Pen(Theme.MenuBorder, 1f))
+                    e.Graphics.DrawRectangle(pen, r.X, r.Y, Math.Max(0, r.Width - 1), Math.Max(0, r.Height - 1));
             }
         }
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            e.TextColor = e.Item.Enabled ? Theme.TextPrimary : Theme.DisabledText;
+            e.TextColor = e.Item.Enabled ? Theme.TextPrimary : Theme.MenuDisabledText;
             base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            int y = e.Item.Height / 2;
+            using (Pen pen = new Pen(Theme.MenuBorder, 1f))
+                e.Graphics.DrawLine(pen, 10, y, Math.Max(11, e.Item.Width - 10), y);
+        }
+
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            Rectangle area = e.ImageRectangle;
+            int size = 16;
+            int x = area.X + Math.Max(0, (area.Width - size) / 2);
+            int y = area.Y + Math.Max(0, (area.Height - size) / 2);
+            // Прямоугольный чекбокс меню 0 px с рамкой 1 px (без скруглений).
+            e.Graphics.SmoothingMode = SmoothingMode.None;
+            using (SolidBrush fill = new SolidBrush(Theme.InputBackground))
+                e.Graphics.FillRectangle(fill, x, y, size, size);
+            using (Pen border = new Pen(e.Item.Selected ? Theme.FocusRing : Theme.MenuBorder, 1f))
+                e.Graphics.DrawRectangle(border, x, y, size - 1, size - 1);
+            if (e.Item.Enabled)
+            {
+                // Галочка — смысловой элемент; штрихи со скруглёнными концами.
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (Pen check = new Pen(Theme.MarkOk, 2f))
+                {
+                    check.StartCap = LineCap.Round;
+                    check.EndCap = LineCap.Round;
+                    check.LineJoin = LineJoin.Round;
+                    e.Graphics.DrawLines(check, new PointF[]
+                    {
+                        new PointF(x + 4f, y + 8.2f),
+                        new PointF(x + 7f, y + 11.2f),
+                        new PointF(x + 12.2f, y + 5f)
+                    });
+                }
+            }
+        }
+
+        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+        {
+            e.ArrowColor = e.Item.Enabled ? Theme.TextPrimary : Theme.MenuDisabledText;
+            base.OnRenderArrow(e);
         }
     }
 }

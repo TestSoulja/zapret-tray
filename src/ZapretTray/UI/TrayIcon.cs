@@ -77,6 +77,7 @@ namespace ZapretTray.UI
         private ToolStripMenuItem _menuStart;
         private ToolStripMenuItem _menuStop;
         private ToolStripMenuItem _menuConfig;
+        private ToolStripMenuItem _menuPin;
         private ToolStripMenuItem _menuNoConfigs;
         private ToolStripMenuItem _menuRestartDiscord;
         private ToolStripMenuItem _menuRemovePins;
@@ -110,6 +111,10 @@ namespace ZapretTray.UI
             _controller.FlowsealUpdateConfirmation = ConfirmFlowsealUpdate;
             _controller.TrayUpdateConfirmation = ConfirmTrayUpdate;
             _controller.ChainDiscordRestartConfirmation = ConfirmChainDiscordRestart;
+            // 0.5.0: автозапуск при старте и ручная фиксация ALT.
+            _controller.StartupDiscordRestartConfirmation = ConfirmStartupDiscordRestart;
+            _controller.PinnedChangeConfirmation = ConfirmPinnedChange;
+            _controller.PinnedAutoSelectConfirmation = ConfirmPinnedAutoSelect;
             _controller.HandoffRequested += OnHandoffRequested;
 
             _statusForm = new StatusForm(_appIcon);
@@ -131,10 +136,13 @@ namespace ZapretTray.UI
             _statusForm.OpenLogRequested += delegate { OpenLog(); };
             _statusForm.RefreshRequested += delegate { if (!_exiting) _controller.RefreshNow(); };
             _statusForm.ConfigSelected += delegate (string name) { _controller.SelectConfig(name); };
+            _statusForm.PinToggleRequested += delegate { TogglePin(); };
 
             _menu = new ContextMenuStrip();
             _menu.ShowItemToolTips = true;
             _menu.Renderer = new TrayMenuRenderer();
+            _menu.BackColor = Theme.MenuBackground;
+            _menu.ForeColor = Theme.TextPrimary;
             _menu.Font = Theme.Font(10f, FontStyle.Regular);
             InitializeMenu();
             _menu.Opening += delegate
@@ -174,15 +182,16 @@ namespace ZapretTray.UI
                 else _busyTimer.Stop();
             };
 
-            // Автопроверка Discord/YouTube через 2 с после старта трея (один раз, не по таймеру).
-            // При запуске цепочки (--chain/--resume-chain) её проверки идут внутри шага 2.
+            // 0.5.0: автозапуск при старте трея через 2 с (один раз за запуск, не по таймеру):
+            // закреплённый ALT → сохранённый → автоподбор; без фоновых повторов.
+            // При запуске цепочки (--chain/--resume-chain) шаг 3 выполняет тот же StartupAutoFlow.
             _startupProbeTimer = new System.Windows.Forms.Timer();
             _startupProbeTimer.Interval = StartupProbeDelayMs;
             _startupProbeTimer.Tick += delegate
             {
                 _startupProbeTimer.Stop();
                 if (_exiting) return;
-                _controller.TryAutoProbeOnStartup();
+                _controller.TryStartupAutoFlow();
             };
             if (!_startup.Chain && !_startup.ResumeChain) _startupProbeTimer.Start();
 
@@ -291,9 +300,7 @@ namespace ZapretTray.UI
             if (_exiting) return false;
             using (UpdateDialog dialog = UpdateDialog.ForFlowseal(plan, _appIcon))
             {
-                IWin32Window owner = OwnerWindow();
-                DialogResult result = owner != null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
-                return result == DialogResult.Yes;
+                return DialogOnTop.ShowModal(dialog, OwnerWindow()) == DialogResult.Yes;
             }
         }
 
@@ -302,9 +309,42 @@ namespace ZapretTray.UI
             if (_exiting) return false;
             using (UpdateDialog dialog = UpdateDialog.ForSelfUpdate(plan, _appIcon))
             {
-                IWin32Window owner = OwnerWindow();
-                DialogResult result = owner != null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
-                return result == DialogResult.Yes;
+                return DialogOnTop.ShowModal(dialog, OwnerWindow()) == DialogResult.Yes;
+            }
+        }
+
+        // 0.5.0: StartupAutoFlow — перезапуск открытого Discord подтверждается тёмным диалогом (дефолт «Нет»).
+        private bool ConfirmStartupDiscordRestart(string purpose)
+        {
+            if (_exiting) return false;
+            using (ConfirmDialog dialog = new ConfirmDialog(Strings.StartupDiscordRestartTitle,
+                Strings.StartupDiscordRestartHeader, Strings.StartupDiscordRestartQuestion))
+            {
+                return DialogOnTop.ShowModal(dialog, OwnerWindow()) == DialogResult.Yes;
+            }
+        }
+
+        // 0.5.0: смена закреплённого ALT при ручном выборе/запуске другого (дефолт «Нет»).
+        private bool ConfirmPinnedChange(string newConfig)
+        {
+            if (_exiting) return false;
+            string name = StatusEvaluator.ShortConfigName(newConfig ?? "");
+            using (ConfirmDialog dialog = new ConfirmDialog(Strings.PinnedDialogTitle,
+                Strings.PinnedQuestionChangeHeader, string.Format(Strings.PinnedQuestionChangeFormat, name)))
+            {
+                return DialogOnTop.ShowModal(dialog, OwnerWindow()) == DialogResult.Yes;
+            }
+        }
+
+        // 0.5.0: явный автоподбор при закреплённом ALT (дефолт «Нет»).
+        private bool ConfirmPinnedAutoSelect(string pinnedConfig)
+        {
+            if (_exiting) return false;
+            string name = StatusEvaluator.ShortConfigName(pinnedConfig ?? "");
+            using (ConfirmDialog dialog = new ConfirmDialog(Strings.PinnedDialogTitle,
+                Strings.PinnedQuestionAutoSelectHeader, string.Format(Strings.PinnedQuestionAutoSelectFormat, name)))
+            {
+                return DialogOnTop.ShowModal(dialog, OwnerWindow()) == DialogResult.Yes;
             }
         }
 
@@ -355,13 +395,17 @@ namespace ZapretTray.UI
             {
                 string title = Clamp(outcome.Title, BalloonTitleMax);
                 string text = Clamp(outcome.Message, BalloonTextMax);
-                // Один balloon без звука на успешную операцию; ошибки и оговорки — одним MessageBox.
+                // Один balloon без звука на успешную операцию; ошибки и оговорки — тёмным диалогом поверх всех окон.
                 _notifyIcon.ShowBalloonTip(BalloonTimeoutMs, title, text, ToolTipIcon.None);
             }
             else
             {
-                MessageBoxIcon icon = outcome.IsError ? MessageBoxIcon.Error : MessageBoxIcon.Warning;
-                MessageBox.Show(OwnerWindow(), outcome.Message, outcome.Title, MessageBoxButtons.OK, icon);
+                using (MessageDialog dialog = outcome.IsError
+                    ? MessageDialog.Error(outcome.Title, outcome.Title, outcome.Message)
+                    : MessageDialog.Warning(outcome.Title, outcome.Title, outcome.Message))
+                {
+                    DialogOnTop.ShowModal(dialog, OwnerWindow());
+                }
             }
         }
 
@@ -403,6 +447,7 @@ namespace ZapretTray.UI
             _menuStart = CreateAction(Strings.MenuStart, delegate { ConfirmAndStart(); });
             _menuStop = CreateAction(Strings.MenuStop, delegate { _controller.TryStopBypass(); });
             _menuConfig = new ToolStripMenuItem(Strings.MenuConfig);
+            _menuPin = CreateAction(Strings.MenuUnpinAlt, delegate { TogglePin(); });
             _menuNoConfigs = new ToolStripMenuItem(Strings.MenuNoConfigs);
             _menuNoConfigs.Enabled = false;
 
@@ -434,6 +479,7 @@ namespace ZapretTray.UI
             _menu.Items.Add(_menuStart);
             _menu.Items.Add(_menuStop);
             _menu.Items.Add(_menuConfig);
+            _menu.Items.Add(_menuPin);
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(_menuRestartDiscord);
             _menu.Items.Add(_menuRemovePins);
@@ -471,6 +517,7 @@ namespace ZapretTray.UI
                 ApplyMenuAction(_menuStart, s.CanStart, s.StartBlockedReason);
                 ApplyMenuAction(_menuStop, s.CanStop, s.StopBlockedReason);
                 UpdateConfigMenu(s);
+                UpdatePinMenu(s);
                 ApplyMenuAction(_menuRestartDiscord, s.CanRestartDiscord, s.RestartDiscordBlockedReason);
                 ApplyMenuAction(_menuRemovePins, s.CanRemovePins, s.RemovePinsBlockedReason);
                 ApplyMenuAction(_menuAutoSelect, s.CanAutoSelect, s.AutoSelectBlockedReason);
@@ -509,6 +556,42 @@ namespace ZapretTray.UI
             {
                 _menu.ResumeLayout();
             }
+        }
+
+        // 0.5.0: пункт меню «Закрепить ALT "<имя>"» / «Снять закрепление».
+        private void UpdatePinMenu(AppState s)
+        {
+            if (s.IsPinned)
+            {
+                _menuPin.Text = Strings.MenuUnpinAlt;
+                _menuPin.ToolTipText = s.PinnedLine ?? "";
+            }
+            else
+            {
+                string shortName = StatusEvaluator.ShortConfigName(s.SelectedConfig ?? "");
+                if (shortName.Length == 0) shortName = "ALT";
+                _menuPin.Text = string.Format(Strings.MenuPinAltFormat, shortName);
+                _menuPin.ToolTipText = Strings.HintAutoSelect;
+            }
+            ApplyMenuAction(_menuPin, s.CanSelectConfig, s.SelectConfigBlockedReason);
+        }
+
+        private void TogglePin()
+        {
+            if (_exiting) return;
+            if (_controller.State == null) return;
+            if (_controller.State.IsPinned)
+            {
+                _controller.ClearPinnedConfig();
+            }
+            else
+            {
+                string selected = _controller.State.SelectedConfig ?? "";
+                if (selected.Length == 0) return;
+                if (!_controller.SetPinnedConfig(selected))
+                    ShowWarning(Strings.PinnedDialogTitle, string.Format(Strings.PinNotFoundFormat, StatusEvaluator.ShortConfigName(selected)));
+            }
+            _statusForm.Bind(_controller.State);
         }
 
         private void UpdateConfigMenu(AppState s)
@@ -555,21 +638,29 @@ namespace ZapretTray.UI
             }
         }
 
+        // 0.5.0: все подтверждения и сообщения — собственные тёмные модальные диалоги поверх всех окон.
         private bool Confirm(string text)
         {
-            DialogResult result = MessageBox.Show(OwnerWindow(), text, Strings.ConfirmTitle,
-                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-            return result == DialogResult.Yes;
+            using (ConfirmDialog dialog = new ConfirmDialog(Strings.ConfirmTitle, Strings.DialogConfirmTitle, text))
+            {
+                return DialogOnTop.ShowModal(dialog, OwnerWindow()) == DialogResult.Yes;
+            }
         }
 
         private void ShowInfo(string title, string text)
         {
-            MessageBox.Show(OwnerWindow(), text, title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            using (MessageDialog dialog = MessageDialog.Info(title, title, text))
+            {
+                DialogOnTop.ShowModal(dialog, OwnerWindow());
+            }
         }
 
         private void ShowWarning(string title, string text)
         {
-            MessageBox.Show(OwnerWindow(), text, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            using (MessageDialog dialog = MessageDialog.Warning(title, title, text))
+            {
+                DialogOnTop.ShowModal(dialog, OwnerWindow());
+            }
         }
 
         private void ConfirmAndStart()
@@ -635,7 +726,7 @@ namespace ZapretTray.UI
                     if (current.Length > 0 && Directory.Exists(current)) dialog.SelectedPath = current;
                 }
                 catch (Exception) { }
-                if (dialog.ShowDialog(OwnerWindow()) != DialogResult.OK) return;
+                if (DialogOnTop.ShowFolder(dialog, OwnerWindow()) != DialogResult.OK) return;
                 string path = dialog.SelectedPath;
                 string validation = FlowsealConfigs.ValidateFolder(path);
                 if (validation != null)
@@ -709,9 +800,7 @@ namespace ZapretTray.UI
         {
             using (AboutForm form = new AboutForm(AppInfo.Version, new EmbeddedAssets()))
             {
-                IWin32Window owner = OwnerWindow();
-                if (owner != null) form.ShowDialog(owner);
-                else form.ShowDialog();
+                DialogOnTop.ShowModal(form, OwnerWindow());
             }
         }
 

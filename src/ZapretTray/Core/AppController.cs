@@ -41,7 +41,9 @@ namespace ZapretTray.Core
         Chain,
         CheckUpdates,
         // Шаг 3: изменение автозапуска (schtasks в фоне).
-        Autostart
+        Autostart,
+        // 0.5.0: автозапуск проверки/автоподбора при старте трея.
+        StartupAutoFlow
     }
 
     public sealed class LastEngineInfo
@@ -61,6 +63,11 @@ namespace ZapretTray.Core
         public string ZapretDir { get; set; }
         public List<string> Configs { get; set; }
         public string SelectedConfig { get; set; }
+        // 0.5.0: ручная фиксация ALT и пояснение автозапуска/отказа («закреплённый ALT не работает», «автоподбор отменён»).
+        public string PinnedConfig { get; set; }
+        public bool IsPinned { get; set; }
+        public string PinnedLine { get; set; }
+        public string FlowNotice { get; set; }
 
         public List<BypassProcessInfo> Processes { get; set; }
         public BypassKind BypassKind { get; set; }
@@ -153,6 +160,9 @@ namespace ZapretTray.Core
             ZapretDir = "";
             Configs = new List<string>();
             SelectedConfig = "";
+            PinnedConfig = "";
+            PinnedLine = "";
+            FlowNotice = "";
             Processes = new List<BypassProcessInfo>();
             RunningServiceName = "";
             ZapretServiceState = "";
@@ -652,6 +662,9 @@ namespace ZapretTray.Core
         private bool _probeStale;
         private bool _probeHadBypass;
         private UpdateCheckResult _updateResults;
+        // 0.5.0: StartupAutoFlow — один раз за запуск; пояснение для статуса.
+        private bool _startupFlowRan;
+        private string _flowNotice;
 
         public event EventHandler StateChanged;
         public event EventHandler<OperationOutcomeEventArgs> OperationCompleted;
@@ -663,6 +676,11 @@ namespace ZapretTray.Core
         public Func<FlowsealUpdatePlan, bool> FlowsealUpdateConfirmation { get; set; }
         public Func<TrayUpdatePlan, bool> TrayUpdateConfirmation { get; set; }
         public Func<string, bool> ChainDiscordRestartConfirmation { get; set; }
+        // 0.5.0: автозапуск при старте — подтверждение перезапуска открытого Discord (аргумент — ALT или пусто для автоподбора).
+        public Func<string, bool> StartupDiscordRestartConfirmation { get; set; }
+        // 0.5.0: ручная фиксация ALT — смена закреплённого (аргумент — новый ALT) и снятие ради автоподбора (аргумент — закреплённый ALT).
+        public Func<string, bool> PinnedChangeConfirmation { get; set; }
+        public Func<string, bool> PinnedAutoSelectConfirmation { get; set; }
 
         /// <summary>
         /// Запрос автоматической проверки Discord/YouTube (после запуска ALT или автоподбора).
@@ -728,6 +746,8 @@ namespace ZapretTray.Core
             _snapshot = new BypassSnapshot();
             _lastHostsReadUtc = DateTime.MinValue;
             _previousActiveFileExists = false;
+            _startupFlowRan = false;
+            _flowNotice = "";
         }
 
         private bool _previousActiveFileExists;
@@ -819,6 +839,12 @@ namespace ZapretTray.Core
             AppSettings next = new AppSettings();
             next.ZapretDir = full;
             next.SelectedConfig = selected;
+            // 0.5.0: неизвестные поля сохраняются; закрепление сохраняется, только если такой ALT есть в новой папке.
+            if (_settings != null)
+            {
+                next.PinnedConfig = FlowsealConfigs.FindIgnoreCase(configs, _settings.PinnedConfig) ?? "";
+                if (_settings.ExtraFields != null) next.ExtraFields = new Dictionary<string, object>(_settings.ExtraFields);
+            }
             try { _settingsStore.Save(next); }
             catch (Exception ex) { return string.Format(Strings.SettingsSaveErrorFormat, ex.Message); }
 
@@ -826,6 +852,7 @@ namespace ZapretTray.Core
             _configured = true;
             _configs = configs;
             _selectedConfig = selected;
+            _flowNotice = "";
             _activeStore.Clear();
             _active = null;
             _previousActiveFileExists = false;
@@ -899,6 +926,12 @@ namespace ZapretTray.Core
             s.ZapretDir = _settings == null ? "" : (_settings.ZapretDir ?? "");
             s.Configs = new List<string>(_configs ?? new List<string>());
             s.SelectedConfig = _selectedConfig ?? "";
+            string pinnedRaw = _settings == null ? "" : (_settings.PinnedConfig ?? "").Trim();
+            string pinnedName = pinnedRaw.Length == 0 ? "" : (FlowsealConfigs.FindIgnoreCase(_configs, pinnedRaw) ?? pinnedRaw);
+            s.PinnedConfig = pinnedName;
+            s.IsPinned = pinnedName.Length > 0;
+            s.PinnedLine = s.IsPinned ? StatusEvaluator.PinnedLine(pinnedName) : "";
+            s.FlowNotice = _flowNotice ?? "";
             s.Processes = _snapshot == null ? new List<BypassProcessInfo>() : new List<BypassProcessInfo>(_snapshot.Processes);
             s.BypassKind = _snapshot == null ? BypassKind.NotRunning : _snapshot.Kind;
             s.AnyServiceOwned = _snapshot != null && _snapshot.AnyServiceOwned;
@@ -1175,10 +1208,77 @@ namespace ZapretTray.Core
             string found = FlowsealConfigs.FindIgnoreCase(_configs, name);
             if (found == null) return false;
             if (string.Equals(found, _selectedConfig, StringComparison.Ordinal)) return true;
+            // 0.5.0: ручной выбор другого ALT при закреплённом — спросить «Сменить закреплённый ALT?».
+            string pinned = FlowsealConfigs.FindIgnoreCase(_configs, _settings == null ? "" : _settings.PinnedConfig);
+            if (pinned != null && !string.Equals(pinned, found, StringComparison.OrdinalIgnoreCase))
+            {
+                bool confirmed = false;
+                try
+                {
+                    Func<string, bool> handler = PinnedChangeConfirmation;
+                    confirmed = handler != null && handler(found);
+                }
+                catch (Exception) { confirmed = false; }
+                if (!confirmed) return false;
+                _settings.PinnedConfig = found;
+                TrySaveSettings();
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.PinnedLogSetFormat, found));
+            }
             _selectedConfig = found;
             _settings.SelectedConfig = found;
             TrySaveSettings();
+            _flowNotice = "";
             LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.ConfigSelectedLogFormat, found));
+            RebuildState();
+            return true;
+        }
+
+        // ======================= 0.5.0: ручная фиксация ALT (pin) =======================
+
+        private string ResolvePinned()
+        {
+            if (_settings == null) return "";
+            string raw = (_settings.PinnedConfig ?? "").Trim();
+            if (raw.Length == 0) return "";
+            return FlowsealConfigs.FindIgnoreCase(_configs, raw) ?? raw;
+        }
+
+        private string FindPinnedValid()
+        {
+            if (_settings == null) return "";
+            return FlowsealConfigs.FindIgnoreCase(_configs, _settings.PinnedConfig) ?? "";
+        }
+
+        public bool SetPinnedConfig(string name)
+        {
+            if (_busyKind != OperationKind.None) return false;
+            ReloadConfigsCore();
+            RefreshActiveMatching();
+            string found = _configured ? FlowsealConfigs.FindIgnoreCase(_configs, name) : null;
+            if (found == null)
+            {
+                RebuildState();
+                return false;
+            }
+            _settings.PinnedConfig = found;
+            TrySaveSettings();
+            _flowNotice = "";
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.PinnedLogSetFormat, found));
+            RebuildState();
+            return true;
+        }
+
+        public bool ClearPinnedConfig()
+        {
+            if (_busyKind != OperationKind.None) return false;
+            ReloadConfigsCore();
+            if (_settings != null && !string.IsNullOrEmpty(_settings.PinnedConfig))
+            {
+                _settings.PinnedConfig = "";
+                TrySaveSettings();
+                _flowNotice = "";
+                LogFiles.AppendAppLog(LogDirectory, Strings.PinnedLogCleared);
+            }
             RebuildState();
             return true;
         }
@@ -1238,6 +1338,23 @@ namespace ZapretTray.Core
 
             string dir = _settings.ZapretDir;
             string config = _selectedConfig;
+            // 0.5.0: «Запустить» при закреплённом ALT и выбранном другом — спросить и перезакрепить.
+            string pinnedValid = FindPinnedValid();
+            if (pinnedValid.Length > 0 && !string.Equals(pinnedValid, config, StringComparison.OrdinalIgnoreCase))
+            {
+                bool confirmed = false;
+                try
+                {
+                    Func<string, bool> handler = PinnedChangeConfirmation;
+                    confirmed = handler != null && handler(config);
+                }
+                catch (Exception) { confirmed = false; }
+                if (!confirmed) return false;
+                _settings.PinnedConfig = config;
+                TrySaveSettings();
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.PinnedLogSetFormat, config));
+            }
+            _flowNotice = "";
             List<int> beforePids = _snapshot.Processes.Select(p => p.Pid).OrderBy(p => p).ToList();
 
             BeginBusy(OperationKind.LaunchAlt, string.Format(Strings.OpLaunchFormat, config));
@@ -1569,6 +1686,25 @@ namespace ZapretTray.Core
             RebuildState();
             if (!_state.CanAutoSelect) return false;
 
+            // 0.5.0: явный автоподбор при закреплённом ALT — спросить «Снять закрепление и подобрать?».
+            string pinnedValid = FindPinnedValid();
+            if (pinnedValid.Length > 0)
+            {
+                bool confirmed = false;
+                try
+                {
+                    Func<string, bool> handler = PinnedAutoSelectConfirmation;
+                    confirmed = handler != null && handler(pinnedValid);
+                }
+                catch (Exception) { confirmed = false; }
+                if (!confirmed) return false;
+                _settings.PinnedConfig = "";
+                TrySaveSettings();
+                LogFiles.AppendAppLog(LogDirectory, Strings.PinnedLogCleared);
+                RebuildState();
+            }
+            _flowNotice = "";
+
             string dir = _settings.ZapretDir;
             List<int> beforePids = _snapshot.Processes.Select(p => p.Pid).OrderBy(p => p).ToList();
             _autoSelectCancelRequested = false;
@@ -1825,6 +1961,208 @@ namespace ZapretTray.Core
                 LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.ConfigSelectedLogFormat, winner));
             if (requestAutoProbe) RequestAutoProbe();
             RaiseCompleted(outcome);
+        }
+
+        // ======================= 0.5.0: автозапуск автоподбора при старте =======================
+
+        public bool HasStartupAutoFlowRun { get { return _startupFlowRan; } }
+
+        /// <summary>
+        /// Автозапуск при старте трея (и шаг 3 цепочки): один раз за запуск, синхронно в фоне,
+        /// без повторов и фоновых таймеров сети. Ветки: закреплённый → сохранённый → автоподбор.
+        /// </summary>
+        public bool TryStartupAutoFlow()
+        {
+            if (_busyKind != OperationKind.None) return false;
+            if (_startupFlowRan) return false;
+            if (!_configured) return false;
+            ReloadConfigsCore();
+            RefreshRaw(true, false, false);
+            RefreshActiveMatching();
+            RebuildState();
+            if (!_state.CanProbe) return false;
+
+            _startupFlowRan = true;
+            _flowNotice = "";
+            string dir = _settings.ZapretDir;
+            string selected = _selectedConfig;
+            string pinned = ResolvePinned();
+            bool discordRunning = false;
+            try
+            {
+                IList<string> channels = _discord.GetRunningChannels();
+                discordRunning = channels != null && channels.Count > 0;
+            }
+            catch (Exception) { discordRunning = false; }
+
+            StartupFlowRequest request = new StartupFlowRequest();
+            request.PinnedConfig = pinned;
+            request.SelectedConfig = selected;
+            request.DiscordRunning = discordRunning;
+
+            BeginBusy(OperationKind.StartupAutoFlow, Strings.OpStartupAutoSelect);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                StartupFlowResult flowResult;
+                try
+                {
+                    StartupAutoFlow flow = new StartupAutoFlow(_engineHost, _probe,
+                        delegate { return _monitor.GetBypassSnapshot(true); },
+                        delegate { return _monitor.GetNetworkStatus(true); },
+                        _localAppData, LogDirectory, dir,
+                        delegate (string line) { _lastEngineLine = line ?? ""; },
+                        null,
+                        null,
+                        _utcNow);
+                    flowResult = flow.Run(request,
+                        delegate (string purpose)
+                        {
+                            return InvokeOnUi(delegate
+                            {
+                                Func<string, bool> handler = StartupDiscordRestartConfirmation;
+                                return handler != null && handler(purpose);
+                            });
+                        },
+                        delegate (BypassSnapshot snapshot) { return KnownManualConfigFor(snapshot, dir); });
+                }
+                catch (Exception ex)
+                {
+                    flowResult = new StartupFlowResult();
+                    flowResult.Outcome = StartupFlowOutcome.AutoSelectFailed;
+                    flowResult.Reason = string.Format(Strings.StartupAutoSelectFailedFormat, ex.Message ?? "");
+                }
+                PostToUi(delegate { CompleteStartupAutoFlow(dir, selected, flowResult); });
+            });
+            return true;
+        }
+
+        private string KnownManualConfigFor(BypassSnapshot snapshot, string dir)
+        {
+            ActiveRun active = _active;
+            if (active == null || snapshot == null || !ActiveRunStore.Matches(active, snapshot.Processes)) return "";
+            if (string.IsNullOrEmpty(active.Config)) return "";
+            List<string> configs = FlowsealConfigs.List(dir);
+            return FlowsealConfigs.FindIgnoreCase(configs, active.Config) ?? "";
+        }
+
+        private bool SaveActiveRun(string found, string source)
+        {
+            ActiveRun run = new ActiveRun();
+            run.Config = found;
+            run.Source = source ?? "manual";
+            run.StartedAtUtc = _utcNow();
+            foreach (BypassProcessInfo process in _snapshot.Processes)
+            {
+                ActiveProcessInfo item = new ActiveProcessInfo();
+                item.Name = process.Name;
+                item.Pid = process.Pid;
+                item.StartTimeUtc = process.StartTimeUtc;
+                run.Processes.Add(item);
+            }
+            try
+            {
+                _activeStore.Save(run);
+                _active = run;
+                _previousActiveFileExists = true;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _active = null;
+                _previousActiveFileExists = File.Exists(_activeStore.FilePath);
+                LogFiles.AppendAppLog(LogDirectory, "Не удалось сохранить active.json: " + (ex.Message ?? ""));
+                return false;
+            }
+        }
+
+        private void CompleteStartupAutoFlow(string dir, string previousSelected, StartupFlowResult flow)
+        {
+            if (flow == null)
+            {
+                flow = new StartupFlowResult();
+                flow.Outcome = StartupFlowOutcome.AutoSelectFailed;
+                flow.Reason = string.Format(Strings.StartupAutoSelectFailedFormat, "нет результата");
+            }
+
+            // 0.5.0: при закреплённом ALT выбранным становится он (победитель автоподбора — тоже SelectedConfig).
+            string wantedSelected = flow.SaveSelected ? (flow.SelectedConfig ?? "")
+                : (flow.Pinned ? (flow.Config ?? "") : "");
+            if (wantedSelected.Length > 0 && _settings != null)
+            {
+                string found = FlowsealConfigs.FindIgnoreCase(_configs, wantedSelected);
+                if (found == null)
+                {
+                    _configs = FlowsealConfigs.List(dir);
+                    found = FlowsealConfigs.FindIgnoreCase(_configs, wantedSelected);
+                }
+                if (found != null
+                    && (!string.Equals(found, _selectedConfig, StringComparison.Ordinal)
+                        || !string.Equals(found, _settings.SelectedConfig, StringComparison.Ordinal)))
+                {
+                    _selectedConfig = found;
+                    _settings.SelectedConfig = found;
+                    TrySaveSettings();
+                    LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.ConfigSelectedLogFormat, found));
+                }
+            }
+
+            RefreshRaw(true, true, true);
+            bool claimed = false;
+            string claimConfig = flow.SaveSelected && !string.IsNullOrEmpty(flow.SelectedConfig) ? flow.SelectedConfig : (flow.Config ?? "");
+            if (flow.LeftLive && !string.IsNullOrEmpty(claimConfig)
+                && _snapshot != null && _snapshot.Kind == BypassKind.RunningManual && _snapshot.Processes.Count == 1)
+            {
+                string found = FlowsealConfigs.FindIgnoreCase(_configs, claimConfig);
+                if (found != null) claimed = SaveActiveRun(found, flow.AutoSelectRan ? "auto" : "manual");
+            }
+            if (!claimed) RefreshActiveMatching();
+
+            if (flow.Launched && flow.EngineResult != null)
+            {
+                OperationKind kind = flow.AutoSelectRan ? OperationKind.AutoSelect : OperationKind.LaunchAlt;
+                string display = flow.AutoSelectRan ? Strings.OperationAutoSelectDisplay
+                    : string.Format(Strings.OperationLaunchDisplayFormat, flow.Config ?? previousSelected ?? "");
+                EnsureLastEngineInfo(kind, display, flow.EngineResult);
+                // И LaunchAlt, и автоподбор при старте — это свежий запуск движка (без «нет данных о запуске»).
+                _lastLaunch = _lastEngine;
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.EngineResultLogFormat,
+                    flow.AutoSelectRan ? "автоподбор" : "запуск ALT", flow.EngineResult.Started,
+                    flow.EngineResult.Started ? flow.EngineResult.ExitCode.ToString() : "нет",
+                    _snapshot.Processes.Count, flow.EngineResult.LogPath ?? ""));
+            }
+            if (flow.Probe != null)
+            {
+                _probeResults = flow.Probe;
+                _probeStale = false;
+                _probeHadBypass = _snapshot != null && _snapshot.Processes.Count > 0;
+            }
+            else if (flow.Launched && _probeResults != null)
+            {
+                _probeStale = true;
+            }
+
+            switch (flow.Outcome)
+            {
+                case StartupFlowOutcome.Blocked:
+                    _flowNotice = "";
+                    break;
+                case StartupFlowOutcome.Declined:
+                case StartupFlowOutcome.AutoSelectCancelled:
+                    _flowNotice = string.IsNullOrEmpty(flow.Reason) ? Strings.StartupFlowDeclinedReason : flow.Reason;
+                    break;
+                case StartupFlowOutcome.PinnedFailed:
+                    _flowNotice = flow.Reason ?? "";
+                    break;
+                case StartupFlowOutcome.AutoSelectFailed:
+                    _flowNotice = flow.Launched ? "" : (flow.Reason ?? "");
+                    break;
+                default:
+                    _flowNotice = "";
+                    break;
+            }
+
+            EndBusy();
+            RebuildState();
         }
 
         /// <summary>Проверка обновлений Flowseal и Zapret Tray по GitHub Releases (только проверка).</summary>
@@ -2306,6 +2644,8 @@ namespace ZapretTray.Core
 
             string dir = _settings.ZapretDir;
             string selected = _selectedConfig;
+            string pinned = ResolvePinned();
+            _flowNotice = "";
             _chainCancelRequested = false;
             _chainStep = resumeFromChain ? 2 : 0;
             _chainStepText = resumeFromChain
@@ -2320,6 +2660,9 @@ namespace ZapretTray.Core
             options.SelectedConfig = selected;
             options.ResumeFromChain = resumeFromChain;
             options.StartedAtUtc = _utcNow();
+            // 0.5.0: шаг 3 цепочки — StartupAutoFlow (закреплённый → сохранённый → автоподбор).
+            options.UseStartupAutoFlow = true;
+            options.PinnedConfig = pinned;
 
             ChainCallbacks callbacks = new ChainCallbacks();
             callbacks.ConfirmFlowseal = delegate (FlowsealUpdatePlan plan)
@@ -2345,6 +2688,23 @@ namespace ZapretTray.Core
                     Func<string, bool> handler = ChainDiscordRestartConfirmation;
                     return handler != null && handler(config);
                 });
+            };
+            callbacks.ConfirmStartupDiscord = delegate (string purpose)
+            {
+                return InvokeOnUi(delegate
+                {
+                    Func<string, bool> handler = StartupDiscordRestartConfirmation;
+                    return handler != null && handler(purpose);
+                });
+            };
+            callbacks.IsDiscordRunning = delegate
+            {
+                try
+                {
+                    IList<string> channels = _discord.GetRunningChannels();
+                    return channels != null && channels.Count > 0;
+                }
+                catch (Exception) { return false; }
             };
             callbacks.StepStarted = delegate (int step)
             {
@@ -2441,14 +2801,32 @@ namespace ZapretTray.Core
 
             if (!handedOff)
             {
-                if (result.AutoSelect != null && result.AutoSelect.Ran && result.AutoSelect.LeftLive
-                    && !string.IsNullOrEmpty(result.AutoSelect.Winner))
+                if (result.StartupOutcome != StartupFlowOutcome.None)
                 {
-                    ClaimActiveFromChain(result.AutoSelect.Winner, "auto", result.AutoSelect.Result, true);
+                    // 0.5.0: шаг 3 выполнил StartupAutoFlow.
+                    bool startupAuto = result.StartupOutcome == StartupFlowOutcome.AutoSelected
+                        || result.StartupOutcome == StartupFlowOutcome.AutoSelectDiscordOnly
+                        || result.StartupOutcome == StartupFlowOutcome.AutoSelectCancelled
+                        || (result.StartupOutcome == StartupFlowOutcome.AutoSelectFailed && result.StartupLaunched);
+                    if (result.StartupLeftLive && !string.IsNullOrEmpty(result.StartupConfig))
+                    {
+                        ClaimActiveFromChain(result.StartupConfig, startupAuto ? "auto" : "manual",
+                            result.StartupEngineResult, startupAuto);
+                    }
+                    _flowNotice = result.StartupNotice ?? "";
                 }
-                if (result.Launch != null && result.Launch.Launched && !string.IsNullOrEmpty(result.Launch.Config))
+                else
                 {
-                    ClaimActiveFromChain(result.Launch.Config, "manual", result.Launch.Result, false);
+                    _flowNotice = "";
+                    if (result.AutoSelect != null && result.AutoSelect.Ran && result.AutoSelect.LeftLive
+                        && !string.IsNullOrEmpty(result.AutoSelect.Winner))
+                    {
+                        ClaimActiveFromChain(result.AutoSelect.Winner, "auto", result.AutoSelect.Result, true);
+                    }
+                    if (result.Launch != null && result.Launch.Launched && !string.IsNullOrEmpty(result.Launch.Config))
+                    {
+                        ClaimActiveFromChain(result.Launch.Config, "manual", result.Launch.Result, false);
+                    }
                 }
                 if (result.Probe != null)
                 {

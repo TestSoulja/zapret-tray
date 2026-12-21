@@ -75,7 +75,7 @@ namespace ZapretTray.UI
 
             CardPanel card = new CardPanel();
             card.UiScale = _scale;
-            card.LogicalRadius = 16;
+            card.Padding = new Padding(Px(8));
             card.Dock = DockStyle.Fill;
             card.AccessibleName = title ?? "";
             Controls.Add(card);
@@ -83,7 +83,7 @@ namespace ZapretTray.UI
             Panel inner = new Panel();
             inner.Dock = DockStyle.Fill;
             inner.BackColor = Theme.CardBackground;
-            inner.Padding = new Padding(Px(26), Px(20), Px(26), Px(18));
+            inner.Padding = new Padding(Px(16), Px(16), Px(16), Px(16));
             card.Controls.Add(inner);
 
             TableLayoutPanel root = new TableLayoutPanel();
@@ -175,7 +175,7 @@ namespace ZapretTray.UI
             _noButton.StyleKind = FlatButtonStyle.Primary;
             _noButton.Text = Strings.DialogButtonNo;
             _noButton.Font = Theme.Font(10f * _fontSim, FontStyle.Bold);
-            _noButton.Size = new Size(Px(124), Px(38));
+            _noButton.Size = new Size(Px(112), Px(Theme.ButtonHeight));
             _noButton.Margin = new Padding(0);
             _noButton.AccessibleName = Strings.DialogButtonNo;
             _noButton.DialogResult = DialogResult.No;
@@ -185,7 +185,7 @@ namespace ZapretTray.UI
             _yesButton.StyleKind = FlatButtonStyle.Secondary;
             _yesButton.Text = Strings.DialogButtonYes;
             _yesButton.Font = Theme.Font(10f * _fontSim, FontStyle.Bold);
-            _yesButton.Size = new Size(Px(124), Px(38));
+            _yesButton.Size = new Size(Px(112), Px(Theme.ButtonHeight));
             _yesButton.Margin = new Padding(0, 0, Px(8), 0);
             _yesButton.AccessibleName = Strings.DialogButtonYes;
             _yesButton.DialogResult = DialogResult.Yes;
@@ -202,6 +202,18 @@ namespace ZapretTray.UI
             {
                 if (e.CloseReason == CloseReason.UserClosing) DialogResult = DialogResult.No;
             };
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Theme.ApplyDarkTitleBar(this);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            Theme.ApplyDarkTitleBar(this);
         }
 
         private void AddInfoRow(TableLayoutPanel grid, int row, string caption, string value, int valueWidth)

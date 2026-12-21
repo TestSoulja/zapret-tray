@@ -6,7 +6,7 @@ using ZapretTray.Core;
 
 namespace ZapretTray.UI
 {
-    /// <summary>О программе в стиле 0.2.0: карточка на фоне #F4F6FA, плоские кнопки, Segoe UI.</summary>
+    /// <summary>О программе в тёмной теме 0.5.0: прямоугольная карточка 0 px на фоне #0E131B, Segoe UI.</summary>
     public sealed class AboutForm : Form
     {
         private readonly float _scale;
@@ -35,7 +35,7 @@ namespace ZapretTray.UI
 
             CardPanel card = new CardPanel();
             card.UiScale = _scale;
-            card.LogicalRadius = 16;
+            card.Padding = new Padding(Px(8));
             card.Dock = DockStyle.Fill;
             card.AccessibleName = Strings.AboutTitle;
             Controls.Add(card);
@@ -43,7 +43,7 @@ namespace ZapretTray.UI
             Panel inner = new Panel();
             inner.Dock = DockStyle.Fill;
             inner.BackColor = Theme.CardBackground;
-            inner.Padding = new Padding(Px(24), Px(20), Px(24), Px(20));
+            inner.Padding = new Padding(Px(16), Px(16), Px(16), Px(16));
             card.Controls.Add(inner);
 
             TableLayoutPanel root = new TableLayoutPanel();
@@ -93,24 +93,26 @@ namespace ZapretTray.UI
             licenseLabel.Font = Theme.Font(10f * _fontSim, FontStyle.Bold);
             licenseLabel.ForeColor = Theme.TextPrimary;
             licenseLabel.BackColor = Theme.CardBackground;
-            licenseLabel.Margin = new Padding(0, 0, 0, Px(6));
+            licenseLabel.Margin = new Padding(0, 0, 0, Px(8));
             root.Controls.Add(licenseLabel, 0, 2);
 
-            TextBox text = new TextBox();
+            InputHostPanel textHost = new InputHostPanel();
+            textHost.Dock = DockStyle.Fill;
+            textHost.Padding = new Padding(Px(8));
+            textHost.Margin = new Padding(0, 0, 0, Px(12));
+            DarkTextBox text = new DarkTextBox();
             text.Multiline = true;
             text.ReadOnly = true;
             text.TabStop = true;
             text.ScrollBars = ScrollBars.Both;
             text.WordWrap = true;
             text.Dock = DockStyle.Fill;
-            text.BackColor = Color.FromArgb(248, 250, 252);
-            text.ForeColor = Theme.TextPrimary;
-            text.BorderStyle = BorderStyle.FixedSingle;
             text.Font = new Font("Consolas", 9.5f * _fontSim, FontStyle.Regular, GraphicsUnit.Point);
             text.Text = BuildLicenseText(assets);
-            text.Margin = new Padding(0, 0, 0, Px(12));
             text.AccessibleName = Strings.AccessibleLicenseText;
-            root.Controls.Add(text, 0, 3);
+            textHost.Attach(text);
+            textHost.Controls.Add(text);
+            root.Controls.Add(textHost, 0, 3);
 
             FlowLayoutPanel buttons = new FlowLayoutPanel();
             buttons.FlowDirection = FlowDirection.RightToLeft;
@@ -126,7 +128,7 @@ namespace ZapretTray.UI
             ok.Text = Strings.ButtonOk;
             ok.Font = Theme.Font(10f * _fontSim, FontStyle.Bold);
             ok.DialogResult = DialogResult.OK;
-            ok.Size = new Size(Px(104), Px(38));
+            ok.Size = new Size(Px(104), Px(Theme.ButtonHeight));
             ok.Margin = new Padding(0);
             ok.AccessibleName = Strings.ButtonOk;
             ok.TabIndex = 0;
@@ -136,7 +138,19 @@ namespace ZapretTray.UI
 
             AcceptButton = ok;
             CancelButton = ok;
-            Shown += delegate { ok.Focus(); };
+            Shown += delegate { Theme.ApplyDarkTitleBar(this); ok.Focus(); };
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Theme.ApplyDarkTitleBar(this);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            Theme.ApplyDarkTitleBar(this);
         }
 
         private float DetectScale()

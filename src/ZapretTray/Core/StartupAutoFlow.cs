@@ -1,0 +1,581 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace ZapretTray.Core
+{
+    public enum StartupFlowOutcome
+    {
+        /// <summary>Сценарий не запускался (значение по умолчанию для ChainResult).</summary>
+        None,
+        /// <summary>Предпосылки не позволяют управлять обходом (служба/конфликт/VPN/нет ALT) — ничего не запускалось.</summary>
+        Blocked,
+        /// <summary>Закреплённый ALT запущен/проверен, Discord OK (YouTube OK — зелёный, иначе жёлтый по обычной логике).</summary>
+        PinnedOk,
+        /// <summary>Закреплённый ALT не работает — автоподбор не запускается.</summary>
+        PinnedFailed,
+        /// <summary>Сохранённый ALT запущен/проверен, Discord OK и YouTube OK — оставлен.</summary>
+        SavedOk,
+        /// <summary>Автоподбор (ветка d) выбрал конфиг с Discord OK и YouTube OK.</summary>
+        AutoSelected,
+        /// <summary>Автоподбор: Discord OK, YouTube не OK ни на одном конфиге; оставлен первый Discord-конфиг.</summary>
+        AutoSelectDiscordOnly,
+        /// <summary>Автоподбор не подтверждён (движок/кандидат Discord не OK).</summary>
+        AutoSelectFailed,
+        /// <summary>Автоподбор прерван пользователем.</summary>
+        AutoSelectCancelled,
+        /// <summary>Пользователь отказался от перезапуска открытого Discord — движок не запускался.</summary>
+        Declined
+    }
+
+    public sealed class StartupFlowRequest
+    {
+        public string PinnedConfig { get; set; }
+        public string SelectedConfig { get; set; }
+        public bool DiscordRunning { get; set; }
+
+        public StartupFlowRequest()
+        {
+            PinnedConfig = "";
+            SelectedConfig = "";
+            DiscordRunning = false;
+        }
+    }
+
+    public sealed class StartupFlowResult
+    {
+        public StartupFlowOutcome Outcome { get; set; }
+        public string BlockedReason { get; set; }
+        /// <summary>Закреплённый/сохранённый/подобранный конфиг (для Blocked/Declined может быть пустым).</summary>
+        public string Config { get; set; }
+        public string SavedCandidate { get; set; }
+        public string Source { get; set; }
+        public bool Pinned { get; set; }
+        public bool Declined { get; set; }
+        public bool AutoSelectRan { get; set; }
+        public bool Launched { get; set; }
+        public bool LeftLive { get; set; }
+        public bool DiscordOk { get; set; }
+        public bool YoutubeOk { get; set; }
+        public EngineRunResult EngineResult { get; set; }
+        public ProbeResults Probe { get; set; }
+        /// <summary>Человеческая причина/замечание для статуса (например, «Закреплённый ALT … не работает»).</summary>
+        public string Reason { get; set; }
+        /// <summary>Куда сохранить выбранный ALT (если не пусто и SaveSelected).</summary>
+        public string SelectedConfig { get; set; }
+        public bool SaveSelected { get; set; }
+        public string Winner { get; set; }
+        public string FirstDiscordOk { get; set; }
+        public int TotalConfigs { get; set; }
+        public int CheckedCount { get; set; }
+        public List<string> CheckedConfigs { get; set; }
+        public bool RestoreVerifiedDiscord { get; set; }
+        public bool RestoredFirst { get; set; }
+        public AutoSelectFlowResult AutoSelect { get; set; }
+
+        public StartupFlowResult()
+        {
+            BlockedReason = "";
+            Config = "";
+            SavedCandidate = "";
+            Source = "";
+            Reason = "";
+            SelectedConfig = "";
+            Winner = "";
+            FirstDiscordOk = "";
+            CheckedConfigs = new List<string>();
+        }
+
+        public string CheckedNames
+        {
+            get { return string.Join(", ", CheckedConfigs.ToArray()); }
+        }
+    }
+
+    /// <summary>
+    /// Автозапуск автоподбора при старте трея и в шаге 3 цепочки (0.5.0). Однократный
+    /// синхронный сценарий без таймеров и повторов:
+    ///  a) служба/конфликт/VPN — ничего не запускаем, причина как раньше;
+    ///  b) закреплённый ALT — только он: уже запущен и известен → проверить; иначе запустить
+    ///     через движок и проверить; не OK — честный статус, без автоподбора;
+    ///  c) сохранённый ALT (settings.selectedConfig → last-config.txt → general.bat):
+    ///     запустить/проверить; Discord и YouTube OK — оставить, иначе перейти к (d);
+    ///  d) комбинированный автоподбор AutoSelectFlow (Discord+YouTube) без нажатия кнопки.
+    /// Если для запуска/автоподбора перезапускается открытый Discord — одно подтверждение
+    /// на весь сценарий; отказ — движок не запускается, причина «автоподбор отменён».
+    /// </summary>
+    public sealed class StartupAutoFlow
+    {
+        private readonly IEngineHost _engine;
+        private readonly IProbeService _probe;
+        private readonly Func<BypassSnapshot> _getSnapshot;
+        private readonly Func<NetworkStatus> _getNetwork;
+        private readonly string _localAppData;
+        private readonly string _logDirectory;
+        private readonly string _dir;
+        private readonly Action<string> _engineLine;
+        private readonly Action<int, int, string> _onProgress;
+        private readonly Func<bool> _isCancelled;
+        private readonly Func<DateTime> _utcNow;
+
+        public StartupAutoFlow(IEngineHost engine, IProbeService probe, Func<BypassSnapshot> getSnapshot,
+            Func<NetworkStatus> getNetwork, string localAppData, string logDirectory, string zapretDir,
+            Action<string> engineLine, Action<int, int, string> onProgress, Func<bool> isCancelled,
+            Func<DateTime> utcNow = null)
+        {
+            if (engine == null) throw new ArgumentNullException("engine");
+            if (probe == null) throw new ArgumentNullException("probe");
+            if (getSnapshot == null) throw new ArgumentNullException("getSnapshot");
+            _engine = engine;
+            _probe = probe;
+            _getSnapshot = getSnapshot;
+            _getNetwork = getNetwork;
+            _localAppData = localAppData ?? "";
+            _logDirectory = logDirectory ?? "";
+            _dir = zapretDir ?? "";
+            _engineLine = engineLine;
+            _onProgress = onProgress;
+            _isCancelled = isCancelled;
+            _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        }
+
+        private void Log(string message)
+        {
+            if (string.IsNullOrEmpty(_logDirectory) || string.IsNullOrEmpty(message)) return;
+            try { LogFiles.AppendAppLog(_logDirectory, message); }
+            catch (Exception) { }
+        }
+
+        private bool Cancelled()
+        {
+            try { return _isCancelled != null && _isCancelled(); }
+            catch (Exception) { return false; }
+        }
+
+        private BypassSnapshot GetSnapshotSafe()
+        {
+            try { return _getSnapshot(); }
+            catch (Exception) { return null; }
+        }
+
+        private NetworkStatus GetNetworkSafe()
+        {
+            if (_getNetwork == null) return null;
+            try { return _getNetwork(); }
+            catch (Exception) { return null; }
+        }
+
+        private EngineRunResult RunEngine(IList<string> args)
+        {
+            EngineRunResult run;
+            try { run = _engine.Run(args, _engineLine); }
+            catch (Exception ex)
+            {
+                run = new EngineRunResult();
+                run.Started = false;
+                run.ExitCode = -1;
+                run.LaunchError = ex.Message ?? "";
+                run.LogPath = "";
+                run.FinishedAtUtc = _utcNow();
+            }
+            if (run == null)
+            {
+                run = new EngineRunResult();
+                run.Started = false;
+                run.ExitCode = -1;
+                run.LaunchError = "нет результата";
+                run.LogPath = "";
+                run.FinishedAtUtc = _utcNow();
+            }
+            return run;
+        }
+
+        private ProbeResults RunProbeSafe()
+        {
+            ProbeResults results;
+            try { results = _probe.Run(); }
+            catch (Exception ex) { results = ProbeResults.InternalError(ex.Message); }
+            if (results == null) results = ProbeResults.InternalError("нет результата");
+            return results;
+        }
+
+        private static bool IsDiscordOk(ProbeResults probe)
+        {
+            return probe != null && probe.Discord != null
+                && string.Equals(probe.Discord.State, ProbeConstants.StateOk, StringComparison.Ordinal);
+        }
+
+        private static bool IsYoutubeOk(ProbeResults probe)
+        {
+            return probe != null && probe.Youtube != null
+                && string.Equals(probe.Youtube.State, ProbeConstants.StateOk, StringComparison.Ordinal);
+        }
+
+        private static string ShortName(string config)
+        {
+            return StatusEvaluator.ShortConfigName(config ?? "");
+        }
+
+        private string KnownManualConfig(BypassSnapshot snap, Func<BypassSnapshot, string> getKnownManualConfig)
+        {
+            if (getKnownManualConfig == null || snap == null) return "";
+            try { return getKnownManualConfig(snap) ?? ""; }
+            catch (Exception) { return ""; }
+        }
+
+        private bool EngineApplied(EngineRunResult run, string expectedConfig)
+        {
+            if (run == null || !run.Started || (run.ExitCode != 0 && run.ExitCode != 2)) return false;
+            BypassSnapshot snap = GetSnapshotSafe();
+            if (snap == null || snap.Kind != BypassKind.RunningManual) return false;
+            if (snap.Processes == null || snap.Processes.Count == 0) return false;
+            List<string> configs = FlowsealConfigs.List(_dir);
+            string last = FlowsealConfigs.ReadLastChoice(_localAppData);
+            string found = FlowsealConfigs.FindIgnoreCase(configs, last);
+            if (found == null) return false;
+            return string.Equals(found, expectedConfig, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private string DescribeEngineFailure(EngineRunResult run)
+        {
+            if (run == null || !run.Started)
+                return "движок не запустился: " + (run == null || string.IsNullOrEmpty(run.LaunchError) ? "неизвестная ошибка" : run.LaunchError);
+            if (run.ExitCode != 0 && run.ExitCode != 2) return "движок завершился с кодом " + run.ExitCode.ToString();
+            BypassSnapshot snap = GetSnapshotSafe();
+            if (snap == null || snap.Kind != BypassKind.RunningManual || snap.Processes == null || snap.Processes.Count == 0)
+                return "нет живого процесса winws/winws2";
+            return "конфиг не подтверждён (last-config.txt)";
+        }
+
+        private sealed class CandidateOutcome
+        {
+            public bool Declined;
+            public bool Ok;
+            public bool Launched;
+            public bool LeftLive;
+            public EngineRunResult EngineResult;
+            public ProbeResults Probe;
+            public bool DiscordOk;
+            public bool YoutubeOk;
+            public string FailureReason;
+        }
+
+        private CandidateOutcome RunCandidate(string config, BypassSnapshot snap,
+            Func<string, bool> confirmDiscord, bool discordRunning, ref bool discordConfirmed,
+            Func<BypassSnapshot, string> getKnownManualConfig)
+        {
+            CandidateOutcome outcome = new CandidateOutcome();
+            string known = KnownManualConfig(snap, getKnownManualConfig);
+            bool sameKnownRunning = snap != null && snap.Kind == BypassKind.RunningManual
+                && snap.Processes != null && snap.Processes.Count > 0
+                && !string.IsNullOrEmpty(known)
+                && string.Equals(known, config, StringComparison.OrdinalIgnoreCase);
+            if (!sameKnownRunning)
+            {
+                if (discordRunning && !discordConfirmed)
+                {
+                    bool confirmed = false;
+                    try { confirmed = confirmDiscord != null && confirmDiscord(config); }
+                    catch (Exception) { confirmed = false; }
+                    if (!confirmed)
+                    {
+                        outcome.Declined = true;
+                        return outcome;
+                    }
+                    discordConfirmed = true;
+                }
+                EngineRunResult run = RunEngine(EngineCommands.LaunchAlt(_dir, config));
+                outcome.Launched = true;
+                outcome.EngineResult = run;
+                if (!EngineApplied(run, config))
+                {
+                    outcome.FailureReason = DescribeEngineFailure(run);
+                    outcome.LeftLive = GetSnapshotSafe() != null && GetSnapshotSafe().Kind == BypassKind.RunningManual;
+                    return outcome;
+                }
+                outcome.LeftLive = true;
+            }
+            ProbeResults probe = RunProbeSafe();
+            outcome.Probe = probe;
+            outcome.DiscordOk = IsDiscordOk(probe);
+            outcome.YoutubeOk = IsYoutubeOk(probe);
+            outcome.Ok = outcome.DiscordOk;
+            if (!outcome.DiscordOk) outcome.FailureReason = Strings.StartupDiscordNotOkReason;
+            outcome.LeftLive = outcome.LeftLive || (GetSnapshotSafe() != null && GetSnapshotSafe().Kind == BypassKind.RunningManual);
+            return outcome;
+        }
+
+        public StartupFlowResult Run(StartupFlowRequest request, Func<string, bool> confirmDiscord,
+            Func<BypassSnapshot, string> getKnownManualConfig)
+        {
+            if (request == null) request = new StartupFlowRequest();
+            StartupFlowResult result = new StartupFlowResult();
+            Log(Strings.StartupFlowLogStart);
+
+            BypassSnapshot snap = GetSnapshotSafe();
+            NetworkStatus network = GetNetworkSafe();
+
+            // (a) Предпосылки: служба / конфликт / VPN — ничего не запускаем.
+            if (snap != null && (snap.Kind == BypassKind.ServiceManaged || snap.AnyServiceOwned))
+            {
+                string service = string.IsNullOrEmpty(snap.RunningServiceName) ? "zapret" : snap.RunningServiceName;
+                result.Outcome = StartupFlowOutcome.Blocked;
+                result.BlockedReason = string.Format(Strings.ChainAutoSelectBlockedServiceFormat, service);
+                Log(Strings.StartupFlowLogPrefix + result.BlockedReason);
+                return result;
+            }
+            if (snap != null && snap.Kind == BypassKind.Conflict)
+            {
+                result.Outcome = StartupFlowOutcome.Blocked;
+                result.BlockedReason = Strings.ChainAutoSelectBlockedConflict;
+                Log(Strings.StartupFlowLogPrefix + result.BlockedReason);
+                return result;
+            }
+            if (network != null && network.Kind == NetworkStatusKind.VpnDefault)
+            {
+                string adapter = string.IsNullOrEmpty(network.AdapterNames) ? "VPN/TUN" : network.AdapterNames;
+                result.Outcome = StartupFlowOutcome.Blocked;
+                result.BlockedReason = string.Format(Strings.ChainAutoSelectBlockedVpnFormat, adapter);
+                Log(Strings.StartupFlowLogPrefix + result.BlockedReason);
+                return result;
+            }
+
+            List<string> configs = FlowsealConfigs.List(_dir);
+            result.TotalConfigs = configs.Count;
+            if (configs.Count == 0)
+            {
+                result.Outcome = StartupFlowOutcome.Blocked;
+                result.BlockedReason = Strings.ReasonNoConfigs;
+                Log(Strings.StartupFlowLogPrefix + result.BlockedReason);
+                return result;
+            }
+
+            bool discordRunning = request.DiscordRunning;
+            bool discordConfirmed = false;
+            Func<string, bool> confirm = confirmDiscord;
+
+            // (b) Закреплённый ALT: только он, без автоподбора.
+            string pinnedRaw = (request.PinnedConfig ?? "").Trim();
+            if (pinnedRaw.Length > 0)
+            {
+                result.Pinned = true;
+                result.Source = "pinned";
+                string pinned = FlowsealConfigs.FindIgnoreCase(configs, pinnedRaw);
+                if (pinned == null)
+                {
+                    result.Outcome = StartupFlowOutcome.PinnedFailed;
+                    result.Config = pinnedRaw;
+                    result.Reason = string.Format(Strings.StartupPinnedNotFoundFormat, pinnedRaw);
+                    Log(Strings.StartupFlowLogPrefix + result.Reason);
+                    return result;
+                }
+                result.Config = pinned;
+                CandidateOutcome cand = RunCandidate(pinned, snap, confirm, discordRunning, ref discordConfirmed, getKnownManualConfig);
+                result.Launched = cand.Launched;
+                result.EngineResult = cand.EngineResult;
+                result.Probe = cand.Probe;
+                result.DiscordOk = cand.DiscordOk;
+                result.YoutubeOk = cand.YoutubeOk;
+                result.LeftLive = cand.LeftLive;
+                if (cand.Declined)
+                {
+                    result.Outcome = StartupFlowOutcome.Declined;
+                    result.Declined = true;
+                    result.Reason = Strings.StartupFlowDeclinedReason;
+                    result.LeftLive = false;
+                    Log(Strings.StartupFlowLogPrefix + result.Reason);
+                    return result;
+                }
+                if (!cand.Ok)
+                {
+                    result.Outcome = StartupFlowOutcome.PinnedFailed;
+                    result.Reason = string.Format(Strings.StartupPinnedFailedFormat, ShortName(pinned), cand.FailureReason ?? "");
+                    Log(Strings.StartupFlowLogPrefix + result.Reason);
+                    return result;
+                }
+                result.Outcome = StartupFlowOutcome.PinnedOk;
+                Log(string.Format(Strings.StartupFlowLogPinnedOkFormat, pinned,
+                    ChainCoordinator.YoutubeSummary(cand.Probe)));
+                return result;
+            }
+
+            // (c) Ранее найденный/сохранённый конфиг: settings.selectedConfig → last-config.txt → general.bat.
+            string saved = FlowsealConfigs.FindIgnoreCase(configs, (request.SelectedConfig ?? "").Trim());
+            string savedSource = "settings";
+            if (saved == null)
+            {
+                saved = FlowsealConfigs.FindIgnoreCase(configs, FlowsealConfigs.ReadLastChoice(_localAppData));
+                savedSource = "last-config";
+            }
+            if (saved == null)
+            {
+                saved = FlowsealConfigs.FindIgnoreCase(configs, "general.bat");
+                savedSource = "general";
+            }
+
+            string savedNote = "";
+            if (saved != null)
+            {
+                result.SavedCandidate = saved;
+                result.Source = savedSource;
+                CandidateOutcome cand = RunCandidate(saved, snap, confirm, discordRunning, ref discordConfirmed, getKnownManualConfig);
+                if (cand.Declined)
+                {
+                    result.Outcome = StartupFlowOutcome.Declined;
+                    result.Declined = true;
+                    result.Config = saved;
+                    result.Reason = Strings.StartupFlowDeclinedReason;
+                    Log(Strings.StartupFlowLogPrefix + result.Reason);
+                    return result;
+                }
+                if (cand.Ok && cand.YoutubeOk)
+                {
+                    result.Outcome = StartupFlowOutcome.SavedOk;
+                    result.Config = saved;
+                    result.Launched = cand.Launched;
+                    result.EngineResult = cand.EngineResult;
+                    result.Probe = cand.Probe;
+                    result.DiscordOk = true;
+                    result.YoutubeOk = true;
+                    result.LeftLive = cand.LeftLive;
+                    result.SelectedConfig = saved;
+                    result.SaveSelected = true;
+                    Log(string.Format(Strings.StartupFlowLogSavedOkFormat, saved));
+                    return result;
+                }
+                savedNote = string.Format(Strings.StartupSavedFailedNoteFormat, saved, cand.FailureReason ?? "");
+                Log(Strings.StartupFlowLogPrefix + savedNote);
+            }
+
+            if (Cancelled())
+            {
+                result.Outcome = StartupFlowOutcome.AutoSelectCancelled;
+                result.Reason = Strings.StartupFlowCancelledReason;
+                result.LeftLive = false;
+                Log(Strings.StartupFlowLogPrefix + result.Reason);
+                return result;
+            }
+
+            // (d) Комбинированный автоподбор Discord+YouTube без нажатия кнопки.
+            if (discordRunning && !discordConfirmed)
+            {
+                bool confirmed = false;
+                try { confirmed = confirm != null && confirm(""); }
+                catch (Exception) { confirmed = false; }
+                if (!confirmed)
+                {
+                    result.Outcome = StartupFlowOutcome.Declined;
+                    result.Declined = true;
+                    result.Reason = Strings.StartupFlowDeclinedReason;
+                    result.LeftLive = false;
+                    Log(Strings.StartupFlowLogPrefix + result.Reason);
+                    return result;
+                }
+                discordConfirmed = true;
+            }
+
+            BypassSnapshot before = GetSnapshotSafe();
+            List<int> beforePids = before == null || before.Processes == null
+                ? new List<int>()
+                : before.Processes.Select(p => p.Pid).OrderBy(p => p).ToList();
+            AutoSelectFlow flow = new AutoSelectFlow(_engine, _probe, _getSnapshot, _localAppData, _logDirectory, _dir,
+                _engineLine, _onProgress, _isCancelled, _utcNow);
+            AutoSelectFlowResult fr;
+            try { fr = flow.Run(beforePids); }
+            catch (Exception ex)
+            {
+                fr = new AutoSelectFlowResult();
+                fr.Outcome = AutoSelectFlowOutcome.EarlyEngineFailure;
+                EngineRunResult err = new EngineRunResult();
+                err.Started = false;
+                err.ExitCode = -1;
+                err.LaunchError = ex.Message ?? "";
+                err.LogPath = "";
+                err.FinishedAtUtc = _utcNow();
+                fr.FirstResult = err;
+                fr.EngineResult = err;
+            }
+            if (fr == null)
+            {
+                fr = new AutoSelectFlowResult();
+                fr.Outcome = AutoSelectFlowOutcome.EarlyEngineFailure;
+            }
+            result.AutoSelectRan = true;
+            result.AutoSelect = fr;
+            result.TotalConfigs = fr.TotalConfigs;
+            result.CheckedCount = fr.CheckedCount;
+            result.CheckedConfigs = new List<string>(fr.CheckedConfigs);
+            result.Winner = fr.Winner ?? "";
+            result.FirstDiscordOk = fr.FirstDiscordOk ?? "";
+            result.RestoredFirst = fr.RestoredFirst;
+            result.RestoreVerifiedDiscord = fr.RestoreVerifiedDiscord;
+            result.EngineResult = fr.EngineResult ?? fr.FirstResult;
+            result.Probe = fr.Probe ?? fr.FirstProbe;
+
+            switch (fr.Outcome)
+            {
+                case AutoSelectFlowOutcome.Success:
+                    result.Outcome = StartupFlowOutcome.AutoSelected;
+                    result.Config = fr.Winner ?? "";
+                    result.SelectedConfig = fr.Winner ?? "";
+                    result.SaveSelected = result.SelectedConfig.Length > 0;
+                    result.DiscordOk = true;
+                    result.YoutubeOk = true;
+                    result.LeftLive = true;
+                    result.Launched = true;
+                    result.Source = "auto";
+                    break;
+                case AutoSelectFlowOutcome.DiscordOnly:
+                    result.Outcome = StartupFlowOutcome.AutoSelectDiscordOnly;
+                    result.Config = fr.FirstDiscordOk ?? "";
+                    result.SelectedConfig = fr.FirstDiscordOk ?? "";
+                    result.SaveSelected = result.SelectedConfig.Length > 0;
+                    result.DiscordOk = true;
+                    result.YoutubeOk = false;
+                    result.LeftLive = true;
+                    result.Launched = true;
+                    result.Source = "auto";
+                    result.Reason = string.Format(Strings.AutoSelectFallbackNoteFormat, fr.TotalConfigs, fr.CheckedNames);
+                    break;
+                case AutoSelectFlowOutcome.Cancelled:
+                    result.Outcome = StartupFlowOutcome.AutoSelectCancelled;
+                    result.Config = fr.FirstDiscordOk ?? "";
+                    result.SelectedConfig = fr.FirstDiscordOk ?? "";
+                    result.SaveSelected = result.SelectedConfig.Length > 0;
+                    result.DiscordOk = true;
+                    result.YoutubeOk = false;
+                    result.LeftLive = true;
+                    result.Launched = true;
+                    result.Source = "auto";
+                    result.Reason = Strings.StartupFlowCancelledReason;
+                    break;
+                case AutoSelectFlowOutcome.CandidateDiscordNotOk:
+                    result.Outcome = StartupFlowOutcome.AutoSelectFailed;
+                    result.Config = fr.Winner ?? "";
+                    result.SelectedConfig = fr.Winner ?? "";
+                    result.SaveSelected = result.SelectedConfig.Length > 0;
+                    result.DiscordOk = false;
+                    result.YoutubeOk = false;
+                    result.LeftLive = true;
+                    result.Launched = true;
+                    result.Source = "auto";
+                    result.Reason = string.Format(Strings.StartupAutoSelectFailedFormat,
+                        Strings.StartupDiscordNotOkReason);
+                    break;
+                default:
+                    result.Outcome = StartupFlowOutcome.AutoSelectFailed;
+                    result.DiscordOk = false;
+                    result.YoutubeOk = false;
+                    result.LeftLive = false;
+                    result.Launched = false;
+                    result.Source = "auto";
+                    string fail = DescribeEngineFailure(fr.FirstResult ?? fr.EngineResult);
+                    string full = savedNote.Length > 0 ? savedNote + "; автоподбор: " + fail : "автоподбор: " + fail;
+                    result.Reason = string.Format(Strings.StartupAutoSelectFailedFormat, full);
+                    break;
+            }
+            Log(Strings.StartupFlowLogPrefix + result.Outcome + ": " + (result.Reason.Length > 0 ? result.Reason : result.Config));
+            return result;
+        }
+    }
+}

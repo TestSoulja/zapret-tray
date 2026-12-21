@@ -7,7 +7,7 @@ using ZapretTray.Core;
 namespace ZapretTray.UI
 {
     /// <summary>
-    /// Окно статуса в стиле 0.2.0: верхний баннер вердикта, карточка «Что проверено»,
+    /// Окно статуса в тёмной теме 0.5.0: верхний баннер вердикта, карточка «Что проверено»,
     /// подробности, обновления и действия. Только отображает AppState (вердикт считает Core)
     /// и поднимает события действий; бизнес-логики и подтверждений здесь нет.
     /// </summary>
@@ -64,6 +64,8 @@ namespace ZapretTray.UI
         private readonly CardPanel _detailsCard;
         private readonly Label _detailsHeader;
         private readonly List<DetailRowUi> _detailRows = new List<DetailRowUi>();
+        private readonly FlatCheckBox _pinCheck;
+        private readonly Label _pinLabel;
         private DetailRowUi _processesRow;
         private DetailRowUi _controlRow;
         private DetailRowUi _activeConfigRow;
@@ -139,6 +141,7 @@ namespace ZapretTray.UI
         public event EventHandler OpenFolderRequested;
         public event EventHandler OpenLogRequested;
         public event EventHandler RefreshRequested;
+        public event EventHandler PinToggleRequested;
         public Action<string> ConfigSelected;
 
         // --- Свойства для тестов и скринридера ---
@@ -167,6 +170,8 @@ namespace ZapretTray.UI
         public bool ChainProgressVisible { get { return _chainProgress.Visible; } }
         public FlatButton CloseButton { get { return _closeButton; } }
         public ComboBox ConfigCombo { get { return _selectedConfigRow.Combo; } }
+        public FlatCheckBox PinCheck { get { return _pinCheck; } }
+        public string PinnedText { get { return _pinLabel.Visible ? _pinLabel.Text : ""; } }
         public int VisibleCheckRowCount { get { return _checkRows.Count; } }
         public string BannerTitleText { get { return _banner.TitleText; } }
         public string BannerDescriptionText { get { return _banner.DescriptionText; } }
@@ -295,6 +300,7 @@ namespace ZapretTray.UI
             _scroll.BackColor = Theme.PageBackground;
             _scroll.AccessibleName = Strings.AccessibleBackdrop;
             _scroll.Resize += delegate { LayoutContent(); };
+            _scroll.HandleCreated += delegate { Theme.ApplyDarkExplorerTheme(_scroll); };
 
             _content = new Panel();
             _content.BackColor = Theme.PageBackground;
@@ -337,6 +343,22 @@ namespace ZapretTray.UI
             _controlRow = AddDetailRow(Strings.LabelControl, false, false);
             _activeConfigRow = AddDetailRow(Strings.LabelActiveConfig, false, false);
             _selectedConfigRow = AddDetailRow(Strings.LabelSelectedConfig, false, true);
+            // 0.5.0: ручная фиксация ALT — переключатель рядом с выбором ALT и строка «Закреплён: …».
+            _pinCheck = new FlatCheckBox();
+            _pinCheck.Text = Strings.PinCheckBox;
+            _pinCheck.Font = _bodyFont;
+            _pinCheck.AccessibleName = Strings.AccessiblePinCheck;
+            _pinCheck.BackColor = Theme.CardBackground;
+            _pinCheck.CheckedChanged += delegate
+            {
+                if (_updating) return;
+                Raise(PinToggleRequested);
+            };
+            _detailsCard.Controls.Add(_pinCheck);
+            _pinLabel = NewLabel("", _smallFont, Theme.NoticeAmberText, ContentAlignment.MiddleLeft, true);
+            _pinLabel.BackColor = Theme.CardBackground;
+            _pinLabel.Visible = false;
+            _detailsCard.Controls.Add(_pinLabel);
             _vpnRow = AddDetailRow(Strings.LabelVpn, false, false);
             _serviceRow = AddDetailRow(Strings.LabelService, false, false);
             _hostsRow = AddDetailRow(Strings.LabelHosts, false, false);
@@ -458,6 +480,7 @@ namespace ZapretTray.UI
 
             // ---------------- Tab-порядок ----------------
             _selectedConfigRow.Combo.TabIndex = 0;
+            _pinCheck.TabIndex = 18;
             _autoSelectButton.TabIndex = 1;
             _startButton.TabIndex = 2;
             _stopButton.TabIndex = 3;
@@ -521,10 +544,25 @@ namespace ZapretTray.UI
             };
             VisibleChanged += delegate
             {
+                if (Visible) Theme.ApplyDarkTitleBar(this);
                 if (Visible && RefreshRequested != null) RefreshRequested(this, EventArgs.Empty);
                 if (Visible) { PerformLayout(); LayoutContent(); }
             };
-            Shown += delegate { LayoutContent(); };
+            Shown += delegate { Theme.ApplyDarkTitleBar(this); LayoutContent(); };
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Theme.ApplyDarkTitleBar(this);
+            Theme.ApplyDarkExplorerTheme(_scroll);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            Theme.ApplyDarkTitleBar(this);
+            Theme.ApplyDarkExplorerTheme(_scroll);
         }
 
         private static Control FindFocusedControl(Control root)
@@ -575,7 +613,6 @@ namespace ZapretTray.UI
         {
             CardPanel card = new CardPanel();
             card.UiScale = _scale;
-            card.LogicalRadius = 14;
             card.AccessibleName = accessibleName;
             return card;
         }
@@ -623,13 +660,9 @@ namespace ZapretTray.UI
             _detailsCard.Controls.Add(row.Value);
             if (hasCombo)
             {
-                ComboBox combo = new ComboBox();
-                combo.DropDownStyle = ComboBoxStyle.DropDownList;
-                combo.FlatStyle = FlatStyle.Flat;
+                DarkComboBox combo = new DarkComboBox();
                 combo.Font = _bodyFont;
-                combo.BackColor = Theme.CardBackground;
-                combo.ForeColor = Theme.TextPrimary;
-                combo.IntegralHeight = false;
+                combo.ItemHeight = Math.Max(Px(24), (int)Math.Round(28f * _fontSim));
                 combo.AccessibleName = Strings.AccessibleConfigCombo;
                 row.Value.Visible = false;
                 row.Combo = combo;
@@ -641,9 +674,9 @@ namespace ZapretTray.UI
 
         private void LayoutFooter()
         {
-            int pad = Px(20);
+            int pad = Px(16);
             int btnW = Math.Max(Px(104), ButtonWidth(_closeButton));
-            int btnH = Px(36);
+            int btnH = Px(Theme.ButtonHeight);
             int h = _footer.ClientSize.Height;
             _closeButton.SetBounds(Math.Max(0, _footer.ClientSize.Width - pad - btnW), (h - btnH) / 2, btnW, btnH);
             int labelW = Math.Max(0, _footer.ClientSize.Width - pad * 3 - btnW);
@@ -668,8 +701,8 @@ namespace ZapretTray.UI
         private int LayoutButtonRows(int x0, int y0, int width, params ButtonRow[] rows)
         {
             int gapX = Px(8);
-            int gapY = Px(10);
-            int btnH = Px(38);
+            int gapY = Px(8);
+            int btnH = Px(Theme.ButtonHeight);
             int y = y0;
             foreach (ButtonRow row in rows)
             {
@@ -703,20 +736,20 @@ namespace ZapretTray.UI
                 Point savedScroll = _scroll.AutoScrollPosition;
                 int formW = _scroll.ClientSize.Width;
                 if (formW < Px(320)) formW = Px(BaseWidth);
-                int pad = Px(20);
+                int pad = Px(16);
                 int gap = Px(12);
-                int cardPad = Px(20);
-                int headerH = Px(26);
+                int cardPad = Px(16);
+                int headerH = Px(24);
                 int innerLeftPad = cardPad;
                 int innerW = Math.Max(Px(200), formW - 2 * pad - 2 * cardPad);
                 int cardX = pad;
                 int cardW = formW - 2 * pad;
-                int y = pad;
+                int y = 0;
 
-                // ---------- Баннер ----------
-                _bannerHeight = _banner.MeasureHeight(cardW);
-                _banner.SetBounds(cardX, y, cardW, _bannerHeight);
-                y += _bannerHeight + gap;
+                // ---------- Баннер: прямоугольная полоса во всю ширину (0 px), акцент слева 4 px ----------
+                _bannerHeight = _banner.MeasureHeight(formW);
+                _banner.SetBounds(0, 0, formW, _bannerHeight);
+                y = _bannerHeight + gap;
 
                 // ---------- «Что проверено» ----------
                 int markW = Px(26);
@@ -726,6 +759,7 @@ namespace ZapretTray.UI
                 int statusW = Math.Max(Px(80), innerW - markW - titleW - timeW - colGap * 2);
                 int rowBase = Px(32);
                 int rowPad = Px(8);
+                int comboRowH = Px(32);
                 int rowHeights = 0;
                 for (int i = 0; i < _checkRows.Count; i++)
                 {
@@ -779,7 +813,7 @@ namespace ZapretTray.UI
                     int h;
                     if (row.HasCombo)
                     {
-                        h = Px(34);
+                        h = Px(32);
                     }
                     else
                     {
@@ -787,16 +821,30 @@ namespace ZapretTray.UI
                             MeasureTextHeight(row.Caption.Text, _bodyFont, captionW));
                         h = Math.Max(Px(24), textH + Px(4));
                     }
-                    row.Caption.SetBounds(innerLeftPad, detailTop + detailRowsH, captionW, h);
+                    // Высота строки выбора ALT увеличивается ниже (переключатель фиксации и подпись).
+                    int rowTop = detailTop + detailRowsH;
                     if (row.HasCombo)
                     {
                         int comboW = Math.Min(Px(320), valueW);
                         int comboH = row.Combo.PreferredHeight;
-                        row.Combo.SetBounds(valueX, detailTop + detailRowsH + Math.Max(0, (h - comboH) / 2), comboW, comboH);
+                        row.Combo.SetBounds(valueX, rowTop + Math.Max(0, (comboRowH - comboH) / 2), comboW, comboH);
+                        if (row == _selectedConfigRow)
+                        {
+                            // 0.5.0: переключатель «Закрепить этот ALT» и строка «Закреплён: …» под списком ALT.
+                            bool showPinLabel = visible && _state != null && _state.IsPinned;
+                            _pinCheck.Visible = visible;
+                            _pinCheck.SetBounds(valueX, rowTop + comboRowH + Px(8), valueW, Px(28));
+                            _pinLabel.Visible = showPinLabel;
+                            if (showPinLabel)
+                                _pinLabel.SetBounds(valueX, rowTop + comboRowH + Px(8) + Px(28) + Px(4), valueW, Px(20));
+                            h = comboRowH + Px(8) + Px(28) + (showPinLabel ? Px(4) + Px(20) : 0);
+                        }
+                        row.Caption.SetBounds(innerLeftPad, rowTop, captionW, h);
                     }
                     else
                     {
-                        row.Value.SetBounds(valueX, detailTop + detailRowsH, valueW, h);
+                        row.Caption.SetBounds(innerLeftPad, rowTop, captionW, h);
+                        row.Value.SetBounds(valueX, rowTop, valueW, h);
                     }
                     detailRowsH += h + rowGap;
                 }
@@ -814,7 +862,7 @@ namespace ZapretTray.UI
                 int autoCheckH = Px(28);
                 int autoStatusH = _autostartStatus.Visible
                     ? MeasureTextHeight(_autostartStatus.Text, _smallFont, Math.Max(1, innerW - Px(4))) + Px(2) : 0;
-                int repairH = _repairAutostartButton.Visible ? Px(34) + Px(8) : 0;
+                int repairH = _repairAutostartButton.Visible ? Px(Theme.ButtonHeight) + Px(8) : 0;
                 int autoProgressH = _autoSelectProgress.Visible ? Px(26) + Px(2) : 0;
                 int chainH = _chainProgress.Visible ? Px(26) + Px(2) : 0;
                 int updTop = cardPad + headerH + Px(4);
@@ -838,7 +886,7 @@ namespace ZapretTray.UI
                 if (_repairAutostartButton.Visible)
                 {
                     int repairW = Math.Max(Px(170), ButtonWidth(_repairAutostartButton));
-                    _repairAutostartButton.SetBounds(innerLeftPad, uy, repairW, Px(34));
+                    _repairAutostartButton.SetBounds(innerLeftPad, uy, repairW, Px(Theme.ButtonHeight));
                     uy += repairH;
                 }
                 if (_autoSelectProgress.Visible)
@@ -1011,6 +1059,26 @@ namespace ZapretTray.UI
                     combo.SelectedItem = s.SelectedConfig;
                 combo.Enabled = s.CanSelectConfig;
                 _tips.SetToolTip(combo, s.CanSelectConfig ? "" : (s.SelectConfigBlockedReason ?? ""));
+
+                // 0.5.0: ручная фиксация ALT.
+                string pinnedText = "";
+                if (s.IsPinned)
+                {
+                    pinnedText = !string.IsNullOrEmpty(s.PinnedLine)
+                        ? s.PinnedLine : StatusEvaluator.PinnedLine(s.PinnedConfig);
+                }
+                _pinCheck.Checked = s.IsPinned;
+                _pinCheck.Enabled = s.CanSelectConfig && !string.IsNullOrEmpty(s.SelectedConfig);
+                _pinCheck.Hint = _pinCheck.Enabled
+                    ? (s.IsPinned ? Strings.MenuUnpinAlt : Strings.PinCheckBox)
+                    : (s.SelectConfigBlockedReason ?? "");
+                _pinCheck.AccessibleName = s.IsPinned
+                    ? Strings.MenuUnpinAlt + ": " + StatusEvaluator.ShortConfigName(s.PinnedConfig ?? "")
+                    : Strings.AccessiblePinCheck;
+                _tips.SetToolTip(_pinCheck, _pinCheck.Hint);
+                _pinLabel.Text = pinnedText;
+                _pinLabel.Visible = s.IsPinned;
+                _tips.SetToolTip(_pinLabel, pinnedText);
 
                 NetworkStatus network = s.Network ?? new NetworkStatus();
                 switch (network.Kind)

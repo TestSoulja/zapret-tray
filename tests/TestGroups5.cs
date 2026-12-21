@@ -1091,6 +1091,83 @@ namespace ZapretTray.Tests
             Check("flow install no restart when not running", !inst.RestartAttempted && !inst.ManualWasRunning && ok.Engine.Calls.Count == 0);
             Check("flow install message", inst.Message == string.Format(Strings.UpdateFlowsealUpdatedMessageFormat, "2.0.0", "2.4.0", inst.BackupPath), inst.Message);
             Check("flow install downloader urls", ok.Downloader.Urls.Count == 1 && ok.Downloader.Urls[0].EndsWith("/2.4.0/zapret-discord-youtube-2.4.0.zip", StringComparison.Ordinal));
+            Check("flow install without exe stays without own files", !DirHasFile(ok.ZapretDir, "ZapretTray.exe") && !DirHasFile(ok.ZapretDir, "ZapretTray.exe.old"));
+
+            // Own files: ZapretTray.exe и ZapretTray.exe.old в папке Flowseal переживают установку (архив + 3 пользовательских + exe/.old).
+            FlowCase own = NewFlowCase(tmp, "flow-own-files");
+            byte[] zipOwn = FlowsealZip("2.4.0", extraName: "zapret-discord-youtube-2.4.0/new-only.txt", extraText: "new");
+            SetupFlowDownload(own, zipOwn);
+            File.WriteAllText(Path.Combine(own.ZapretDir, "ZapretTray.exe"), "MZ-tray-exe");
+            File.WriteAllText(Path.Combine(own.ZapretDir, "ZapretTray.exe.old"), "MZ-tray-old");
+            inst = own.Service.Install(own.ZapretDir, FlowPlan(zipOwn, "2.4.0"), false, "", null);
+            Check("flow own install kind", inst.Kind == FlowsealInstallKind.Installed && UpdateCheckService.ReadFlowsealVersion(own.ZapretDir) == "2.4.0", inst.Kind + "|" + inst.Error);
+            Check("flow own install keeps exe and old", DirHasFile(own.ZapretDir, "ZapretTray.exe") && DirHasFile(own.ZapretDir, "ZapretTray.exe.old") &&
+                ReadText(Path.Combine(own.ZapretDir, "ZapretTray.exe")) == "MZ-tray-exe" && ReadText(Path.Combine(own.ZapretDir, "ZapretTray.exe.old")) == "MZ-tray-old");
+            Check("flow own install archive files", DirHasFile(own.ZapretDir, "new-only.txt") && DirHasFile(own.ZapretDir, "bin\\winws2.exe") &&
+                ReadText(Path.Combine(own.ZapretDir, "bin", "winws2.exe")) == "stub-winws2-2.4.0" && !DirHasFile(own.ZapretDir, "old-only.txt"));
+            Check("flow own install keeps user files", ReadText(Path.Combine(own.ZapretDir, "lists", "list-general-user.txt")) == "user-general" &&
+                ReadText(Path.Combine(own.ZapretDir, "lists", "list-exclude-user.txt")) == "user-exclude" && ReadText(Path.Combine(own.ZapretDir, "last-config.txt")) == "general (ALT 2).bat");
+            Check("flow own backup contains exe and old", inst.BackupPath.Length > 0 && DirHasFile(inst.BackupPath, "ZapretTray.exe") &&
+                DirHasFile(inst.BackupPath, "ZapretTray.exe.old") && ReadText(Path.Combine(inst.BackupPath, "ZapretTray.exe")) == "MZ-tray-exe");
+            Check("flow own install temp cleaned", !Directory.Exists(own.UpdatesRoot) || Directory.GetFileSystemEntries(own.UpdatesRoot).Length == 0);
+
+            // Own files + только один .old (без exe) — тоже сохраняется.
+            FlowCase ownOld = NewFlowCase(tmp, "flow-own-old-only");
+            SetupFlowDownload(ownOld, zipOwn);
+            File.WriteAllText(Path.Combine(ownOld.ZapretDir, "ZapretTray.exe.old"), "MZ-only-old");
+            inst = ownOld.Service.Install(ownOld.ZapretDir, FlowPlan(zipOwn, "2.4.0"), false, "", null);
+            Check("flow own old only kept", inst.Kind == FlowsealInstallKind.Installed &&
+                ReadText(Path.Combine(ownOld.ZapretDir, "ZapretTray.exe.old")) == "MZ-only-old" && !DirHasFile(ownOld.ZapretDir, "ZapretTray.exe"), inst.Kind + "|" + inst.Error);
+
+            // Откат возвращает exe/.old; чужой файл после копирования — ошибка и полный откат.
+            FlowCase ownRb = NewFlowCase(tmp, "flow-own-rollback");
+            SetupFlowDownload(ownRb, zipOwn);
+            File.WriteAllText(Path.Combine(ownRb.ZapretDir, "ZapretTray.exe"), "MZ-tray-exe-rb");
+            File.WriteAllText(Path.Combine(ownRb.ZapretDir, "ZapretTray.exe.old"), "MZ-tray-old-rb");
+            ownRb.Service.AfterCopyHook = delegate (string dir) { File.WriteAllText(Path.Combine(dir, "foreign.txt"), "evil"); };
+            inst = ownRb.Service.Install(ownRb.ZapretDir, FlowPlan(zipOwn, "2.4.0"), false, "", null);
+            Check("flow own foreign file rollback", inst.Kind == FlowsealInstallKind.RolledBack && !DirHasFile(ownRb.ZapretDir, "foreign.txt") &&
+                !DirHasFile(ownRb.ZapretDir, "new-only.txt") && UpdateCheckService.ReadFlowsealVersion(ownRb.ZapretDir) == "2.0.0" &&
+                DirHasFile(ownRb.ZapretDir, "old-only.txt") && ReadText(Path.Combine(ownRb.ZapretDir, "ZapretTray.exe")) == "MZ-tray-exe-rb" &&
+                ReadText(Path.Combine(ownRb.ZapretDir, "ZapretTray.exe.old")) == "MZ-tray-old-rb", inst.Kind + "|" + inst.Error);
+            ownRb.Service.AfterCopyHook = delegate (string dir) { throw new IOException("own after copy failed"); };
+            inst = ownRb.Service.Install(ownRb.ZapretDir, FlowPlan(zipOwn, "2.4.0"), false, "", null);
+            Check("flow own rollback restores exe", inst.Kind == FlowsealInstallKind.RolledBack && inst.Error == "own after copy failed" &&
+                UpdateCheckService.ReadFlowsealVersion(ownRb.ZapretDir) == "2.0.0" && DirHasFile(ownRb.ZapretDir, "old-only.txt") &&
+                ReadText(Path.Combine(ownRb.ZapretDir, "ZapretTray.exe")) == "MZ-tray-exe-rb" && ReadText(Path.Combine(ownRb.ZapretDir, "ZapretTray.exe.old")) == "MZ-tray-old-rb" &&
+                !DirHasFile(ownRb.ZapretDir, "new-only.txt"), inst.Kind + "|" + inst.Error);
+            Check("flow own rollback temp cleaned", !Directory.Exists(ownRb.UpdatesRoot) || Directory.GetFileSystemEntries(ownRb.UpdatesRoot).Length == 0);
+
+            // Чужой файл без exe — тоже ошибка и откат (исключение только для собственных файлов Zapret Tray).
+            FlowCase foreign = NewFlowCase(tmp, "flow-foreign");
+            SetupFlowDownload(foreign, zipOwn);
+            foreign.Service.AfterCopyHook = delegate (string dir) { File.WriteAllText(Path.Combine(dir, "ZapretTray.exe.old.bak"), "foreign"); };
+            inst = foreign.Service.Install(foreign.ZapretDir, FlowPlan(zipOwn, "2.4.0"), false, "", null);
+            Check("flow foreign lookalike file rollback", inst.Kind == FlowsealInstallKind.RolledBack && !DirHasFile(foreign.ZapretDir, "ZapretTray.exe.old.bak") &&
+                UpdateCheckService.ReadFlowsealVersion(foreign.ZapretDir) == "2.0.0" && DirHasFile(foreign.ZapretDir, "old-only.txt"), inst.Kind + "|" + inst.Error);
+            foreign.Service.AfterCopyHook = delegate (string dir) { File.WriteAllText(Path.Combine(dir, "sub-foreign.txt"), "foreign"); };
+            inst = foreign.Service.Install(foreign.ZapretDir, FlowPlan(zipOwn, "2.4.0"), false, "", null);
+            Check("flow foreign file rollback", inst.Kind == FlowsealInstallKind.RolledBack && !DirHasFile(foreign.ZapretDir, "sub-foreign.txt") &&
+                UpdateCheckService.ReadFlowsealVersion(foreign.ZapretDir) == "2.0.0", inst.Kind + "|" + inst.Error);
+
+            // UpdateFiles: собственные файлы разрешены только в корне и только из списка.
+            string tfRoot = Path.Combine(tmp, "flow-trees");
+            string tfA = Path.Combine(tfRoot, "a");
+            string tfB = Path.Combine(tfRoot, "b");
+            Directory.CreateDirectory(Path.Combine(tfA, "bin"));
+            Directory.CreateDirectory(Path.Combine(tfB, "bin"));
+            File.WriteAllText(Path.Combine(tfA, "bin", "x.txt"), "x");
+            File.WriteAllText(Path.Combine(tfB, "bin", "x.txt"), "x");
+            File.WriteAllText(Path.Combine(tfB, "ZapretTray.exe"), "exe");
+            string[] ownNames = new string[] { "ZapretTray.exe", "ZapretTray.exe.old" };
+            Check("flow trees allowed own extra", UpdateFiles.TreesHaveSameFiles(tfA, tfB, ownNames) && !UpdateFiles.TreesHaveSameFiles(tfA, tfB) &&
+                !UpdateFiles.TreesHaveSameFiles(tfB, tfA, ownNames));
+            File.WriteAllText(Path.Combine(tfB, "other.exe"), "other");
+            Check("flow trees foreign extra rejected", !UpdateFiles.TreesHaveSameFiles(tfA, tfB, ownNames));
+            File.Delete(Path.Combine(tfB, "other.exe"));
+            Directory.CreateDirectory(Path.Combine(tfB, "bin"));
+            File.WriteAllText(Path.Combine(tfB, "bin", "ZapretTray.exe"), "exe");
+            Check("flow trees own name in subfolder rejected", !UpdateFiles.TreesHaveSameFiles(tfA, tfB, ownNames));
 
             // Install with running manual bypass: stop only manual, restart ALT, engine args.
             FlowCase run = NewFlowCase(tmp, "flow-restart");
@@ -2839,10 +2916,10 @@ namespace ZapretTray.Tests
 
             Check("s3 tray uptodate op", ht.RunOp(delegate { return ct.TryCheckTrayUpdate(); }));
             Check("s3 tray uptodate outcome", ht.LastOutcome != null && ht.LastOutcome.Kind == OperationKind.SelfUpdate && ht.LastOutcome.IsSuccess &&
-                ht.LastOutcome.Title == Strings.UpdateTrayNoChangeTitle && ht.LastOutcome.Message == "Zapret Tray: 0.4.0 — актуально" &&
+                ht.LastOutcome.Title == Strings.UpdateTrayNoChangeTitle && ht.LastOutcome.Message == "Zapret Tray: 0.5.0 — актуально" &&
                 !ht.LastOutcome.IsHandoff, ht.LastOutcome.Title + "|" + ht.LastOutcome.Message);
             Check("s3 tray uptodate state", ct.State.Updates.ZapretTray.State == UpdateState.UpToDate &&
-                ct.State.Updates.ZapretTray.Message == "Zapret Tray: 0.4.0 — актуально" && !ct.State.Updates.ZapretTray.InstallInNextStep &&
+                ct.State.Updates.ZapretTray.Message == "Zapret Tray: 0.5.0 — актуально" && !ct.State.Updates.ZapretTray.InstallInNextStep &&
                 su.CheckCalls == 1 && su.InstallCalls == 0 && !ct.State.IsBusy, ct.State.Updates.ZapretTray.Message);
 
             su.CheckHandler = delegate { return FakeSelfUpdateService.Available("0.4.0"); };
@@ -2979,10 +3056,14 @@ namespace ZapretTray.Tests
                 }
             };
             string chainConfirmConfig = null;
+            string startupConfirmPurpose = null;
             cc.ChainDiscordRestartConfirmation = delegate (string config) { chainConfirmConfig = config; return true; };
+            cc.StartupDiscordRestartConfirmation = delegate (string purpose) { startupConfirmPurpose = purpose; return true; };
             hc.Engine.Handler = delegate (IList<string> args, Action<string> line)
             {
+                hc.Processes.Processes.Clear();
                 hc.Processes.Processes.Add(FakeProcessApi.Proc("winws2.exe", 900));
+                WriteLastChoiceFile(hc, "general (ALT 2).bat");
                 return FakeEngineHost.Result(0);
             };
             Check("s3 chain run op", hc.RunOp(delegate { return cc.TryRunChain(); }));
@@ -3000,10 +3081,13 @@ namespace ZapretTray.Tests
             Check("s3 chain busy titles", titlesSeen.Contains(string.Format(Strings.OpChainStepFormat, 2, 4, Strings.ChainStepChecks)) &&
                 titlesSeen.Contains(string.Format(Strings.OpChainStepFormat, 4, 4, Strings.ChainStepLaunch)),
                 string.Join("|", titlesSeen.ToArray()));
-            Check("s3 chain confirm launch", chainConfirmConfig == "general (ALT 2).bat");
+            // 0.5.0: шаг 3 — StartupAutoFlow: сохранённый ALT запускается и проверяется там, шаг 4 не дублирует запуск/проверку.
+            Check("s3 chain launch via startup flow", chainConfirmConfig == null && startupConfirmPurpose == null);
             Check("s3 chain engine launch", hc.Engine.Calls.Count == 1 &&
                 JoinArgs(hc.Engine.Calls[0]) == JoinArgs(EngineCommands.LaunchAlt(hc.ZapretDir, "general (ALT 2).bat")), hc.Engine.Calls.Count.ToString());
-            Check("s3 chain probe twice", hc.Probe.Calls == 2 && cfs.CheckCalls == 1 && cfs.InstallCalls == 0 && csu.CheckCalls == 1 && csu.InstallCalls == 0);
+            // Проба 1 — проверки шага 2, проба 2 — StartupAutoFlow на шаге 3; шаг 4 повторно не проверяет (SkipFinalProbe).
+            Check("s3 chain probe once", hc.Probe.Calls == 2 && cfs.CheckCalls == 1 && cfs.InstallCalls == 0 && csu.CheckCalls == 1 && csu.InstallCalls == 0,
+                "probe=" + hc.Probe.Calls);
             Check("s3 chain state after", !cc.State.IsBusy && !cc.State.ChainRunning && cc.State.ChainProgressText == "" && !cc.State.CanCancelChain &&
                 cc.State.CanRunChain && cc.State.ChainSummary == chainSummary && cc.State.SelectedConfig == "general (ALT 2).bat", cc.State.ChainSummary);
             Check("s3 chain rows updated", cc.State.Updates != null && cc.State.Updates.Flowseal.State == UpdateState.UpToDate &&
@@ -3030,17 +3114,17 @@ namespace ZapretTray.Tests
             hw.Flowseal = wfs;
             hw.SelfUpdate = wsu;
             AppController cw = hw.MakeController();
-            hw.Probe.Handler = delegate { return hw.Probe.Calls == 1 ? ProbeFixtures.DiscordFailed() : ProbeFixtures.Ok(); };
+            hw.Probe.Handler = delegate { return ProbeFixtures.Ok(); };
             hw.Engine.Handler = delegate (IList<string> args, Action<string> line)
             {
                 if (JoinArgs(args) == JoinArgs(EngineCommands.AutoSelect(hw.ZapretDir)))
                 {
+                    hw.Processes.Processes.Clear();
                     hw.Processes.Processes.Add(FakeProcessApi.Proc("winws2.exe", 701));
-                    string choicePath = Path.Combine(Path.Combine(hw.LocalAppData, "discord-media-hosts-fix"), "last-config.txt");
-                    Directory.CreateDirectory(Path.GetDirectoryName(choicePath));
-                    File.WriteAllText(choicePath, "general (ALT 2).bat", Encoding.Default);
+                    WriteLastChoiceFile(hw, "general (ALT 2).bat");
                     return FakeEngineHost.Result(0);
                 }
+                // Сохранённый general.bat не подтверждается — шаг 3 переходит к автоподбору.
                 return FakeEngineHost.Result(9);
             };
             Check("s3 chain winner op", hw.RunOp(delegate { return cw.TryRunChain(); }));
@@ -3055,8 +3139,9 @@ namespace ZapretTray.Tests
             ActiveRun winnerActive = hw.Active.Load();
             Check("s3 chain winner active auto", winnerActive != null && winnerActive.Config == "general (ALT 2).bat" && winnerActive.Source == "auto" &&
                 cw.State.ClaimedConfig == "general (ALT 2).bat" && cw.State.ClaimedSource == "auto", winnerActive == null ? "no active" : winnerActive.Source);
-            Check("s3 chain winner engine auto only", hw.Engine.Calls.Count == 1 &&
-                JoinArgs(hw.Engine.Calls[0]) == JoinArgs(EngineCommands.AutoSelect(hw.ZapretDir)) && hw.Probe.Calls == 3,
+            Check("s3 chain winner engine saved then auto", hw.Engine.Calls.Count == 2 &&
+                JoinArgs(hw.Engine.Calls[0]) == JoinArgs(EngineCommands.LaunchAlt(hw.ZapretDir, "general.bat")) &&
+                JoinArgs(hw.Engine.Calls[1]) == JoinArgs(EngineCommands.AutoSelect(hw.ZapretDir)) && hw.Probe.Calls == 3,
                 hw.Engine.Calls.Count + "/probes=" + hw.Probe.Calls);
 
             // Цепочка с замечанием (ошибка проверки Flowseal) -> DoneWithWarnings.
@@ -3150,7 +3235,9 @@ namespace ZapretTray.Tests
             hh.Probe.Handler = delegate { return ProbeFixtures.Ok(); };
             hh.Engine.Handler = delegate (IList<string> args, Action<string> line)
             {
+                hh.Processes.Processes.Clear();
                 hh.Processes.Processes.Add(FakeProcessApi.Proc("winws2.exe", 903));
+                WriteLastChoiceFile(hh, "general (ALT 2).bat");
                 return FakeEngineHost.Result(0);
             };
             ch.ChainDiscordRestartConfirmation = delegate { return true; };
@@ -3161,6 +3248,7 @@ namespace ZapretTray.Tests
             Check("s3 chain resume outcome", hh.LastOutcome.Kind == OperationKind.Chain && hh.LastOutcome.IsSuccess &&
                 !hh.LastOutcome.IsHandoff && hh.LastOutcome.Title == Strings.ChainDoneTitle && hh.LastOutcome.Message == resumeSummary,
                 hh.LastOutcome.Title + "|" + hh.LastOutcome.Message);
+            // Проба 1 — проверки шага 2, проба 2 — StartupAutoFlow на шаге 3; шаг 4 повторно не проверяет.
             Check("s3 chain resume skips updates", hfs.CheckCalls == 0 && hsu.CheckCalls == 0 && hsu.InstallCalls == 1 && hh.Probe.Calls == 2 &&
                 hh.Engine.Calls.Count == 1 && JoinArgs(hh.Engine.Calls[0]) == JoinArgs(EngineCommands.LaunchAlt(hh.ZapretDir, "general (ALT 2).bat")),
                 "fs=" + hfs.CheckCalls + " su=" + hsu.CheckCalls + " probe=" + hh.Probe.Calls);
@@ -3648,11 +3736,19 @@ namespace ZapretTray.Tests
             Check("idle poll timer only refreshes light", pollTick.Contains("RefreshLight") && !pollTick.Contains("TryCheck") && !pollTick.Contains("TryRunChain") &&
                 !pollTick.Contains("TryProbe") && !pollTick.Contains("TryAutoSelect") && !pollTick.Contains("TryStart"), pollTick);
             string startupTick = timerBlocks.Length > 3 ? timerBlocks[3].Substring(0, Math.Min(400, timerBlocks[3].Length)) : "";
-            Check("idle startup timer only probes", startupTick.Contains("TryAutoProbeOnStartup") && !startupTick.Contains("TryCheck") &&
-                !startupTick.Contains("TryRunChain") && !startupTick.Contains("TryStart"), startupTick);
+            Check("idle startup timer only probes", startupTick.Contains("TryStartupAutoFlow") && !startupTick.Contains("TryCheck") &&
+                !startupTick.Contains("TryRunChain") && !startupTick.Contains("TryAutoSelect") && !startupTick.Contains("TryProbe"), startupTick);
             string chainTick = timerBlocks.Length > 5 ? timerBlocks[5].Substring(0, Math.Min(500, timerBlocks[5].Length)) : "";
             Check("idle chain timer gated by startup args", chainTick.Contains("_startup.ResumeChain") && chainTick.Contains("_startup.Chain") &&
                 chainTick.Contains("TryRunChain"), chainTick);
+        }
+
+        // 0.5.0: фейковый движок пишет last-config.txt (как настоящий Flowseal) для подтверждения применённого ALT.
+        private static void WriteLastChoiceFile(Harness h, string config)
+        {
+            string dir = Path.Combine(h.LocalAppData, "discord-media-hosts-fix");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "last-config.txt"), config, Encoding.Default);
         }
     }
 }

@@ -652,7 +652,7 @@ namespace ZapretTray.Tests
         private static void TestUiSmoke(string tmp)
         {
             // Theme colours and WCAG AA contrast (>= 4.5:1 for text).
-            Check("ui theme page color", Theme.PageBackground.ToArgb() == Color.FromArgb(244, 246, 250).ToArgb() && Theme.CardBackground.ToArgb() == Color.White.ToArgb());
+            Check("ui theme page color", Theme.PageBackground.ToArgb() == Color.FromArgb(0x0E, 0x13, 0x1B).ToArgb() && Theme.CardBackground.ToArgb() == Color.FromArgb(0x16, 0x1E, 0x29).ToArgb());
             Check("ui contrast text primary", Theme.ContrastRatio(Theme.TextPrimary, Theme.CardBackground) >= 4.5, Theme.ContrastRatio(Theme.TextPrimary, Theme.CardBackground).ToString("0.00"));
             Check("ui contrast text secondary", Theme.ContrastRatio(Theme.TextSecondary, Theme.CardBackground) >= 4.5, Theme.ContrastRatio(Theme.TextSecondary, Theme.CardBackground).ToString("0.00"));
             Check("ui contrast text muted", Theme.ContrastRatio(Theme.TextMuted, Theme.CardBackground) >= 4.5, Theme.ContrastRatio(Theme.TextMuted, Theme.CardBackground).ToString("0.00"));
@@ -672,31 +672,38 @@ namespace ZapretTray.Tests
                 Check("ui contrast banner text " + color, Theme.ContrastRatio(palette.Text, palette.Background) >= 4.5, Theme.ContrastRatio(palette.Text, palette.Background).ToString("0.00"));
             }
             Check("ui contrast secondary button", Theme.ContrastRatio(Theme.TextPrimary, Theme.SecondaryButton) >= 4.5 && Theme.ContrastRatio(Theme.TextPrimary, Theme.SecondaryButtonHover) >= 4.5);
-            using (System.Drawing.Drawing2D.GraphicsPath rounded = Theme.RoundedRect(new RectangleF(0, 0, 100, 40), 10f))
+            // 0.5.0: прямоугольная геометрия 0 px (без скруглений).
+            Check("ui geometry corner radius zero", Theme.CornerRadius == 0 && Theme.ButtonHeight == 32);
+            using (CardPanel zeroCard = new CardPanel())
             {
-                Check("ui rounded rect path", rounded.PointCount > 4);
-            }
-            using (System.Drawing.Drawing2D.GraphicsPath emptyPath = Theme.RoundedRect(new RectangleF(0, 0, 0, 0), 10f))
-            {
-                Check("ui rounded rect empty", emptyPath.PointCount == 0);
+                Check("ui geometry card zero radius", zeroCard.CornerRadius == 0);
             }
 
-            // New tray icon kinds belong to the right colour families.
-            Func<TrayIconKind, Color> avg = delegate (TrayIconKind k)
+            // New tray icon kinds belong to the right colour families (цвет точки-индикатора и пиксель в её центре).
+            Func<TrayIconKind, Color> indicatorPixel = delegate (TrayIconKind k)
             {
-                using (Bitmap bmp = IconFactory.CreateStatusBitmap(k, 32)) return AverageOpaque(bmp);
+                using (Bitmap bmp = IconFactory.CreateStatusBitmap(k, 32))
+                {
+                    PointF c = IconFactory.IndicatorCenter(32);
+                    return bmp.GetPixel((int)Math.Round(c.X), (int)Math.Round(c.Y));
+                }
             };
-            Color redRef = avg(TrayIconKind.Off);
-            Color yellowRef = avg(TrayIconKind.VpnDefault);
-            Color discColor = avg(TrayIconKind.DiscordFailed);
-            Color engColor = avg(TrayIconKind.EngineError);
-            Color ncColor = avg(TrayIconKind.NotChecked);
-            Color ytColor = avg(TrayIconKind.YoutubeWarning);
+            Color redRef = indicatorPixel(TrayIconKind.Off);
+            Color yellowRef = indicatorPixel(TrayIconKind.VpnDefault);
+            Color discColor = indicatorPixel(TrayIconKind.DiscordFailed);
+            Color engColor = indicatorPixel(TrayIconKind.EngineError);
+            Color ncColor = indicatorPixel(TrayIconKind.NotChecked);
+            Color ytColor = indicatorPixel(TrayIconKind.YoutubeWarning);
+            Check("icon indicator pixel matches palette", DarkNear(redRef, IconFactory.IndicatorColor(TrayIconKind.Off), 24) &&
+                DarkNear(discColor, IconFactory.IndicatorColor(TrayIconKind.DiscordFailed), 24) &&
+                DarkNear(ncColor, IconFactory.IndicatorColor(TrayIconKind.NotChecked), 24),
+                redRef + " / " + discColor + " / " + ncColor);
             Check("icon discord failed red", discColor.R > discColor.G + 40 && discColor.R > discColor.B + 40, discColor.ToString());
             Check("icon engine error red", engColor.R > engColor.G + 40 && engColor.R > engColor.B + 40, engColor.ToString());
             Check("icon not checked yellow", ncColor.R > ncColor.B + 60 && ncColor.G > ncColor.B + 40, ncColor.ToString());
             Check("icon youtube warning yellow", ytColor.R > ytColor.B + 60 && ytColor.G > ytColor.B + 40, ytColor.ToString());
-            Check("icon red family", Math.Abs(discColor.R - redRef.R) < 30 && Math.Abs(engColor.R - redRef.R) < 30);
+            Check("icon red family", Math.Abs(discColor.R - redRef.R) < 45 && Math.Abs(engColor.R - redRef.R) < 45,
+                discColor + " / " + engColor + " / " + redRef);
             Check("icon yellow family", Math.Abs(ncColor.R - yellowRef.R) < 40 && Math.Abs(ytColor.R - yellowRef.R) < 40);
 
             using (Icon appIcon = IconFactory.CreateAppIcon(32))

@@ -2,7 +2,6 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
-using System.Drawing.Text;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -11,7 +10,9 @@ using ZapretTray.Core;
 namespace ZapretTray.UI
 {
     /// <summary>
-    /// Рисует иконки статуса в 16/20/24/32 px (форма и значок различаются не только цветом).
+    /// Рисует иконки статуса в 16/20/24/32 px: форма всегда одна, статус — только цвет индикатора.
+    /// Силуэт — светлый щит с тёмной молнией и тёмной обводкой #0E131B (совпадает с app.ico),
+    /// в правом нижнем углу — фиксированная точка-индикатор статуса (цвета палитры 0.5.0).
     /// Иконка приложения читается из вшитого ресурса app.ico.
     /// </summary>
     public static class IconFactory
@@ -19,12 +20,16 @@ namespace ZapretTray.UI
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool DestroyIcon(IntPtr hIcon);
 
-        private static readonly Color Blue = Color.FromArgb(255, 30, 111, 217);
-        private static readonly Color Gray = Color.FromArgb(255, 122, 128, 137);
-        private static readonly Color Red = Color.FromArgb(255, 217, 48, 37);
-        private static readonly Color Yellow = Color.FromArgb(255, 233, 175, 14);
-        private static readonly Color YellowGlyph = Color.FromArgb(255, 58, 42, 0);
-        private static readonly Color Green = Color.FromArgb(255, 30, 142, 62);
+        private static readonly Color DarkOutline = Theme.PageBackground;                 // #0E131B
+        private static readonly Color ShieldTop = Color.FromArgb(0xF2, 0xF6, 0xFC);      // светлый блик
+        private static readonly Color ShieldBottom = Color.FromArgb(0xC6, 0xD0, 0xDD);   // нейтральная заливка
+        private static readonly Color NotConfiguredGray = Color.FromArgb(0xC6, 0xD0, 0xDD);
+        private static readonly Color IndicatorHighlight = Color.FromArgb(165, 255, 255, 255);
+        private static readonly Color BoltColor = Theme.PageBackground;                  // прорезь-молния #0E131B
+
+        private const float IndicatorCenterX = 0.735f;
+        private const float IndicatorCenterY = 0.735f;
+        private const float IndicatorRadiusFactor = 0.155f;
 
         public static int DefaultTraySize
         {
@@ -35,6 +40,49 @@ namespace ZapretTray.UI
                 if (w > 32) w = 32;
                 return w;
             }
+        }
+
+        /// <summary>Цвет точки-индикатора для статуса (только палитра тёмной темы 0.5.0).</summary>
+        public static Color IndicatorColor(TrayIconKind kind)
+        {
+            switch (kind)
+            {
+                case TrayIconKind.Running:
+                    return Theme.AccentGreen;      // #36CC86
+                case TrayIconKind.Busy:
+                    return Theme.AccentBlue;       // #5A9BFF
+                case TrayIconKind.NotConfigured:
+                    return NotConfiguredGray;      // #C6D0DD
+                case TrayIconKind.Off:
+                case TrayIconKind.Conflict:
+                case TrayIconKind.DiscordFailed:
+                case TrayIconKind.EngineError:
+                    return Theme.AccentRed;        // #F06565
+                case TrayIconKind.VpnDefault:
+                case TrayIconKind.ServiceManaged:
+                case TrayIconKind.ServiceInstalledWarning:
+                case TrayIconKind.UnknownConfig:
+                case TrayIconKind.KnownWarning:
+                case TrayIconKind.NotChecked:
+                case TrayIconKind.YoutubeWarning:
+                    return Theme.AccentYellow;     // #F5B942
+                default:
+                    return Theme.AccentNeutral;    // #7F93B0
+            }
+        }
+
+        public static PointF IndicatorCenter(int size)
+        {
+            if (size < 12) size = 12;
+            if (size > 256) size = 256;
+            return new PointF(size * IndicatorCenterX, size * IndicatorCenterY);
+        }
+
+        public static float IndicatorRadius(int size)
+        {
+            if (size < 12) size = 12;
+            if (size > 256) size = 256;
+            return size * IndicatorRadiusFactor;
         }
 
         public static Icon CreateStatusIcon(TrayIconKind kind, int size)
@@ -71,120 +119,80 @@ namespace ZapretTray.UI
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                 g.Clear(Color.Transparent);
 
-                float pad = size * 0.05f;
-                float d = size - 2 * pad;
-                RectangleF circle = new RectangleF(pad, pad, d, d);
-
-                switch (kind)
+                // Форма всегда одна, статус — только цвет индикатора.
+                // Щит с молнией нейтральный: светлая заливка с бликом и тёмная обводка #0E131B.
+                float outline = Math.Max(1.2f, size * 0.075f);
+                using (GraphicsPath shield = ShieldPath(size))
                 {
-                    case TrayIconKind.Busy:
-                        FillEllipse(g, Blue, circle);
-                        float dot = Math.Max(2.0f, size * 0.15f);
-                        float y = size / 2f - dot / 2f;
-                        FillEllipse(g, Color.White, new RectangleF(size * 0.24f, y, dot, dot));
-                        FillEllipse(g, Color.White, new RectangleF(size * 0.425f, y, dot, dot));
-                        FillEllipse(g, Color.White, new RectangleF(size * 0.61f, y, dot, dot));
-                        break;
-
-                    case TrayIconKind.NotConfigured:
-                        FillRoundedRect(g, Gray, circle, size * 0.16f);
-                        DrawGlyph(g, "?", Color.White, size, size * 0.66f, 0.02f);
-                        break;
-
-                    case TrayIconKind.Conflict:
-                        PointF[] tri = new PointF[]
-                        {
-                            new PointF(size / 2f, pad),
-                            new PointF(size - pad, size - pad),
-                            new PointF(pad, size - pad)
-                        };
-                        using (SolidBrush brush = new SolidBrush(Red)) g.FillPolygon(brush, tri);
-                        DrawGlyph(g, "!", Color.White, size, size * 0.58f, size * 0.12f);
-                        break;
-
-                    case TrayIconKind.Off:
-                        FillEllipse(g, Red, circle);
-                        using (SolidBrush brush = new SolidBrush(Color.White))
-                        using (GraphicsPath bar = RoundedRect(new RectangleF(size * 0.27f, size * 0.5f - size * 0.075f, size * 0.46f, size * 0.15f), size * 0.05f))
-                            g.FillPath(brush, bar);
-                        break;
-
-                    case TrayIconKind.VpnDefault:
-                    case TrayIconKind.ServiceManaged:
-                    case TrayIconKind.ServiceInstalledWarning:
-                    case TrayIconKind.UnknownConfig:
-                    case TrayIconKind.KnownWarning:
-                        PointF[] diamond = new PointF[]
-                        {
-                            new PointF(size / 2f, pad),
-                            new PointF(size - pad, size / 2f),
-                            new PointF(size / 2f, size - pad),
-                            new PointF(pad, size / 2f)
-                        };
-                        using (SolidBrush brush = new SolidBrush(Yellow)) g.FillPolygon(brush, diamond);
-                        DrawGlyph(g, "!", YellowGlyph, size, size * 0.60f, size * 0.06f);
-                        break;
-
-                    case TrayIconKind.Running:
-                        FillEllipse(g, Green, circle);
-                        using (Pen pen = new Pen(Color.White, Math.Max(1.8f, size * 0.14f)))
-                        {
-                            pen.StartCap = LineCap.Round;
-                            pen.EndCap = LineCap.Round;
-                            pen.LineJoin = LineJoin.Round;
-                            g.DrawLines(pen, new PointF[]
-                            {
-                                new PointF(size * 0.27f, size * 0.52f),
-                                new PointF(size * 0.44f, size * 0.69f),
-                                new PointF(size * 0.74f, size * 0.33f)
-                            });
-                        }
-                        break;
-
-                    case TrayIconKind.DiscordFailed:
-                        FillEllipse(g, Red, circle);
-                        using (Pen pen = new Pen(Color.White, Math.Max(1.8f, size * 0.14f)))
-                        {
-                            pen.StartCap = LineCap.Round;
-                            pen.EndCap = LineCap.Round;
-                            g.DrawLine(pen, size * 0.32f, size * 0.32f, size * 0.68f, size * 0.68f);
-                            g.DrawLine(pen, size * 0.68f, size * 0.32f, size * 0.32f, size * 0.68f);
-                        }
-                        break;
-
-                    case TrayIconKind.EngineError:
-                        FillRoundedRect(g, Red, circle, size * 0.22f);
-                        DrawGlyph(g, "!", Color.White, size, size * 0.64f, size * 0.02f);
-                        break;
-
-                    case TrayIconKind.NotChecked:
-                        DrawDiamond(g, Yellow, size, pad);
-                        DrawGlyph(g, "?", YellowGlyph, size, size * 0.62f, size * 0.02f);
-                        break;
-
-                    case TrayIconKind.YoutubeWarning:
-                        DrawDiamond(g, Yellow, size, pad);
-                        using (SolidBrush brush = new SolidBrush(YellowGlyph))
-                        {
-                            PointF[] play = new PointF[]
-                            {
-                                new PointF(size * 0.40f, size * 0.32f),
-                                new PointF(size * 0.40f, size * 0.68f),
-                                new PointF(size * 0.70f, size * 0.50f)
-                            };
-                            g.FillPolygon(brush, play);
-                        }
-                        break;
-
-                    default:
-                        FillEllipse(g, Gray, circle);
-                        break;
+                    RectangleF bounds = new RectangleF(0, 0, size, size);
+                    using (LinearGradientBrush fill = new LinearGradientBrush(bounds, ShieldTop, ShieldBottom, 90f))
+                        g.FillPath(fill, shield);
+                    using (Pen pen = new Pen(DarkOutline, outline))
+                    {
+                        pen.LineJoin = LineJoin.Round;
+                        pen.StartCap = LineCap.Round;
+                        pen.EndCap = LineCap.Round;
+                        g.DrawPath(pen, shield);
+                    }
                 }
+
+                // Молния — тёмная прорезь по центру щита (не зависит от статуса).
+                using (SolidBrush bolt = new SolidBrush(BoltColor))
+                    g.FillPolygon(bolt, BoltPoints(size));
+
+                // Точка-индикатор: фиксированное место и размер для всех статусов,
+                // тёмная обводка + цветная заливка + светлый блик.
+                float cx = size * IndicatorCenterX;
+                float cy = size * IndicatorCenterY;
+                float r = size * IndicatorRadiusFactor;
+                RectangleF dot = new RectangleF(cx - r, cy - r, r * 2f, r * 2f);
+                using (SolidBrush dotBrush = new SolidBrush(IndicatorColor(kind)))
+                    g.FillEllipse(dotBrush, dot);
+                float dotOutline = Math.Max(1.2f, size * 0.07f);
+                using (Pen dotPen = new Pen(DarkOutline, dotOutline))
+                    g.DrawEllipse(dotPen, dot);
+                float hr = r * 0.36f;
+                RectangleF highlight = new RectangleF(cx - r * 0.48f, cy - r * 0.52f, hr, hr);
+                using (SolidBrush hb = new SolidBrush(IndicatorHighlight))
+                    g.FillEllipse(hb, highlight);
             }
             return bitmap;
+        }
+
+        private static GraphicsPath ShieldPath(int size)
+        {
+            float s = size;
+            GraphicsPath p = new GraphicsPath();
+            p.StartFigure();
+            p.AddLine(s * 0.50f, s * 0.060f, s * 0.895f, s * 0.175f);
+            p.AddLine(s * 0.895f, s * 0.175f, s * 0.895f, s * 0.465f);
+            p.AddBezier(s * 0.895f, s * 0.465f,
+                        s * 0.895f, s * 0.695f,
+                        s * 0.715f, s * 0.855f,
+                        s * 0.50f, s * 0.945f);
+            p.AddBezier(s * 0.50f, s * 0.945f,
+                        s * 0.285f, s * 0.855f,
+                        s * 0.105f, s * 0.695f,
+                        s * 0.105f, s * 0.465f);
+            p.AddLine(s * 0.105f, s * 0.465f, s * 0.105f, s * 0.175f);
+            p.CloseFigure();
+            return p;
+        }
+
+        private static PointF[] BoltPoints(int size)
+        {
+            float s = size;
+            return new PointF[]
+            {
+                new PointF(s * 0.590f, s * 0.195f),
+                new PointF(s * 0.305f, s * 0.550f),
+                new PointF(s * 0.462f, s * 0.550f),
+                new PointF(s * 0.400f, s * 0.815f),
+                new PointF(s * 0.700f, s * 0.435f),
+                new PointF(s * 0.545f, s * 0.435f)
+            };
         }
 
         public static Icon CreateAppIcon(int size)
@@ -200,55 +208,6 @@ namespace ZapretTray.UI
             using (MemoryStream stream = new MemoryStream(bytes))
             {
                 return new Icon(stream, new Size(size, size));
-            }
-        }
-
-        private static void FillEllipse(Graphics g, Color color, RectangleF rect)
-        {
-            using (SolidBrush brush = new SolidBrush(color)) g.FillEllipse(brush, rect);
-        }
-
-        private static void DrawDiamond(Graphics g, Color color, int size, float pad)
-        {
-            PointF[] diamond = new PointF[]
-            {
-                new PointF(size / 2f, pad),
-                new PointF(size - pad, size / 2f),
-                new PointF(size / 2f, size - pad),
-                new PointF(pad, size / 2f)
-            };
-            using (SolidBrush brush = new SolidBrush(color)) g.FillPolygon(brush, diamond);
-        }
-
-        private static void FillRoundedRect(Graphics g, Color color, RectangleF rect, float radius)
-        {
-            using (SolidBrush brush = new SolidBrush(color))
-            using (GraphicsPath path = RoundedRect(rect, radius))
-                g.FillPath(brush, path);
-        }
-
-        private static GraphicsPath RoundedRect(RectangleF box, float radius)
-        {
-            float d = Math.Min(radius * 2, Math.Min(box.Width, box.Height));
-            GraphicsPath p = new GraphicsPath();
-            p.AddArc(box.Left, box.Top, d, d, 180, 90);
-            p.AddArc(box.Right - d, box.Top, d, d, 270, 90);
-            p.AddArc(box.Right - d, box.Bottom - d, d, d, 0, 90);
-            p.AddArc(box.Left, box.Bottom - d, d, d, 90, 90);
-            p.CloseFigure();
-            return p;
-        }
-
-        private static void DrawGlyph(Graphics g, string text, Color color, int size, float pixelSize, float yOffset)
-        {
-            using (Font font = new Font("Segoe UI", pixelSize, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (SolidBrush brush = new SolidBrush(color))
-            using (StringFormat format = new StringFormat(StringFormatFlags.NoWrap))
-            {
-                format.Alignment = StringAlignment.Center;
-                format.LineAlignment = StringAlignment.Center;
-                RectangleF rect = new RectangleF(0, yOffset, size, size);
-                g.DrawString(text, font, brush, rect, format);
             }
         }
     }
