@@ -655,7 +655,7 @@ namespace ZapretTray.Tests
                     dlg.Close();
                 }
 
-                // ---------------- 7. Иконки трея: палитровые цвета и светлая обводка для тёмной панели задач.
+                // ---------------- 7. Иконки трея (0.6.5): ASCII-енот на тёмной подложке #121821; статус — цвет енота.
                 foreach (TrayIconKind kind in new TrayIconKind[]
                 {
                     TrayIconKind.Running, TrayIconKind.DiscordFailed, TrayIconKind.Conflict, TrayIconKind.Off,
@@ -665,33 +665,29 @@ namespace ZapretTray.Tests
                 {
                     using (Bitmap bmp = IconFactory.CreateStatusBitmap(kind, 32))
                     {
-                        int lightRing = 0;
+                        int inkPixels = 0;
                         int opaque = 0;
+                        Color expected = IconFactory.IndicatorColor(kind);
                         for (int yy = 0; yy < bmp.Height; yy++)
                             for (int xx = 0; xx < bmp.Width; xx++)
                             {
                                 Color c = bmp.GetPixel(xx, yy);
-                                if (c.A < 150) continue;
+                                if (c.A < 255) continue;
                                 opaque++;
-                                if (c.R > 170 && c.G > 180 && c.B > 190) lightRing++;
+                                if (DarkNear(c, expected, 40)) inkPixels++;
                             }
-                        Check("dark icon outline " + kind, opaque > 100 && lightRing >= 8,
-                            "opaque=" + opaque + " light=" + lightRing);
+                        Check("dark icon status color " + kind, opaque == 1024 && inkPixels >= 8,
+                            "opaque=" + opaque + " ink=" + inkPixels + " expected=" + expected);
                     }
                 }
                 using (Bitmap running = IconFactory.CreateStatusBitmap(TrayIconKind.Running, 32))
                 {
-                    // 0.5.0: зелёный #36CC86 — цвет точки-индикатора в правом нижнем углу; щит остаётся нейтральным.
-                    PointF center = IconFactory.IndicatorCenter(32);
-                    float rad = IconFactory.IndicatorRadius(32);
-                    bool greenFill = false;
-                    for (int yy = (int)(center.Y - rad * 0.6f); yy <= (int)(center.Y + rad * 0.6f); yy++)
-                        for (int xx = (int)(center.X - rad * 0.6f); xx <= (int)(center.X + rad * 0.6f); xx++)
-                        {
-                            Color c = running.GetPixel(xx, yy);
-                            if (DarkNear(c, Theme.AccentGreen, 28)) greenFill = true;
-                        }
-                    Check("dark icon green palette", greenFill && IconFactory.IndicatorColor(TrayIconKind.Running).ToArgb() == Theme.AccentGreen.ToArgb());
+                    // 0.6.5: зелёный #36CC86 — цвет всего ASCII-енота на подложке #121821.
+                    Color ink = InkPixel(running);
+                    Check("dark icon green palette", DarkNear(ink, Theme.AccentGreen, 28) &&
+                        IconFactory.IndicatorColor(TrayIconKind.Running).ToArgb() == Theme.AccentGreen.ToArgb() &&
+                        running.GetPixel(0, 0).ToArgb() == RaccoonArt.TrayBackColor.ToArgb(),
+                        ink + " bg=" + running.GetPixel(0, 0));
                 }
                 using (Icon ico = IconFactory.CreateStatusIcon(TrayIconKind.Running, 16))
                 {

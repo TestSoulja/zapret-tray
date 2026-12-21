@@ -683,13 +683,12 @@ namespace ZapretTray.Tests
                 Check("ui geometry card zero radius", zeroCard.CornerRadius == 0);
             }
 
-            // New tray icon kinds belong to the right colour families (цвет точки-индикатора и пиксель в её центре).
+            // New tray icon kinds belong to the right colour families (0.6.5: цвет ASCII-енота на подложке #121821).
             Func<TrayIconKind, Color> indicatorPixel = delegate (TrayIconKind k)
             {
                 using (Bitmap bmp = IconFactory.CreateStatusBitmap(k, 32))
                 {
-                    PointF c = IconFactory.IndicatorCenter(32);
-                    return bmp.GetPixel((int)Math.Round(c.X), (int)Math.Round(c.Y));
+                    return InkPixel(bmp);
                 }
             };
             Color redRef = indicatorPixel(TrayIconKind.Off);

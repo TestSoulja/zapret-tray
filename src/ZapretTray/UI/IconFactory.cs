@@ -1,6 +1,5 @@
 using System;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -10,26 +9,20 @@ using ZapretTray.Core;
 namespace ZapretTray.UI
 {
     /// <summary>
-    /// Рисует иконки статуса в 16/20/24/32 px: форма всегда одна, статус — только цвет индикатора.
-    /// Силуэт — светлый щит с тёмной молнией и тёмной обводкой #0E131B (совпадает с app.ico),
-    /// в правом нижнем углу — фиксированная точка-индикатор статуса (цвета палитры 0.5.0).
-    /// Иконка приложения читается из вшитого ресурса app.ico.
+    /// 0.6.5: иконка — зелёный ASCII-енот на тёмной подложке #121821.
+    /// Форма всегда одна (ASCII-арт 64x30, альфа-маска совпадает для всех статусов),
+    /// статус — только цвет енота: Running #36CC86, предупреждения #F5B942,
+    /// Off/Conflict #F06565, Busy #5A9BFF, NotConfigured #C6D0DD. Других фигур и точек нет.
+    /// Иконка приложения (app.ico) — тот же зелёный ASCII-енот без статуса.
     /// </summary>
     public static class IconFactory
     {
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool DestroyIcon(IntPtr hIcon);
 
-        private static readonly Color DarkOutline = Theme.PageBackground;                 // #0E131B
-        private static readonly Color ShieldTop = Color.FromArgb(0xF2, 0xF6, 0xFC);      // светлый блик
-        private static readonly Color ShieldBottom = Color.FromArgb(0xC6, 0xD0, 0xDD);   // нейтральная заливка
+        private static readonly Color TrayBack = RaccoonArt.TrayBackColor;             // #121821
+        private static readonly Color AppInk = RaccoonArt.LogoGreen;                  // #36CC86
         private static readonly Color NotConfiguredGray = Color.FromArgb(0xC6, 0xD0, 0xDD);
-        private static readonly Color IndicatorHighlight = Color.FromArgb(165, 255, 255, 255);
-        private static readonly Color BoltColor = Theme.PageBackground;                  // прорезь-молния #0E131B
-
-        private const float IndicatorCenterX = 0.735f;
-        private const float IndicatorCenterY = 0.735f;
-        private const float IndicatorRadiusFactor = 0.155f;
 
         public static int DefaultTraySize
         {
@@ -42,7 +35,7 @@ namespace ZapretTray.UI
             }
         }
 
-        /// <summary>Цвет точки-индикатора для статуса (только палитра тёмной темы 0.5.0).</summary>
+        /// <summary>Цвет ASCII-енота для статуса (палитра тёмной темы 0.5.0).</summary>
         public static Color IndicatorColor(TrayIconKind kind)
         {
             switch (kind)
@@ -71,20 +64,6 @@ namespace ZapretTray.UI
             }
         }
 
-        public static PointF IndicatorCenter(int size)
-        {
-            if (size < 12) size = 12;
-            if (size > 256) size = 256;
-            return new PointF(size * IndicatorCenterX, size * IndicatorCenterY);
-        }
-
-        public static float IndicatorRadius(int size)
-        {
-            if (size < 12) size = 12;
-            if (size > 256) size = 256;
-            return size * IndicatorRadiusFactor;
-        }
-
         public static Icon CreateStatusIcon(TrayIconKind kind, int size)
         {
             using (Bitmap bitmap = CreateStatusBitmap(kind, size))
@@ -110,89 +89,56 @@ namespace ZapretTray.UI
             }
         }
 
+        /// <summary>Иконка трея: ASCII-енот цветом статуса на тёмной подложке #121821.</summary>
         public static Bitmap CreateStatusBitmap(TrayIconKind kind, int size)
+        {
+            return CreateRaccoonBitmap(IndicatorColor(kind), size);
+        }
+
+        /// <summary>Иконка приложения (app.ico): тот же ASCII-енот, зелёный #36CC86 на #121821.</summary>
+        public static Bitmap CreateAppBitmap(int size)
+        {
+            return CreateRaccoonBitmap(AppInk, size);
+        }
+
+        private static Bitmap CreateRaccoonBitmap(Color ink, int size)
         {
             if (size < 12) size = 12;
             if (size > 256) size = 256;
+            byte[] mask = RaccoonArt.GetAsciiMask(size);
             Bitmap bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
-            using (Graphics g = Graphics.FromImage(bitmap))
+            Rectangle rect = new Rectangle(0, 0, size, size);
+            BitmapData data = bitmap.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            try
             {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.Clear(Color.Transparent);
-
-                // Форма всегда одна, статус — только цвет индикатора.
-                // Щит с молнией нейтральный: светлая заливка с бликом и тёмная обводка #0E131B.
-                float outline = Math.Max(1.2f, size * 0.075f);
-                using (GraphicsPath shield = ShieldPath(size))
+                int[] pixels = new int[size * size];
+                int bgArgb = Color.FromArgb(255, TrayBack.R, TrayBack.G, TrayBack.B).ToArgb();
+                for (int i = 0; i < pixels.Length; i++)
                 {
-                    RectangleF bounds = new RectangleF(0, 0, size, size);
-                    using (LinearGradientBrush fill = new LinearGradientBrush(bounds, ShieldTop, ShieldBottom, 90f))
-                        g.FillPath(fill, shield);
-                    using (Pen pen = new Pen(DarkOutline, outline))
+                    int a = mask[i];
+                    if (a <= 0)
                     {
-                        pen.LineJoin = LineJoin.Round;
-                        pen.StartCap = LineCap.Round;
-                        pen.EndCap = LineCap.Round;
-                        g.DrawPath(pen, shield);
+                        pixels[i] = bgArgb;
+                    }
+                    else if (a >= 255)
+                    {
+                        pixels[i] = Color.FromArgb(255, ink.R, ink.G, ink.B).ToArgb();
+                    }
+                    else
+                    {
+                        int r = (ink.R * a + TrayBack.R * (255 - a)) / 255;
+                        int g = (ink.G * a + TrayBack.G * (255 - a)) / 255;
+                        int b = (ink.B * a + TrayBack.B * (255 - a)) / 255;
+                        pixels[i] = Color.FromArgb(255, r, g, b).ToArgb();
                     }
                 }
-
-                // Молния — тёмная прорезь по центру щита (не зависит от статуса).
-                using (SolidBrush bolt = new SolidBrush(BoltColor))
-                    g.FillPolygon(bolt, BoltPoints(size));
-
-                // Точка-индикатор: фиксированное место и размер для всех статусов,
-                // тёмная обводка + цветная заливка + светлый блик.
-                float cx = size * IndicatorCenterX;
-                float cy = size * IndicatorCenterY;
-                float r = size * IndicatorRadiusFactor;
-                RectangleF dot = new RectangleF(cx - r, cy - r, r * 2f, r * 2f);
-                using (SolidBrush dotBrush = new SolidBrush(IndicatorColor(kind)))
-                    g.FillEllipse(dotBrush, dot);
-                float dotOutline = Math.Max(1.2f, size * 0.07f);
-                using (Pen dotPen = new Pen(DarkOutline, dotOutline))
-                    g.DrawEllipse(dotPen, dot);
-                float hr = r * 0.36f;
-                RectangleF highlight = new RectangleF(cx - r * 0.48f, cy - r * 0.52f, hr, hr);
-                using (SolidBrush hb = new SolidBrush(IndicatorHighlight))
-                    g.FillEllipse(hb, highlight);
+                Marshal.Copy(pixels, 0, data.Scan0, pixels.Length);
+            }
+            finally
+            {
+                bitmap.UnlockBits(data);
             }
             return bitmap;
-        }
-
-        private static GraphicsPath ShieldPath(int size)
-        {
-            float s = size;
-            GraphicsPath p = new GraphicsPath();
-            p.StartFigure();
-            p.AddLine(s * 0.50f, s * 0.060f, s * 0.895f, s * 0.175f);
-            p.AddLine(s * 0.895f, s * 0.175f, s * 0.895f, s * 0.465f);
-            p.AddBezier(s * 0.895f, s * 0.465f,
-                        s * 0.895f, s * 0.695f,
-                        s * 0.715f, s * 0.855f,
-                        s * 0.50f, s * 0.945f);
-            p.AddBezier(s * 0.50f, s * 0.945f,
-                        s * 0.285f, s * 0.855f,
-                        s * 0.105f, s * 0.695f,
-                        s * 0.105f, s * 0.465f);
-            p.AddLine(s * 0.105f, s * 0.465f, s * 0.105f, s * 0.175f);
-            p.CloseFigure();
-            return p;
-        }
-
-        private static PointF[] BoltPoints(int size)
-        {
-            float s = size;
-            return new PointF[]
-            {
-                new PointF(s * 0.590f, s * 0.195f),
-                new PointF(s * 0.305f, s * 0.550f),
-                new PointF(s * 0.462f, s * 0.550f),
-                new PointF(s * 0.400f, s * 0.815f),
-                new PointF(s * 0.700f, s * 0.435f),
-                new PointF(s * 0.545f, s * 0.435f)
-            };
         }
 
         public static Icon CreateAppIcon(int size)

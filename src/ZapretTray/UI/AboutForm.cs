@@ -11,6 +11,7 @@ namespace ZapretTray.UI
     {
         private readonly float _scale;
         private readonly float _fontSim;
+        private Icon _appIcon;
 
         public AboutForm(string appVersion, IAssetProvider assets) : this(appVersion, assets, 0f)
         {
@@ -26,12 +27,22 @@ namespace ZapretTray.UI
             Font = Theme.Font(10f * _fontSim, FontStyle.Regular);
             Text = Strings.AboutTitle;
             StartPosition = FormStartPosition.CenterScreen;
-            ShowIcon = false;
+            // 0.6.5: в заголовке «О программе» — иконка приложения (зелёный ASCII-енот).
+            try
+            {
+                _appIcon = IconFactory.LoadAppIcon(32, assets);
+                Icon = _appIcon;
+                ShowIcon = true;
+            }
+            catch (Exception)
+            {
+                ShowIcon = false;
+            }
             MinimizeBox = false;
             MaximizeBox = false;
             BackColor = Theme.PageBackground;
-            ClientSize = new Size(Px(700), Px(620));
-            MinimumSize = new Size(Px(580), Px(440));
+            ClientSize = new Size(Px(760), Px(700));
+            MinimumSize = new Size(Px(620), Px(520));
 
             CardPanel card = new CardPanel();
             card.UiScale = _scale;
@@ -72,10 +83,24 @@ namespace ZapretTray.UI
             header.AccessibleName = header.Text;
             root.Controls.Add(header, 0, 0);
 
+            // 0.6.5: слева описание и движок, справа — логотип (зелёный ASCII-енот на #121821).
+            TableLayoutPanel top = new TableLayoutPanel();
+            top.Dock = DockStyle.Fill;
+            top.AutoSize = true;
+            top.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            top.BackColor = Theme.CardBackground;
+            top.ColumnCount = 2;
+            top.RowCount = 1;
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(286)));
+            top.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            top.Margin = new Padding(0, 0, 0, Px(12));
+            top.Padding = new Padding(0);
+
             Label info = new Label();
             info.UseMnemonic = false;
             info.AutoSize = true;
-            info.MaximumSize = new Size(Px(620), 0);
+            info.MaximumSize = new Size(Px(420), 0);
             info.Font = Theme.Font(10f * _fontSim, FontStyle.Regular);
             info.ForeColor = Theme.TextSecondary;
             info.BackColor = Theme.CardBackground;
@@ -83,8 +108,15 @@ namespace ZapretTray.UI
                 Strings.AboutEngineFormat,
                 EngineInfo.Version, EngineInfo.Tag, EngineInfo.CommitShort,
                 EngineInfo.ScriptSha256.ToLowerInvariant());
-            info.Margin = new Padding(0, 0, 0, Px(12));
-            root.Controls.Add(info, 0, 1);
+            info.Margin = new Padding(0, 0, Px(12), 0);
+            top.Controls.Add(info, 0, 0);
+
+            AsciiLogoPanel logo = new AsciiLogoPanel();
+            logo.Size = new Size(Px(274), Px(232));
+            logo.Margin = new Padding(0, Px(2), 0, 0);
+            logo.AccessibleName = "Логотип Zapret Tray — зелёный ASCII-енот";
+            top.Controls.Add(logo, 1, 0);
+            root.Controls.Add(top, 0, 1);
 
             Label licenseLabel = new Label();
             licenseLabel.UseMnemonic = false;
@@ -176,6 +208,16 @@ namespace ZapretTray.UI
             return (int)Math.Round(logical * _scale);
         }
 
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _appIcon != null)
+            {
+                try { _appIcon.Dispose(); } catch (Exception) { }
+                _appIcon = null;
+            }
+            base.Dispose(disposing);
+        }
+
         public static string BuildLicenseText(IAssetProvider assets)
         {
             try
@@ -202,6 +244,27 @@ namespace ZapretTray.UI
             EmbeddedAssets embedded = assets as EmbeddedAssets;
             if (embedded != null) return embedded.ReadText(resourceName);
             return Encoding.UTF8.GetString(assets.Read(resourceName)).TrimStart('\uFEFF');
+        }
+    }
+
+    /// <summary>0.6.5: логотип «зелёный ASCII-енот» — тёмная подложка #121821, прямые углы, рамка 1 px.</summary>
+    internal sealed class AsciiLogoPanel : Control
+    {
+        public AsciiLogoPanel()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+            BackColor = RaccoonArt.TrayBackColor;
+            AccessibleRole = AccessibleRole.Graphic;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            RaccoonArt.DrawAsciiLogo(e.Graphics, ClientRectangle,
+                RaccoonArt.TrayBackColor, RaccoonArt.LogoBorderColor, RaccoonArt.LogoGreen);
         }
     }
 }

@@ -1321,11 +1321,11 @@ namespace ZapretTray.Tests
             }
         }
 
-        // ================================================================ 0.5.0: статичная иконка трея (щит + точка-индикатор)
+        // ================================================================ 0.6.5: иконка трея и приложения — ASCII-енот
 
         private static void TestIconsStatic(string tmp)
         {
-            // Цвета точки-индикатора по требованиям 0.5.0.
+            // Цвета статуса (палитра 0.5.0-0.6.5).
             Check("icon-static running green", IconFactory.IndicatorColor(TrayIconKind.Running).ToArgb() == Theme.AccentGreen.ToArgb() &&
                 Theme.AccentGreen.ToArgb() == Color.FromArgb(0x36, 0xCC, 0x86).ToArgb());
             Check("icon-static busy blue", IconFactory.IndicatorColor(TrayIconKind.Busy).ToArgb() == Theme.AccentBlue.ToArgb() &&
@@ -1350,18 +1350,20 @@ namespace ZapretTray.Tests
             Check("icon-static red kinds", redOk && Theme.AccentRed.ToArgb() == Color.FromArgb(0xF0, 0x65, 0x65).ToArgb());
             Check("icon-static neutral fallback", IconFactory.IndicatorColor((TrayIconKind)999).ToArgb() == Theme.AccentNeutral.ToArgb());
 
+            // 0.6.5: один и тот же ASCII-енот на тёмной подложке #121821 для всех статусов и размеров 16/32;
+            // альфа-маска (силуэт) совпадает, различаются только пиксели самого енота (его цвет).
             Array kinds = Enum.GetValues(typeof(TrayIconKind));
             int[] sizes = new int[] { 16, 32 };
+            int bgArgb = RaccoonArt.TrayBackColor.ToArgb();
             foreach (int size in sizes)
             {
                 using (Bitmap reference = IconFactory.CreateStatusBitmap(TrayIconKind.Off, size))
                 {
-                    PointF center = IconFactory.IndicatorCenter(size);
-                    float radius = IconFactory.IndicatorRadius(size);
-                    float outline = Math.Max(1.2f, size * 0.07f);
-                    float zone = radius + outline / 2f + 1.6f;
                     bool alphaSame = true;
-                    bool diffOnlyZone = true;
+                    bool inkMaskSame = true;
+                    bool diffOnlyInk = true;
+                    bool inkColorsOk = true;
+                    string inkBad = "";
                     int diffKinds = 0;
                     foreach (TrayIconKind kind in kinds)
                     {
@@ -1375,48 +1377,35 @@ namespace ZapretTray.Tests
                                     Color a = reference.GetPixel(xx, yy);
                                     Color b = bmp.GetPixel(xx, yy);
                                     if (a.A != b.A) alphaSame = false;
+                                    bool aInk = a.ToArgb() != bgArgb;
+                                    bool bInk = b.ToArgb() != bgArgb;
+                                    if (aInk != bInk) inkMaskSame = false;
                                     if (a.ToArgb() != b.ToArgb())
                                     {
                                         differs = true;
-                                        double dx = xx + 0.5 - center.X;
-                                        double dy = yy + 0.5 - center.Y;
-                                        if (Math.Sqrt(dx * dx + dy * dy) > zone) diffOnlyZone = false;
+                                        if (!aInk || !bInk) diffOnlyInk = false;
                                     }
                                 }
                             }
                             if (differs) diffKinds++;
-                            // Цвет в центре индикатора на 32 px совпадает с палитрой; на 16 px индикатор различим.
-                            int cx = (int)Math.Round(center.X - 0.5);
-                            int cy = (int)Math.Round(center.Y - 0.5);
-                            Color centerPixel = bmp.GetPixel(cx, cy);
                             Color expected = IconFactory.IndicatorColor(kind);
-                            if (size == 32)
+                            Color ink = InkPixel(bmp);
+                            if (!DarkNear(ink, expected, size == 32 ? 28 : 60))
                             {
-                                if (!DarkNear(centerPixel, expected, 28))
-                                    Check("icon-static center " + kind + " " + size, false, centerPixel + " vs " + expected);
-                            }
-                            else
-                            {
-                                int near = 0;
-                                for (int yy = 0; yy < size; yy++)
-                                    for (int xx = 0; xx < size; xx++)
-                                    {
-                                        double dx = xx + 0.5 - center.X;
-                                        double dy = yy + 0.5 - center.Y;
-                                        if (Math.Sqrt(dx * dx + dy * dy) > radius + 0.5) continue;
-                                        Color p = bmp.GetPixel(xx, yy);
-                                        if (DarkNear(p, expected, 60)) near++;
-                                    }
-                                if (near < 2) Check("icon-static 16px indicator " + kind, false, "near=" + near + " " + centerPixel + " vs " + expected);
+                                inkColorsOk = false;
+                                inkBad += kind + "=" + ink + " vs " + expected + "; ";
                             }
                         }
                     }
+                    Check("icon-static ink colors " + size, inkColorsOk, inkBad);
                     Check("icon-static alpha mask same " + size, alphaSame);
-                    Check("icon-static differences only indicator " + size, diffOnlyZone && diffKinds >= 4, "diffKinds=" + diffKinds);
+                    Check("icon-static ink mask same " + size, inkMaskSame);
+                    Check("icon-static differences only ink " + size, diffOnlyInk && diffKinds >= 4, "diffKinds=" + diffKinds);
+                    Check("icon-static dark backing " + size, reference.GetPixel(0, 0).ToArgb() == bgArgb, reference.GetPixel(0, 0).ToString());
                 }
             }
 
-            // Одинаковые цвета -> одинаковая иконка (статус только цвет индикатора; щит и молния нейтральные).
+            // Одинаковые цвета -> одинаковая иконка (Off и DiscordFailed оба красные).
             using (Bitmap a = IconFactory.CreateStatusBitmap(TrayIconKind.Off, 32))
             using (Bitmap b = IconFactory.CreateStatusBitmap(TrayIconKind.DiscordFailed, 32))
             {
@@ -1427,55 +1416,83 @@ namespace ZapretTray.Tests
                 Check("icon-static same color same icon", identical);
             }
 
-            // Иконка читается на тёмной и светлой панели задач: щит светлый с тёмной обводкой; индикатор виден на обеих.
+            // Иконка читается на тёмной и светлой панели задач: тёмная подложка #121821 и цветной енот.
             using (Bitmap running = IconFactory.CreateStatusBitmap(TrayIconKind.Running, 32))
             using (Bitmap darkBg = CompositeOn(running, Color.FromArgb(0x0E, 0x13, 0x1B)))
             using (Bitmap lightBg = CompositeOn(running, Color.White))
             {
-                int lightOnDark = 0, darkOutlineOnLight = 0, greenOnDark = 0, greenOnLight = 0;
-                PointF center = IconFactory.IndicatorCenter(32);
+                int greenOnDark = 0, greenOnLight = 0, darkTileOnLight = 0;
                 for (int yy = 0; yy < 32; yy++)
                     for (int xx = 0; xx < 32; xx++)
                     {
                         Color d = darkBg.GetPixel(xx, yy);
                         Color l = lightBg.GetPixel(xx, yy);
-                        if (d.R > 150 && d.G > 160 && d.B > 170) lightOnDark++;
-                        if (l.R < 60 && l.G < 60 && l.B < 70) darkOutlineOnLight++;
-                        bool inIndicator = Math.Abs(xx + 0.5 - center.X) < 6.5 && Math.Abs(yy + 0.5 - center.Y) < 6.5;
-                        if (inIndicator && DarkNear(d, Theme.AccentGreen, 40)) greenOnDark++;
-                        if (inIndicator && DarkNear(l, Theme.AccentGreen, 40)) greenOnLight++;
+                        if (DarkNear(d, Theme.AccentGreen, 40)) greenOnDark++;
+                        if (DarkNear(l, Theme.AccentGreen, 40)) greenOnLight++;
+                        if (l.R < 60 && l.G < 60 && l.B < 70) darkTileOnLight++;
                     }
-                Check("icon-static dark taskbar visible", lightOnDark >= 80 && greenOnDark >= 3, "light=" + lightOnDark + " green=" + greenOnDark);
-                Check("icon-static light taskbar visible", darkOutlineOnLight >= 30 && greenOnLight >= 3, "outline=" + darkOutlineOnLight + " green=" + greenOnLight);
+                Check("icon-static dark taskbar visible", greenOnDark >= 20, "green=" + greenOnDark);
+                Check("icon-static light taskbar visible", darkTileOnLight >= 400 && greenOnLight >= 20,
+                    "tile=" + darkTileOnLight + " green=" + greenOnLight);
             }
 
-            // app.ico статичен и совпадает с треем по силуэту щита (вне зоны индикатора).
-            using (Icon appIcon = IconFactory.CreateAppIcon(32))
-            using (Bitmap appBmp = appIcon.ToBitmap())
-            using (Bitmap trayBmp = IconFactory.CreateStatusBitmap(TrayIconKind.Running, 32))
+            // app.ico — тот же зелёный ASCII-енот (Running), без точки статуса и без вектора.
+            using (Bitmap app = IconFactory.CreateAppBitmap(32))
+            using (Bitmap running32 = IconFactory.CreateStatusBitmap(TrayIconKind.Running, 32))
             {
-                PointF center = IconFactory.IndicatorCenter(32);
-                float radius = IconFactory.IndicatorRadius(32);
-                int both = 0, union = 0;
-                for (int yy = 0; yy < 32; yy++)
-                    for (int xx = 0; xx < 32; xx++)
-                    {
-                        double dx = xx + 0.5 - center.X;
-                        double dy = yy + 0.5 - center.Y;
-                        if (Math.Sqrt(dx * dx + dy * dy) < radius + 4f) continue;
-                        bool a = appBmp.GetPixel(xx, yy).A >= 128;
-                        bool t = trayBmp.GetPixel(xx, yy).A >= 128;
-                        if (a || t) union++;
-                        if (a && t) both++;
-                    }
-                double overlap = union == 0 ? 0 : (double)both / union;
-                Check("icon-static app icon silhouette matches tray", overlap >= 0.75 && union > 150, "overlap=" + overlap.ToString("0.00") + " union=" + union);
+                bool identical = true;
+                for (int yy = 0; yy < 32 && identical; yy++)
+                    for (int xx = 0; xx < 32 && identical; xx++)
+                        if (app.GetPixel(xx, yy).ToArgb() != running32.GetPixel(xx, yy).ToArgb()) identical = false;
+                Check("icon-static app bitmap same as green running", identical);
             }
+            // PNG-кадр 32 из app.ico (напрямую, т.к. Icon.ToBitmap в .NET Framework не декодирует PNG-кадры).
+            byte[] icoBytes = new EmbeddedAssets().Read(EngineInfo.AppIconResourceName);
+            using (Bitmap frame32 = LoadIcoPngFrame(icoBytes, 32))
+            using (Bitmap expected = IconFactory.CreateAppBitmap(32))
+            {
+                bool same = frame32 != null && frame32.Width == 32 && frame32.Height == 32;
+                if (same)
+                {
+                    for (int yy = 0; yy < 32 && same; yy++)
+                        for (int xx = 0; xx < 32 && same; xx++)
+                            if (frame32.GetPixel(xx, yy).ToArgb() != expected.GetPixel(xx, yy).ToArgb()) same = false;
+                }
+                Check("icon-static app.ico 32 matches green ASCII raccoon", same);
+            }
+            using (Icon appIcon = IconFactory.CreateAppIcon(32))
+                Check("icon-static app.ico loads via Icon", appIcon.Width == 32 && appIcon.Height == 32);
+
+            // app.ico: 8 PNG-кадров 16/20/24/32/48/64/128/256, 32 bpp, статичный.
+            byte[] ico = new EmbeddedAssets().Read(EngineInfo.AppIconResourceName);
+            int count = BitConverter.ToUInt16(ico, 4);
+            int[] expectedSizes = new int[] { 16, 20, 24, 32, 48, 64, 128, 256 };
+            bool headerOk = ico.Length > 6 && ico[0] == 0 && ico[1] == 0 && ico[2] == 1 && ico[3] == 0 && count == expectedSizes.Length;
+            bool sizesOk = headerOk;
+            bool pngOk = headerOk;
+            bool bppOk = headerOk;
+            if (headerOk)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    int off = 6 + 16 * i;
+                    int w = ico[off] == 0 ? 256 : ico[off];
+                    int h = ico[off + 1] == 0 ? 256 : ico[off + 1];
+                    int bpp = BitConverter.ToUInt16(ico, off + 6);
+                    int dataOff = (int)BitConverter.ToUInt32(ico, off + 12);
+                    if (w != expectedSizes[i] || h != expectedSizes[i]) sizesOk = false;
+                    if (bpp != 32) bppOk = false;
+                    if (dataOff + 8 > ico.Length || ico[dataOff] != 0x89 || ico[dataOff + 1] != 0x50
+                        || ico[dataOff + 2] != 0x4E || ico[dataOff + 3] != 0x47) pngOk = false;
+                }
+            }
+            Check("icon-static app.ico 8 sizes", sizesOk, "count=" + count);
+            Check("icon-static app.ico png frames", pngOk && bppOk);
 
             string iconSource = File.ReadAllText(Path.Combine(Path.Combine(Path.Combine(_root, "src"), "ZapretTray"), "UI", "IconFactory.cs"), Encoding.UTF8);
-            Check("icon-static source comment", iconSource.Contains("форма всегда одна, статус — только цвет индикатора") &&
-                iconSource.Contains("Форма всегда одна, статус — только цвет индикатора") &&
-                !iconSource.Contains("TrayIconKind.ServiceManaged:") == false || iconSource.Contains("TrayIconKind.ServiceManaged"));
+            Check("icon-static source comment", iconSource.Contains("Форма всегда одна (ASCII-арт 64x30") &&
+                iconSource.Contains("статус — только цвет енота") &&
+                iconSource.Contains("Других фигур и точек нет"));
             Check("icon-static png sheet exists", File.Exists(Path.Combine(Path.Combine(_root, "docs"), "screenshots", "tray-icons-100.png")));
         }
 
@@ -1635,6 +1652,28 @@ namespace ZapretTray.Tests
                     form.Close();
                 }
             }
+        }
+
+        /// <summary>0.6.5: достаёт PNG-кадр указанного размера из ICO (без Icon.ToBitmap, который ломает PNG-кадры).</summary>
+        private static Bitmap LoadIcoPngFrame(byte[] ico, int size)
+        {
+            if (ico == null || ico.Length < 6) return null;
+            int count = BitConverter.ToUInt16(ico, 4);
+            for (int i = 0; i < count; i++)
+            {
+                int entry = 6 + 16 * i;
+                int w = ico[entry] == 0 ? 256 : ico[entry];
+                if (w != size) continue;
+                int length = (int)BitConverter.ToUInt32(ico, entry + 8);
+                int offset = (int)BitConverter.ToUInt32(ico, entry + 12);
+                if (offset + length > ico.Length || length < 8) return null;
+                using (MemoryStream ms = new MemoryStream(ico, offset, length, false))
+                using (Bitmap decoded = new Bitmap(ms))
+                {
+                    return new Bitmap(decoded);
+                }
+            }
+            return null;
         }
 
         private static Bitmap CompositeOn(Bitmap icon, Color background)

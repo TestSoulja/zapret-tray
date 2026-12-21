@@ -793,16 +793,15 @@ namespace ZapretTray.Tests
                 }
             }
 
-            // 0.5.0: форма иконки одна (щит + молния), статус — цвет фиксированной точки-индикатора.
-            // Семейства цветов проверяем по пикселю в центре индикатора: синий, серый, красный, жёлтый, зелёный.
+            // 0.6.5: форма иконки одна — ASCII-енот на тёмной подложке #121821; статус — только цвет енота.
+            // Семейства цветов проверяем по самому насыщенному (отличному от подложки) пикселю: синий, серый, красный, жёлтый, зелёный.
             Color[] samples = new Color[kinds.Length];
             int index = 0;
             foreach (TrayIconKind kind in kinds)
             {
                 using (Bitmap bmp = IconFactory.CreateStatusBitmap(kind, 32))
                 {
-                    PointF c = IconFactory.IndicatorCenter(32);
-                    samples[index++] = bmp.GetPixel((int)Math.Round(c.X), (int)Math.Round(c.Y));
+                    samples[index++] = InkPixel(bmp);
                 }
             }
             Func<TrayIconKind, Color> color = delegate (TrayIconKind k) { return samples[(int)k]; };
@@ -849,6 +848,24 @@ namespace ZapretTray.Tests
             Check("about license text has two MIT blocks", CountOccurrences(licenseText, "MIT License") >= 2);
             string missing = AboutForm.BuildLicenseText(new FakeAssets());
             Check("about license text missing resource", missing.Contains("Не удалось прочитать встроенный ресурс"), missing);
+        }
+
+        /// <summary>0.6.5: пиксель иконки, сильнее всего отличающийся от тёмной подложки (цвет ASCII-енота).</summary>
+        private static Color InkPixel(Bitmap bmp)
+        {
+            Color bg = RaccoonArt.TrayBackColor;
+            Color best = bg;
+            int bestD = -1;
+            for (int yy = 0; yy < bmp.Height; yy++)
+            {
+                for (int xx = 0; xx < bmp.Width; xx++)
+                {
+                    Color c = bmp.GetPixel(xx, yy);
+                    int d = Math.Abs(c.R - bg.R) + Math.Abs(c.G - bg.G) + Math.Abs(c.B - bg.B);
+                    if (d > bestD) { bestD = d; best = c; }
+                }
+            }
+            return best;
         }
 
         private static Color AverageOpaque(Bitmap bmp)
