@@ -482,6 +482,18 @@ namespace ZapretTray.UI
     {
         private bool _hover;
         private string _hint = "";
+        private bool _wrapText;
+
+        // 0.6.0: длинные подписи (второй чекбокс запуска) переносятся на две строки.
+        public bool WrapText
+        {
+            get { return _wrapText; }
+            set
+            {
+                _wrapText = value;
+                Invalidate();
+            }
+        }
 
         public string Hint
         {
@@ -596,9 +608,11 @@ namespace ZapretTray.UI
             Color fore = Enabled ? ForeColor : Theme.DisabledText;
             int textX = x + box + 8;
             Rectangle textRect = new Rectangle(textX, 0, Math.Max(0, Width - textX - 2), Height);
-            TextRenderer.DrawText(g, Text ?? "", Font, textRect, fore,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
-                TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            TextFormatFlags textFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPrefix;
+            if (_wrapText) textFlags |= TextFormatFlags.WordBreak;
+            else textFlags |= TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+            TextRenderer.DrawText(g, Text ?? "", Font, textRect, fore, textFlags);
         }
     }
 

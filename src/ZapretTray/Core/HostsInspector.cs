@@ -33,6 +33,8 @@ namespace ZapretTray.Core
         public const string PinEnd = "# <<< discord-media-pin (auto) <<<";
 
         public string HostsPath { get; private set; }
+        // 0.6.0: счётчик фактических чтений файла hosts (для проверки фонового кэша).
+        public int ReadCalls { get; private set; }
 
         public HostsInspector(string hostsPath)
         {
@@ -48,6 +50,7 @@ namespace ZapretTray.Core
 
         public HostsBlockStatus Inspect()
         {
+            ReadCalls++;
             return InspectFile(HostsPath);
         }
 

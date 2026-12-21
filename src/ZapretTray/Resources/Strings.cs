@@ -473,10 +473,15 @@ namespace ZapretTray
         public const string TooltipEngineErrorFormat = "Zapret: ошибка движка (код {0})";
 
         // ======================= Шаг 3: автозапуск =======================
-        public const string AutostartCheckBox = "Запускать при входе в Windows";
+        public const string AutostartCheckBox = "Запускать Zapret Tray при входе в Windows (в фоне)";
         public const string MenuAutostart = "Запускать при входе в Windows";
+        public const string AutoConnectCheckBox = "Автоподключать всё при старте (проверить/запустить обход, при неудаче автоподбор)";
         public const string AutostartRepairButton = "Пересоздать задачу";
         public const string AutostartStateEnabled = "Автозапуск включён: задача планировщика «Zapret Tray» запускает трей при входе в Windows с цепочкой.";
+        public const string AutostartStateEnabledPassive = "Автозапуск включён: задача планировщика «Zapret Tray» запускает трей при входе в Windows без цепочки (только статус).";
+        public const string AutostartStateMissingChainMessage = "Задача «Zapret Tray» запускает трей без --chain, хотя автоподключение при старте включено. Нажмите «Пересоздать задачу».";
+        public const string AutostartStateUnexpectedChainMessage = "Задача «Zapret Tray» запускает трей с --chain, хотя автоподключение при старте выключено. Нажмите «Пересоздать задачу».";
+        public const string AutostartStateOtherArgsFormat = "Задача планировщика «Zapret Tray» запускает трей с неожиданными аргументами: {0}. Нажмите «Пересоздать задачу».";
         public const string AutostartStateDisabled = "Автозапуск выключен.";
         public const string AutostartStateOtherPathFormat = "Задача планировщика указывает на другой путь: {0}. Включите автозапуск, чтобы пересоздать её для текущего exe.";
         public const string AutostartUnknownFormat = "Не удалось определить автозапуск: {0}";
@@ -492,11 +497,23 @@ namespace ZapretTray
         public const string AutostartErrorVerifyDisable = "Не удалось подтвердить удаление задачи планировщика.";
         public const string AutostartEnabledTitle = "Автозапуск включён";
         public const string AutostartEnabledMessage = "Задача планировщика «Zapret Tray» создана: вход в Windows → ZapretTray.exe --chain, наивысшие права.";
+        public const string AutostartEnabledPassiveMessage = "Задача планировщика «Zapret Tray» создана: вход в Windows → ZapretTray.exe без --chain (только статус), наивысшие права.";
+        public const string AutostartSyncTitle = "Автозапуск обновлён";
+        public const string AutostartSyncChainMessage = "Задача планировщика «Zapret Tray» пересоздана: вход в Windows → ZapretTray.exe --chain, наивысшие права.";
+        public const string AutostartSyncPassiveMessage = "Задача планировщика «Zapret Tray» пересоздана: вход в Windows → ZapretTray.exe без --chain (только статус), наивысшие права.";
         public const string AutostartDisabledTitle = "Автозапуск выключен";
         public const string AutostartDisabledMessage = "Задача планировщика «Zapret Tray» удалена. Другие задачи и ключи не изменялись.";
         public const string AutostartFailedTitle = "Автозапуск не изменён";
         public const string AutostartLogFormat = "Автозапуск: {0}";
         public const string ReasonAutostartBusy = "Идёт операция: изменить автозапуск нельзя до её завершения.";
+        // 0.6.0: настройки запуска по умолчанию и миграция старых settings.json.
+        public const string AutoConnectLogFormat = "Автоподключение при старте: {0}";
+        public const string LaunchMigrationLog = "Настройки запуска: старый settings.json без полей — автозапуск и автоподключение включены по умолчанию.";
+        public const string LaunchMigrationNotice = "Настройки запуска обновлены: автозапуск при входе в Windows и автоподключение при старте включены по умолчанию.";
+        public const string LaunchDefaultsNotice = "Автозапуск при входе в Windows и автоподключение при старте включены по умолчанию.";
+        public const string LaunchTaskCreatedSuffix = "Задача планировщика «Zapret Tray» создана.";
+        public const string LaunchTaskPresentSuffix = "Задача планировщика «Zapret Tray» уже настроена.";
+        public const string LaunchTaskUnknownSuffix = "Планировщик задач недоступен — задача не проверялась.";
 
         // ======================= Шаг 3: обновления =======================
         public const string ButtonCheckFlowseal = "Проверить обновление Flowseal";
@@ -663,7 +680,8 @@ namespace ZapretTray
         public const string ChainReasonNotConfigured = "папка Flowseal не настроена";
         public const string ChainDiscordRestartConfirmFormat = "Цепочка запустит выбранный ALT «{0}» через движок. Открытый Discord будет перезапущен; несохранённый текст может пропасть.\n\nПродолжить?";
         public const string ChainResumeInfoFormat = "Продолжение после self-update: обновления уже проверены.";
-        public const string AccessibleAutostartCheck = "Запускать при входе в Windows";
+        public const string AccessibleAutostartCheck = "Запускать Zapret Tray при входе в Windows (в фоне)";
+        public const string AccessibleAutoConnectCheck = "Автоподключать всё при старте (проверить/запустить обход, при неудаче автоподбор)";
 
         // ======================= Шаг 3: дополнительные строки сервисов =======================
         public const string AutostartSchedulerUnavailable = "планировщик задач недоступен";
@@ -716,7 +734,7 @@ namespace ZapretTray
         public const string UpdateFlowsealRestartedOk = "Bypass перезапущен с выбранным ALT.";
         public const string UpdateFlowsealCurrentVersionFormat = "Установленная версия Flowseal: {0}";
         public const string UpdateTrayCurrentVersionFormat = "Текущая версия Zapret Tray: {0}";
-        public const string AutostartRepairHint = "Задача планировщика указывает на другой exe — включите автозапуск, чтобы пересоздать её для текущего файла.";
+        public const string AutostartRepairHint = "Задача планировщика указывает на другой exe или неверные аргументы — нажмите «Пересоздать задачу» для текущего файла и режима запуска.";
         public const string UpdateChainLastSummary = "Последняя цепочка: {0}";
         public const string UpdateTrayRowUpdatedFormat = "Zapret Tray: {0} → {1} — обновлено";
         public const string ChainLaunchConfirmFormat = "Цепочка запустит выбранный ALT «{0}» через движок. Продолжить?";

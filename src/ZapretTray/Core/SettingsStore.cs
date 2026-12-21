@@ -13,6 +13,11 @@ namespace ZapretTray.Core
         public string SelectedConfig { get; set; }
         // 0.5.0: ручная фиксация ALT (пусто = не закреплён).
         public string PinnedConfig { get; set; }
+        // 0.6.0: настройки запуска; по умолчанию обе включены. Отсутствие полей в старом файле = true.
+        public bool AutostartWithWindows { get; set; }
+        public bool AutoConnectOnStart { get; set; }
+        // 0.6.0: в загруженном старом файле не было хотя бы одного из полей запуска (нужна миграция).
+        public bool HadMissingLaunchSettings { get; set; }
         // Неизвестные поля из settings.json: сохраняются при записи, схема не ломается.
         internal Dictionary<string, object> ExtraFields { get; set; }
 
@@ -22,6 +27,9 @@ namespace ZapretTray.Core
             ZapretDir = "";
             SelectedConfig = "";
             PinnedConfig = "";
+            AutostartWithWindows = true;
+            AutoConnectOnStart = true;
+            HadMissingLaunchSettings = false;
             ExtraFields = new Dictionary<string, object>(StringComparer.Ordinal);
         }
     }
@@ -83,12 +91,18 @@ namespace ZapretTray.Core
                 object dirValue;
                 object cfgValue;
                 object pinValue;
+                object autoStartValue;
+                object autoConnectValue;
                 obj.TryGetValue("zapretDir", out dirValue);
                 obj.TryGetValue("selectedConfig", out cfgValue);
                 obj.TryGetValue("pinnedConfig", out pinValue);
+                obj.TryGetValue("autostartWithWindows", out autoStartValue);
+                obj.TryGetValue("autoConnectOnStart", out autoConnectValue);
                 if (dirValue != null && !(dirValue is string)) throw new FormatException("zapretDir");
                 if (cfgValue != null && !(cfgValue is string)) throw new FormatException("selectedConfig");
                 if (pinValue != null && !(pinValue is string)) throw new FormatException("pinnedConfig");
+                if (autoStartValue != null && !(autoStartValue is bool)) throw new FormatException("autostartWithWindows");
+                if (autoConnectValue != null && !(autoConnectValue is bool)) throw new FormatException("autoConnectOnStart");
 
                 AppSettings settings = new AppSettings();
                 settings.Schema = schema;
@@ -96,9 +110,14 @@ namespace ZapretTray.Core
                 settings.SelectedConfig = cfgValue == null ? "" : ((string)cfgValue).Trim();
                 // Старые settings.json без pinnedConfig читаются: поле пустое.
                 settings.PinnedConfig = pinValue == null ? "" : ((string)pinValue).Trim();
+                // 0.6.0: старые файлы без полей запуска читаются как включённые; факт миграции запоминаем.
+                settings.AutostartWithWindows = autoStartValue == null ? true : (bool)autoStartValue;
+                settings.AutoConnectOnStart = autoConnectValue == null ? true : (bool)autoConnectValue;
+                settings.HadMissingLaunchSettings = autoStartValue == null || autoConnectValue == null;
                 foreach (KeyValuePair<string, object> pair in obj)
                 {
-                    if (pair.Key == "schema" || pair.Key == "zapretDir" || pair.Key == "selectedConfig" || pair.Key == "pinnedConfig") continue;
+                    if (pair.Key == "schema" || pair.Key == "zapretDir" || pair.Key == "selectedConfig" || pair.Key == "pinnedConfig" ||
+                        pair.Key == "autostartWithWindows" || pair.Key == "autoConnectOnStart") continue;
                     settings.ExtraFields[pair.Key] = pair.Value;
                 }
                 return settings;
@@ -139,6 +158,8 @@ namespace ZapretTray.Core
             obj["zapretDir"] = settings.ZapretDir ?? "";
             obj["selectedConfig"] = settings.SelectedConfig ?? "";
             obj["pinnedConfig"] = settings.PinnedConfig ?? "";
+            obj["autostartWithWindows"] = settings.AutostartWithWindows;
+            obj["autoConnectOnStart"] = settings.AutoConnectOnStart;
 
             JavaScriptSerializer serializer = new JavaScriptSerializer();
             string json = serializer.Serialize(obj);

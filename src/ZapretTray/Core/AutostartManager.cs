@@ -313,9 +313,9 @@ namespace ZapretTray.Core
 
     public interface IAutostartManager
     {
-        AutostartStatus GetStatus();
+        AutostartStatus GetStatus(bool autoConnectOnStart);
         /// <summary>Создаёт/пересоздаёт задачу для текущего exe. null — успех, иначе понятный текст ошибки.</summary>
-        string Enable();
+        string Enable(bool autoConnectOnStart);
         /// <summary>Удаляет только задачу «Zapret Tray». null — успех, иначе понятный текст ошибки.</summary>
         string Disable();
     }
@@ -378,6 +378,11 @@ namespace ZapretTray.Core
 
         public AutostartStatus GetStatus()
         {
+            return GetStatus(true);
+        }
+
+        public AutostartStatus GetStatus(bool autoConnectOnStart)
+        {
             AutostartStatus status = new AutostartStatus();
             status.TaskName = TaskName;
             status.CurrentExePath = CurrentExePath;
@@ -413,34 +418,65 @@ namespace ZapretTray.Core
             status.TaskArguments = info.Arguments ?? "";
             status.TaskRunLevel = info.RunLevel ?? "";
             status.Trigger = info.Trigger ?? "";
-            if (SamePath(info.Execute, status.CurrentExePath) && HasChainArgument(info.Arguments))
+            bool sameExe = SamePath(info.Execute, status.CurrentExePath);
+            bool hasChain = HasChainArgument(info.Arguments);
+            string rawArgs = (info.Arguments ?? "").Trim();
+            // 0.6.0: задача должна запускать exe либо с --chain (автоподключение включено), либо без аргументов.
+            bool modeOk = autoConnectOnStart ? hasChain : rawArgs.Length == 0;
+            if (sameExe && modeOk)
             {
                 status.State = AutostartState.Enabled;
-                status.Message = Strings.AutostartStateEnabled;
+                status.Message = autoConnectOnStart
+                    ? Strings.AutostartStateEnabled
+                    : Strings.AutostartStateEnabledPassive;
             }
             else
             {
                 status.State = AutostartState.OtherPath;
-                status.Message = string.Format(Strings.AutostartStateOtherPathFormat,
-                    string.IsNullOrEmpty(info.Execute) ? Strings.ValueNone : info.Execute);
+                if (sameExe)
+                {
+                    if (autoConnectOnStart)
+                    {
+                        status.Message = rawArgs.Length == 0
+                            ? Strings.AutostartStateMissingChainMessage
+                            : string.Format(Strings.AutostartStateOtherArgsFormat, rawArgs);
+                    }
+                    else
+                    {
+                        status.Message = hasChain
+                            ? Strings.AutostartStateUnexpectedChainMessage
+                            : string.Format(Strings.AutostartStateOtherArgsFormat, rawArgs);
+                    }
+                }
+                else
+                {
+                    status.Message = string.Format(Strings.AutostartStateOtherPathFormat,
+                        string.IsNullOrEmpty(info.Execute) ? Strings.ValueNone : info.Execute);
+                }
             }
             return status;
         }
 
         public string Enable()
         {
+            return Enable(true);
+        }
+
+        public string Enable(bool autoConnectOnStart)
+        {
             string exe = CurrentExePath;
             if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
                 return Strings.AutostartErrorExeMissing;
+            string arguments = autoConnectOnStart ? ChainArgument : "";
             try
             {
-                _tasks.CreateLogonTask(TaskName, exe, ChainArgument, true);
+                _tasks.CreateLogonTask(TaskName, exe, arguments, true);
             }
             catch (Exception ex)
             {
                 return string.Format(Strings.AutostartErrorFormat, ex.Message ?? "");
             }
-            AutostartStatus status = GetStatus();
+            AutostartStatus status = GetStatus(autoConnectOnStart);
             if (status.State == AutostartState.Enabled) return null;
             if (status.State == AutostartState.Unknown) return status.Message;
             return string.Format(Strings.AutostartErrorVerifyEnableFormat,

@@ -378,6 +378,9 @@ namespace ZapretTray.Core
         private readonly Func<DateTime> _nowUtc;
         private readonly TimeSpan _serviceCacheDuration;
         private readonly TimeSpan _networkCacheDuration;
+        // 0.6.0: фоновые (скрытое окно, нет операции) интервалы кэшей WMI.
+        private readonly TimeSpan _backgroundServiceCacheDuration;
+        private readonly TimeSpan _backgroundNetworkCacheDuration;
 
         private ServiceSnapshot _serviceCache;
         private DateTime _serviceCacheUtc;
@@ -386,10 +389,11 @@ namespace ZapretTray.Core
         private DateTime _networkCacheUtc;
 
         public BypassMonitor(IBypassProcessApi processApi, IServiceProbe serviceProbe, INetworkSnapshotProvider networkProvider)
-            : this(processApi, serviceProbe, networkProvider, null, null, null) { }
+            : this(processApi, serviceProbe, networkProvider, null, null, null, null, null) { }
 
         public BypassMonitor(IBypassProcessApi processApi, IServiceProbe serviceProbe, INetworkSnapshotProvider networkProvider,
-            Func<DateTime> nowUtc, TimeSpan? serviceCacheDuration, TimeSpan? networkCacheDuration)
+            Func<DateTime> nowUtc, TimeSpan? serviceCacheDuration, TimeSpan? networkCacheDuration,
+            TimeSpan? backgroundServiceCacheDuration = null, TimeSpan? backgroundNetworkCacheDuration = null)
         {
             if (processApi == null) throw new ArgumentNullException("processApi");
             if (serviceProbe == null) throw new ArgumentNullException("serviceProbe");
@@ -400,6 +404,8 @@ namespace ZapretTray.Core
             _nowUtc = nowUtc ?? (() => DateTime.UtcNow);
             _serviceCacheDuration = serviceCacheDuration ?? TimeSpan.FromSeconds(15);
             _networkCacheDuration = networkCacheDuration ?? TimeSpan.FromSeconds(30);
+            _backgroundServiceCacheDuration = backgroundServiceCacheDuration ?? TimeSpan.FromSeconds(60);
+            _backgroundNetworkCacheDuration = backgroundNetworkCacheDuration ?? TimeSpan.FromSeconds(120);
         }
 
         public List<BypassProcessInfo> GetProcesses()
@@ -413,13 +419,19 @@ namespace ZapretTray.Core
 
         public BypassSnapshot GetBypassSnapshot(bool forceService)
         {
+            return GetBypassSnapshot(forceService, false);
+        }
+
+        public BypassSnapshot GetBypassSnapshot(bool forceService, bool background)
+        {
             List<BypassProcessInfo> processes = GetProcesses();
             string signature = string.Join(";", processes.Select(p => p.Name + ":" + p.Pid.ToString()).ToArray());
             DateTime now = _nowUtc();
+            TimeSpan serviceTtl = background ? _backgroundServiceCacheDuration : _serviceCacheDuration;
             bool needService = forceService
                 || _serviceCache == null
                 || !string.Equals(signature, _lastPidSignature, StringComparison.Ordinal)
-                || (now - _serviceCacheUtc) >= _serviceCacheDuration;
+                || (now - _serviceCacheUtc) >= serviceTtl;
             if (needService)
             {
                 try
@@ -486,8 +498,14 @@ namespace ZapretTray.Core
 
         public NetworkStatus GetNetworkStatus(bool force)
         {
+            return GetNetworkStatus(force, false);
+        }
+
+        public NetworkStatus GetNetworkStatus(bool force, bool background)
+        {
             DateTime now = _nowUtc();
-            if (force || _networkCache == null || (now - _networkCacheUtc) >= _networkCacheDuration)
+            TimeSpan networkTtl = background ? _backgroundNetworkCacheDuration : _networkCacheDuration;
+            if (force || _networkCache == null || (now - _networkCacheUtc) >= networkTtl)
             {
                 try
                 {

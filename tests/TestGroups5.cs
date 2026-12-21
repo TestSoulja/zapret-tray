@@ -88,20 +88,30 @@ namespace ZapretTray.Tests
         public int StatusCalls;
         public int EnableCalls;
         public int DisableCalls;
+        public bool LastEnableAutoConnect = true;
         public string Error;
         public Func<AutostartStatus> StatusOverride;
         public AutostartStatus GetStatus()
         {
+            return GetStatus(true);
+        }
+        public AutostartStatus GetStatus(bool autoConnectOnStart)
+        {
             StatusCalls++;
             if (StatusOverride != null) return StatusOverride();
             AutostartManager real = new AutostartManager(Tasks, delegate { return ExePath; });
-            return real.GetStatus();
+            return real.GetStatus(autoConnectOnStart);
         }
         public string Enable()
         {
+            return Enable(true);
+        }
+        public string Enable(bool autoConnectOnStart)
+        {
             EnableCalls++;
+            LastEnableAutoConnect = autoConnectOnStart;
             if (Error != null) return Error;
-            return new AutostartManager(Tasks, delegate { return ExePath; }).Enable();
+            return new AutostartManager(Tasks, delegate { return ExePath; }).Enable(autoConnectOnStart);
         }
         public string Disable()
         {
@@ -111,10 +121,14 @@ namespace ZapretTray.Tests
         }
         public void SetEnabled(bool enabled)
         {
+            SetEnabled(enabled, true);
+        }
+        public void SetEnabled(bool enabled, bool autoConnect)
+        {
             Tasks.Available = true;
             Tasks.Exists = enabled;
             Tasks.Execute = enabled ? ExePath : "";
-            Tasks.Arguments = enabled ? "--chain" : "";
+            Tasks.Arguments = enabled ? (autoConnect ? "--chain" : "") : "";
             Tasks.RunLevel = enabled ? "HighestAvailable" : "";
             Tasks.Trigger = enabled ? "LogonTrigger" : "";
         }
@@ -681,6 +695,29 @@ namespace ZapretTray.Tests
             err = mgr.Disable();
             Check("autostart disable verify failed", err == Strings.AutostartErrorVerifyDisable, err);
             fake.DeleteNoOp = false;
+            // 0.6.0: пассивный режим (автоподключение при старте выключено) — задача без --chain.
+            FakeScheduledTasks pf = new FakeScheduledTasks();
+            AutostartManager pm = new AutostartManager(pf, delegate { return exe; });
+            Check("autostart passive enable no chain", pm.Enable(false) == null && pf.LastArguments == "" && pf.LastHighest && pf.Exists && pf.Arguments == "");
+            st = pm.GetStatus(false);
+            Check("autostart passive enabled", st.State == AutostartState.Enabled && st.Message == Strings.AutostartStateEnabledPassive &&
+                st.TaskArguments == "" && pm.Enable(false) == null, st.State + "|" + st.Message);
+            st = pm.GetStatus(true);
+            Check("autostart passive missing chain detected", st.State == AutostartState.OtherPath &&
+                st.Message == Strings.AutostartStateMissingChainMessage, st.Message);
+            pf.Arguments = "--chain";
+            st = pm.GetStatus(false);
+            Check("autostart passive unexpected chain detected", st.State == AutostartState.OtherPath &&
+                st.Message == Strings.AutostartStateUnexpectedChainMessage, st.Message);
+            pf.Arguments = "--foo bar";
+            st = pm.GetStatus(false);
+            Check("autostart passive other args detected", st.State == AutostartState.OtherPath &&
+                st.Message == string.Format(Strings.AutostartStateOtherArgsFormat, "--foo bar"), st.Message);
+            st = pm.GetStatus(true);
+            Check("autostart active other args detected", st.State == AutostartState.OtherPath &&
+                st.Message == string.Format(Strings.AutostartStateOtherArgsFormat, "--foo bar"), st.Message);
+            pf.Arguments = "";
+            Check("autostart passive enabled after args cleared", pm.GetStatus(false).State == AutostartState.Enabled);
             AutostartManager mgrMissing = new AutostartManager(new FakeScheduledTasks(), delegate { return Path.Combine(tmp, "missing.exe"); });
             Eq("autostart exe missing", Strings.AutostartErrorExeMissing, mgrMissing.Enable());
         }
@@ -2675,6 +2712,49 @@ namespace ZapretTray.Tests
             Check("s3 configured chain rejected", !c0.TryRunChain() && !c0.TryCheckFlowseal() && !c0.TryCheckTrayUpdate());
 
             // ---------- автозапуск
+            // 0.6.0: чистая установка — после выбора папки задача создаётся сама и включается автоподключение.
+            Harness hclean = new Harness(tmp, "s3-clean-install");
+            FakeAutostartManager amc = new FakeAutostartManager();
+            amc.ExePath = Path.Combine(hclean.Root, "app", "ZapretTray.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(amc.ExePath));
+            File.WriteAllText(amc.ExePath, "exe");
+            hclean.Autostart = amc;
+            AppController cclean = hclean.MakeController();
+            Check("s3 clean install defaults no task yet", amc.EnableCalls == 0 && !amc.Tasks.Exists && cclean.State.AutostartWithWindows &&
+                cclean.State.AutoConnectOnStart && cclean.State.CanToggleAutostart, amc.EnableCalls + "|" + amc.Tasks.Exists);
+            Check("s3 clean install folder set", cclean.SetZapretDirectory(hclean.ZapretDir) == null);
+            Check("s3 clean install auto task", amc.EnableCalls == 1 && amc.Tasks.Exists && amc.Tasks.Execute == amc.ExePath &&
+                amc.Tasks.Arguments == "--chain" && amc.Tasks.RunLevel == "HighestAvailable" && cclean.State.AutostartEnabled &&
+                cclean.State.AutostartStatusText == Strings.AutostartStateEnabled &&
+                cclean.State.LaunchNotice.Contains(Strings.LaunchTaskCreatedSuffix) && cclean.State.LaunchNotice.Contains(Strings.LaunchDefaultsNotice),
+                amc.EnableCalls + "|" + cclean.State.LaunchNotice);
+            bool cleanCorrupt = true; AppSettings cleanSaved = hclean.Settings.Load(out cleanCorrupt);
+            Check("s3 clean install settings saved", !cleanCorrupt && cleanSaved != null && cleanSaved.AutostartWithWindows &&
+                cleanSaved.AutoConnectOnStart && !cleanSaved.HadMissingLaunchSettings);
+
+            // 0.6.0: старый settings.json без полей запуска — миграция, лог, уведомление в окне и создание задачи.
+            Harness hm = new Harness(tmp, "s3-launch-migration");
+            Directory.CreateDirectory(Path.GetDirectoryName(hm.Settings.FilePath));
+            File.WriteAllText(hm.Settings.FilePath,
+                "{\"schema\":1,\"zapretDir\":\"" + hm.ZapretDir.Replace("\\", "\\\\") + "\",\"selectedConfig\":\"general.bat\"}",
+                new UTF8Encoding(false));
+            FakeAutostartManager amm = new FakeAutostartManager();
+            amm.ExePath = Path.Combine(hm.Root, "app", "ZapretTray.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(amm.ExePath));
+            File.WriteAllText(amm.ExePath, "exe");
+            hm.Autostart = amm;
+            AppController cm = hm.MakeController();
+            bool migCorrupt = true; AppSettings migSaved = hm.Settings.Load(out migCorrupt);
+            string migJson = File.ReadAllText(hm.Settings.FilePath, Encoding.UTF8);
+            string migLog = AppLogText(hm.LogDir);
+            Check("s3 migration settings saved", !migCorrupt && migSaved != null && migSaved.AutostartWithWindows &&
+                migSaved.AutoConnectOnStart && !migSaved.HadMissingLaunchSettings &&
+                migJson.Contains("\"autostartWithWindows\":true") && migJson.Contains("\"autoConnectOnStart\":true"), migJson);
+            Check("s3 migration log notice task", migLog.Contains(Strings.LaunchMigrationLog) && amm.EnableCalls == 1 &&
+                amm.Tasks.Exists && amm.Tasks.Arguments == "--chain" && cm.State.AutostartEnabled &&
+                cm.State.LaunchNotice.Contains(Strings.LaunchMigrationNotice) &&
+                cm.State.LaunchNotice.Contains(Strings.LaunchTaskCreatedSuffix), migLog + "|" + cm.State.LaunchNotice);
+
             Harness ha = new Harness(tmp, "s3-autostart");
             ha.SaveSettings("general (ALT 2).bat");
             FakeAutostartManager am = new FakeAutostartManager();
@@ -2684,30 +2764,40 @@ namespace ZapretTray.Tests
             am.ExePath = exePath;
             ha.Autostart = am;
             AppController ca = ha.MakeController();
-            Check("s3 autostart initial state", ca.State.CanToggleAutostart && !ca.State.AutostartEnabled &&
-                ca.State.AutostartStatusText == Strings.AutostartStateDisabled && ca.GetAutostartStatus() != null && am.StatusCalls == 1,
-                ca.State.AutostartStatusText);
+            // 0.6.0: автозапуск включён по умолчанию — задача создаётся сама при инициализации.
+            Check("s3 autostart initial auto-created", ca.State.CanToggleAutostart && ca.State.AutostartEnabled &&
+                ca.State.AutostartStatusText == Strings.AutostartStateEnabled && ca.GetAutostartStatus() != null &&
+                am.StatusCalls >= 2 && am.EnableCalls == 1 && am.Tasks.Exists && am.Tasks.Execute == exePath &&
+                am.Tasks.Arguments == "--chain" && am.Tasks.RunLevel == "HighestAvailable" && am.Tasks.Trigger == "LogonTrigger",
+                am.StatusCalls + "|" + am.EnableCalls + "|" + ca.State.AutostartStatusText);
+            Check("s3 autostart auto-created log", AppLogText(ha.LogDir).Contains("создан автоматически"), AppLogText(ha.LogDir));
+            Check("s3 autostart disable op", ha.RunOp(delegate { return ca.TrySetAutostart(false); }));
+            Check("s3 autostart disable outcome", ha.LastOutcome != null && ha.LastOutcome.Kind == OperationKind.Autostart && ha.LastOutcome.IsSuccess &&
+                ha.LastOutcome.Title == Strings.AutostartDisabledTitle && ha.LastOutcome.Message == Strings.AutostartDisabledMessage);
+            Check("s3 autostart disabled state", !ca.State.AutostartEnabled && ca.State.AutostartStatusText == Strings.AutostartStateDisabled &&
+                am.DisableCalls == 1 && !am.Tasks.Exists);
+            bool disableSaveCorrupt = true; AppSettings disableSaved = ha.Settings.Load(out disableSaveCorrupt);
+            Check("s3 autostart disable saved", !disableSaveCorrupt && disableSaved != null && !disableSaved.AutostartWithWindows && disableSaved.AutoConnectOnStart);
             Check("s3 autostart enable op", ha.RunOp(delegate { return ca.TrySetAutostart(true); }));
             Check("s3 autostart enable outcome", ha.LastOutcome != null && ha.LastOutcome.Kind == OperationKind.Autostart && ha.LastOutcome.IsSuccess &&
                 ha.LastOutcome.Title == Strings.AutostartEnabledTitle && ha.LastOutcome.Message == Strings.AutostartEnabledMessage,
                 ha.LastOutcome == null ? "null" : ha.LastOutcome.Title + "|" + ha.LastOutcome.Message);
             Check("s3 autostart enabled state", ca.State.AutostartEnabled && !ca.State.AutostartOtherPath && !ca.State.AutostartUnknown &&
                 ca.State.AutostartStatusText == Strings.AutostartStateEnabled && ca.State.CanToggleAutostart && !ca.State.IsBusy, ca.State.AutostartStatusText);
-            Check("s3 autostart task created", am.EnableCalls == 1 && am.Tasks.Exists && am.Tasks.Execute == exePath && am.Tasks.Arguments == "--chain" &&
+            Check("s3 autostart task created", am.EnableCalls == 2 && am.Tasks.Exists && am.Tasks.Execute == exePath && am.Tasks.Arguments == "--chain" &&
                 am.Tasks.RunLevel == "HighestAvailable" && am.Tasks.Trigger == "LogonTrigger");
             Check("s3 autostart log enabled", AppLogText(ha.LogDir).Contains(string.Format(Strings.AutostartLogFormat, "включён; state=Enabled")), AppLogText(ha.LogDir));
-            Check("s3 autostart disable op", ha.RunOp(delegate { return ca.TrySetAutostart(false); }));
-            Check("s3 autostart disable outcome", ha.LastOutcome != null && ha.LastOutcome.Kind == OperationKind.Autostart && ha.LastOutcome.IsSuccess &&
-                ha.LastOutcome.Title == Strings.AutostartDisabledTitle && ha.LastOutcome.Message == Strings.AutostartDisabledMessage);
-            Check("s3 autostart disabled state", !ca.State.AutostartEnabled && ca.State.AutostartStatusText == Strings.AutostartStateDisabled &&
-                am.DisableCalls == 1 && !am.Tasks.Exists);
+            Check("s3 autostart disable again", ha.RunOp(delegate { return ca.TrySetAutostart(false); }) && !ca.State.AutostartEnabled);
             am.Error = "Access is denied.";
             ha.RunOp(delegate { return ca.TrySetAutostart(true); });
             Check("s3 autostart error outcome", ha.LastOutcome != null && ha.LastOutcome.Kind == OperationKind.Autostart && ha.LastOutcome.IsError &&
                 !ha.LastOutcome.IsSuccess && ha.LastOutcome.Title == Strings.AutostartFailedTitle && ha.LastOutcome.Message == "Access is denied.",
                 ha.LastOutcome == null ? "null" : ha.LastOutcome.Title + "|" + ha.LastOutcome.Message);
-            Check("s3 autostart error state", !ca.State.AutostartEnabled && ca.State.AutostartStatusText == Strings.AutostartStateDisabled);
+            Check("s3 autostart error state", !ca.State.AutostartEnabled && ca.State.AutostartStatusText == Strings.AutostartStateDisabled &&
+                ca.State.AutostartErrorText == "Access is denied.", ca.State.AutostartStatusText + "|" + ca.State.AutostartErrorText);
             Check("s3 autostart error log", AppLogText(ha.LogDir).Contains("ошибка: Access is denied."), AppLogText(ha.LogDir));
+            bool errSaveCorrupt = true; AppSettings errSaved = ha.Settings.Load(out errSaveCorrupt);
+            Check("s3 autostart error saved actual", !errSaveCorrupt && errSaved != null && !errSaved.AutostartWithWindows);
             am.Error = null;
             // exe переехал: задача указывает на другой путь.
             string otherExe = Path.Combine(ha.Root, "old", "ZapretTray.exe");
@@ -2738,6 +2828,49 @@ namespace ZapretTray.Tests
                 ca.State.AutostartUnknown && ca.State.AutostartStatusText.Contains("нет планировщика") == false &&
                 ca.State.AutostartStatusText.Contains("планировщик недоступен"), ca.State.AutostartStatusText);
             am.StatusOverride = null;
+            ca.RefreshNow();
+
+            // 0.6.0: переключение автоподключения при старте — задача пересоздаётся без --chain и обратно.
+            int acEnableBefore = am.EnableCalls;
+            Check("s3 autoconnect off op", ha.RunOp(delegate { return ca.TrySetAutoConnectOnStart(false); }));
+            Check("s3 autoconnect off outcome", ha.LastOutcome != null && ha.LastOutcome.Kind == OperationKind.Autostart &&
+                ha.LastOutcome.IsSuccess && ha.LastOutcome.Title == Strings.AutostartSyncTitle &&
+                ha.LastOutcome.Message == Strings.AutostartSyncPassiveMessage,
+                ha.LastOutcome == null ? "null" : ha.LastOutcome.Title + "|" + ha.LastOutcome.Message);
+            Check("s3 autoconnect off task passive", !ca.State.AutoConnectOnStart && ca.State.AutostartEnabled &&
+                ca.State.AutostartWithWindows && am.EnableCalls == acEnableBefore + 1 && am.LastEnableAutoConnect == false &&
+                am.Tasks.Exists && am.Tasks.Arguments == "" && ca.State.AutostartStatusText == Strings.AutostartStateEnabledPassive,
+                ca.State.AutostartStatusText + "|" + am.Tasks.Arguments);
+            bool acOffCorrupt = true; AppSettings acOffSaved = ha.Settings.Load(out acOffCorrupt);
+            Check("s3 autoconnect off saved", !acOffCorrupt && acOffSaved != null && !acOffSaved.AutoConnectOnStart &&
+                acOffSaved.AutostartWithWindows);
+            Check("s3 autoconnect off log", AppLogText(ha.LogDir).Contains(string.Format(Strings.AutoConnectLogFormat, "выключено")),
+                AppLogText(ha.LogDir));
+            Check("s3 autoconnect on op", ha.RunOp(delegate { return ca.TrySetAutoConnectOnStart(true); }));
+            Check("s3 autoconnect on outcome", ha.LastOutcome != null && ha.LastOutcome.IsSuccess &&
+                ha.LastOutcome.Title == Strings.AutostartSyncTitle && ha.LastOutcome.Message == Strings.AutostartSyncChainMessage,
+                ha.LastOutcome == null ? "null" : ha.LastOutcome.Title + "|" + ha.LastOutcome.Message);
+            Check("s3 autoconnect on task chain", ca.State.AutoConnectOnStart && ca.State.AutostartEnabled &&
+                am.EnableCalls == acEnableBefore + 2 && am.LastEnableAutoConnect && am.Tasks.Arguments == "--chain" &&
+                ca.State.AutostartStatusText == Strings.AutostartStateEnabled, ca.State.AutostartStatusText);
+            // Автозапуск выключен -> переключение автоподключения не трогает планировщик.
+            Check("s3 autoconnect setup disabled", ha.RunOp(delegate { return ca.TrySetAutostart(false); }) && !ca.State.AutostartEnabled);
+            int acEnableDisabled = am.EnableCalls;
+            Check("s3 autoconnect off while task disabled", ca.TrySetAutoConnectOnStart(false) && !ca.State.IsBusy &&
+                am.EnableCalls == acEnableDisabled && !ca.State.AutoConnectOnStart && !ca.State.AutostartEnabled);
+            Check("s3 autoconnect enable task passive", ha.RunOp(delegate { return ca.TrySetAutostart(true); }) &&
+                ca.State.AutostartEnabled && !ca.State.AutoConnectOnStart && am.Tasks.Arguments == "" &&
+                ha.LastOutcome != null && ha.LastOutcome.IsSuccess && ha.LastOutcome.Title == Strings.AutostartEnabledTitle &&
+                ha.LastOutcome.Message == Strings.AutostartEnabledPassiveMessage,
+                ha.LastOutcome == null ? "null" : ha.LastOutcome.Message);
+            // Ошибка schtasks при переключении автоподключения: настройка сохранена, ошибка видна, задача остаётся пассивной.
+            am.Error = "Access is denied.";
+            Check("s3 autoconnect sync error op", ha.RunOp(delegate { return ca.TrySetAutoConnectOnStart(true); }));
+            Check("s3 autoconnect sync error state", ca.State.AutoConnectOnStart && !ca.State.AutostartEnabled &&
+                ca.State.AutostartErrorText == "Access is denied." && ha.LastOutcome != null && ha.LastOutcome.IsError &&
+                ha.LastOutcome.Title == Strings.AutostartFailedTitle && ha.LastOutcome.Message == "Access is denied.",
+                ca.State.AutostartErrorText + "|" + ca.State.AutostartStatusText);
+            am.Error = null;
 
             // ---------- Flowseal update
             Harness hf = new Harness(tmp, "s3-flowseal");
@@ -2916,10 +3049,10 @@ namespace ZapretTray.Tests
 
             Check("s3 tray uptodate op", ht.RunOp(delegate { return ct.TryCheckTrayUpdate(); }));
             Check("s3 tray uptodate outcome", ht.LastOutcome != null && ht.LastOutcome.Kind == OperationKind.SelfUpdate && ht.LastOutcome.IsSuccess &&
-                ht.LastOutcome.Title == Strings.UpdateTrayNoChangeTitle && ht.LastOutcome.Message == "Zapret Tray: 0.5.1 — актуально" &&
+                ht.LastOutcome.Title == Strings.UpdateTrayNoChangeTitle && ht.LastOutcome.Message == "Zapret Tray: " + AppInfo.Version + " — актуально" &&
                 !ht.LastOutcome.IsHandoff, ht.LastOutcome.Title + "|" + ht.LastOutcome.Message);
             Check("s3 tray uptodate state", ct.State.Updates.ZapretTray.State == UpdateState.UpToDate &&
-                ct.State.Updates.ZapretTray.Message == "Zapret Tray: 0.5.1 — актуально" && !ct.State.Updates.ZapretTray.InstallInNextStep &&
+                ct.State.Updates.ZapretTray.Message == "Zapret Tray: " + AppInfo.Version + " — актуально" && !ct.State.Updates.ZapretTray.InstallInNextStep &&
                 su.CheckCalls == 1 && su.InstallCalls == 0 && !ct.State.IsBusy, ct.State.Updates.ZapretTray.Message);
 
             su.CheckHandler = delegate { return FakeSelfUpdateService.Available("0.4.0"); };
@@ -3345,17 +3478,22 @@ namespace ZapretTray.Tests
                     EqInt("ui3 tab tray", 12, form.CheckTrayUpdateButton.TabIndex);
                     EqInt("ui3 tab chain", 13, form.RunChainButton.TabIndex);
                     EqInt("ui3 tab autostart", 14, form.AutostartCheck.TabIndex);
-                    EqInt("ui3 tab cancel chain", 15, form.CancelChainButton.TabIndex);
-                    EqInt("ui3 tab repair autostart", 16, form.RepairAutostartButton.TabIndex);
+                    EqInt("ui3 tab autoconnect", 15, form.AutoConnectCheck.TabIndex);
+                    EqInt("ui3 tab cancel chain", 16, form.CancelChainButton.TabIndex);
+                    EqInt("ui3 tab repair autostart", 17, form.RepairAutostartButton.TabIndex);
                     Check("ui3 flowseal alias", ReferenceEquals(form.CheckFlowsealButton, form.CheckUpdatesButton));
                     Check("ui3 autostart alias", ReferenceEquals(form.AutostartCheckBox, form.AutostartCheck));
+                    Check("ui3 autoconnect alias", ReferenceEquals(form.AutoConnectCheckBox, form.AutoConnectCheck));
                     Eq("ui3 flowseal button text", Strings.ButtonCheckFlowseal, form.CheckFlowsealButton.Text);
                     Eq("ui3 tray button text", Strings.ButtonCheckTrayUpdate, form.CheckTrayUpdateButton.Text);
                     Eq("ui3 chain button text", Strings.ButtonRunChain, form.RunChainButton.Text);
                     Eq("ui3 cancel chain text", Strings.ButtonCancelChain, form.CancelChainButton.Text);
                     Eq("ui3 autostart text", Strings.AutostartCheckBox, form.AutostartCheck.Text);
+                    Eq("ui3 autoconnect text", Strings.AutoConnectCheckBox, form.AutoConnectCheck.Text);
+                    Check("ui3 autoconnect wrap", form.AutoConnectCheck.WrapText);
                     Eq("ui3 repair text", Strings.AutostartRepairButton, form.RepairAutostartButton.Text);
                     Eq("ui3 autostart checkbox back", Theme.CardBackground.ToArgb(), form.AutostartCheck.BackColor.ToArgb());
+                    Eq("ui3 autoconnect checkbox back", Theme.CardBackground.ToArgb(), form.AutoConnectCheck.BackColor.ToArgb());
                     Check("ui3 initial hidden widgets", !form.ChainProgressVisible && !form.CancelChainButton.Visible && !form.RepairAutostartButton.Visible &&
                         form.ChainProgressText == "", form.ChainProgressText);
 
@@ -3365,6 +3503,7 @@ namespace ZapretTray.Tests
                     StatusEvaluator.Evaluate(st);
                     form.Bind(st);
                     Check("ui3 autostart disabled", !form.AutostartCheck.Checked && form.AutostartCheck.Enabled && form.AutostartCheck.Hint == "" &&
+                        form.AutoConnectCheck.Checked && form.AutoConnectCheck.Enabled && form.AutoConnectCheck.Hint == "" &&
                         form.AutostartStatusText == Strings.AutostartStateDisabled && !form.RepairAutostartButton.Visible &&
                         form.RepairAutostartButton.Enabled, form.AutostartStatusText + "|" + form.AutostartCheck.Hint);
                     Check("ui3 enabled buttons", form.CheckFlowsealButton.Enabled && form.CheckTrayUpdateButton.Enabled && form.RunChainButton.Enabled &&
@@ -3374,6 +3513,7 @@ namespace ZapretTray.Tests
                         form.UpdatesTrayText == FakeUpdateCheckService.UpToDate().ZapretTray.Message && form.UpdatesHintText == "",
                         form.UpdatesFlowsealText + "|" + form.UpdatesTrayText + "|" + form.UpdatesHintText);
                     Check("ui3 accessible disabled autostart", AllButtonsHaveAccessibleName(form) && !string.IsNullOrEmpty(form.AutostartCheck.AccessibleName) &&
+                        !string.IsNullOrEmpty(form.AutoConnectCheck.AccessibleName) &&
                         !string.IsNullOrEmpty(form.CheckFlowsealButton.AccessibleName) && !string.IsNullOrEmpty(form.CheckTrayUpdateButton.AccessibleName) &&
                         !string.IsNullOrEmpty(form.RunChainButton.AccessibleName) && !string.IsNullOrEmpty(form.CancelChainButton.AccessibleName) &&
                         !string.IsNullOrEmpty(form.RepairAutostartButton.AccessibleName));
@@ -3417,8 +3557,28 @@ namespace ZapretTray.Tests
                     StatusEvaluator.Evaluate(busyAuto);
                     form.Bind(busyAuto);
                     Check("ui3 autostart busy", !form.AutostartCheck.Enabled && form.AutostartCheck.Hint == Strings.ReasonAutostartBusy &&
+                        !form.AutoConnectCheck.Enabled && form.AutoConnectCheck.Hint == Strings.ReasonAutostartBusy &&
                         form.AutostartCheck.AccessibleDescription == Strings.ReasonAutostartBusy && !form.RepairAutostartButton.Enabled &&
                         form.RepairAutostartButton.Hint == Strings.ReasonAutostartBusy, form.AutostartCheck.Hint);
+
+                    // --- 0.6.0: автоподключение при старте, уведомление о миграции и ошибка schtasks.
+                    AppState launch = UiState3();
+                    launch.AutoConnectOnStart = false;
+                    launch.LaunchNotice = Strings.LaunchMigrationNotice + " " + Strings.LaunchTaskCreatedSuffix;
+                    launch.Updates = FakeUpdateCheckService.UpToDate();
+                    StatusEvaluator.Evaluate(launch);
+                    form.Bind(launch);
+                    Check("ui3 autoconnect off and notice", !form.AutoConnectCheck.Checked && form.AutoConnectCheck.Enabled &&
+                        form.LaunchNoticeText == Strings.LaunchMigrationNotice + " " + Strings.LaunchTaskCreatedSuffix,
+                        form.LaunchNoticeText);
+                    AppState launchErr = UiState3();
+                    launchErr.AutostartErrorText = "Access is denied.";
+                    launchErr.AutostartStatusText = Strings.AutostartStateDisabled;
+                    launchErr.Updates = FakeUpdateCheckService.UpToDate();
+                    StatusEvaluator.Evaluate(launchErr);
+                    form.Bind(launchErr);
+                    Check("ui3 autostart error text shown", !form.AutostartCheck.Checked && form.AutostartStatusText == "Access is denied." &&
+                        form.AutostartStatusText.Contains("Access is denied."), form.AutostartStatusText);
 
                     // --- Updates available: hint and tooltip on the Flowseal button.
                     AppState upd = UiState3();
@@ -3471,6 +3631,7 @@ namespace ZapretTray.Tests
                         !form.CheckTrayUpdateButton.Enabled && form.CheckTrayUpdateButton.Hint == Strings.ReasonCheckTrayBusy &&
                         !form.RunChainButton.Enabled && form.RunChainButton.Hint == Strings.ChainDisabledReasonBusy &&
                         !form.AutostartCheck.Enabled && form.AutostartCheck.Hint == Strings.ReasonAutostartBusy &&
+                        !form.AutoConnectCheck.Enabled && form.AutoConnectCheck.Hint == Strings.ReasonAutostartBusy &&
                         !form.RepairAutostartButton.Enabled && form.RepairAutostartButton.Hint == Strings.ReasonAutostartBusy &&
                         !form.StartButton.Enabled && !form.StopButton.Enabled && !form.AutoSelectButton.Enabled && !form.ProbeButton.Enabled,
                         form.CheckFlowsealButton.Hint + "|" + form.CheckTrayUpdateButton.Hint + "|" + form.RunChainButton.Hint);
@@ -3502,9 +3663,10 @@ namespace ZapretTray.Tests
                 StatusForm events = new StatusForm(appIcon, 1.0f, 1.0f);
                 try
                 {
-                    int flow = 0, legacyUpdates = 0, tray = 0, chain = 0, cancel = 0, repair = 0, toggles = 0;
-                    bool lastToggle = true;
+                    int flow = 0, legacyUpdates = 0, tray = 0, chain = 0, cancel = 0, repair = 0, toggles = 0, autoToggles = 0;
+                    bool lastToggle = true, lastAutoToggle = true;
                     List<bool> toggleValues = new List<bool>();
+                    List<bool> autoToggleValues = new List<bool>();
                     events.CheckFlowsealRequested += delegate { flow++; };
                     events.CheckUpdatesRequested += delegate { legacyUpdates++; };
                     events.CheckTrayUpdateRequested += delegate { tray++; };
@@ -3512,6 +3674,7 @@ namespace ZapretTray.Tests
                     events.CancelChainRequested += delegate { cancel++; };
                     events.RepairAutostartRequested += delegate { repair++; };
                     events.AutostartToggleRequested = delegate (bool value) { toggles++; lastToggle = value; toggleValues.Add(value); };
+                    events.AutoConnectToggleRequested = delegate (bool value) { autoToggles++; lastAutoToggle = value; autoToggleValues.Add(value); };
                     AppState st = UiState3();
                     st.AutostartOtherPath = true;
                     st.AutostartStatusText = string.Format(Strings.AutostartStateOtherPathFormat, "D:\\Old\\ZapretTray.exe");
@@ -3544,6 +3707,10 @@ namespace ZapretTray.Tests
                     events.AutostartCheck.Checked = false;
                     Check("ui3 autostart toggle events", toggles == 2 && toggleValues.Count == 2 && toggleValues[0] && !toggleValues[1] &&
                         !lastToggle && !events.AutostartCheck.Checked, toggles + "|" + lastToggle);
+                    events.AutoConnectCheck.Checked = false;
+                    events.AutoConnectCheck.Checked = true;
+                    Check("ui3 autoconnect toggle events", autoToggles == 2 && autoToggleValues.Count == 2 && !autoToggleValues[0] && autoToggleValues[1] &&
+                        lastAutoToggle && events.AutoConnectCheck.Checked, autoToggles + "|" + lastAutoToggle);
                 }
                 finally
                 {
@@ -3687,10 +3854,10 @@ namespace ZapretTray.Tests
             AppController c = h.MakeController();
             Check("idle after init no update calls", fs.CheckCalls == 0 && fs.InstallCalls == 0 && su.CheckCalls == 0 && su.InstallCalls == 0 &&
                 h.Updates.Calls == 0 && h.Engine.Calls.Count == 0 && h.Probe.Calls == 0 && !c.State.IsBusy && c.State.CanRunChain &&
-                c.State.CanCheckFlowseal && c.State.CanCheckTrayUpdate && !c.State.AutostartEnabled,
+                c.State.CanCheckFlowseal && c.State.CanCheckTrayUpdate && c.State.AutostartEnabled && c.State.AutoConnectOnStart,
                 "fs=" + fs.CheckCalls + " su=" + su.CheckCalls + " upd=" + h.Updates.Calls + " probe=" + h.Probe.Calls);
-            Check("idle startup autostart read only", am.StatusCalls >= 1 && am.EnableCalls == 0 && am.DisableCalls == 0 && !am.Tasks.Exists,
-                am.StatusCalls + "|" + am.EnableCalls + "|" + am.DisableCalls);
+            Check("idle startup autostart auto-created", am.StatusCalls >= 2 && am.EnableCalls == 1 && am.DisableCalls == 0 &&
+                am.Tasks.Exists && am.Tasks.Arguments == "--chain", am.StatusCalls + "|" + am.EnableCalls + "|" + am.DisableCalls);
 
             // Штатный старт трея: таймер через 2 с вызывает только TryAutoProbeOnStartup (без обновлений/GitHub).
             Check("idle startup probe runs", c.TryAutoProbeOnStartup() && h.WaitIdle());
@@ -3721,12 +3888,26 @@ namespace ZapretTray.Tests
                 c.State.CanRunChain && c.State.CanCheckFlowseal && c.State.CanCheckTrayUpdate,
                 "fs=" + fs.CheckCalls + " su=" + su.CheckCalls + " upd=" + h.Updates.Calls + " eng=" + h.Engine.Calls.Count +
                 " updates=" + (c.State.Updates == null ? "null" : "set"));
-            Check("idle 10 min autostart untouched", am.EnableCalls == 0 && am.DisableCalls == 0 && !am.Tasks.Exists && am.StatusCalls > 1,
+            Check("idle 10 min autostart untouched", am.EnableCalls == 1 && am.DisableCalls == 0 && am.Tasks.Exists && am.StatusCalls > 1,
                 am.StatusCalls + "|" + am.EnableCalls + "|" + am.DisableCalls);
             Check("idle 10 min no child processes or temporary files", h.Engine.Calls.Count == 0 && !new ChainStateStore(h.LocalAppData).Exists() &&
                 !Directory.Exists(Path.Combine(h.LocalAppData, "ZapretTray", "updates")) && !Directory.Exists(Path.Combine(h.LocalAppData, "ZapretTray", "update")));
             string appLog = AppLogText(h.LogDir);
-            Check("idle 10 min log has no updates/chain entries", !appLog.Contains("Обновления:") && !appLog.Contains("Цепочка:") && !appLog.Contains("Автозапуск:"), appLog);
+            int autoLogFirst = appLog.IndexOf("Автозапуск:", StringComparison.Ordinal);
+            Check("idle 10 min log has no updates/chain entries", !appLog.Contains("Обновления:") && !appLog.Contains("Цепочка:") &&
+                autoLogFirst >= 0 && autoLogFirst == appLog.LastIndexOf("Автозапуск:", StringComparison.Ordinal) &&
+                appLog.Contains("создан автоматически"), appLog);
+
+            // 0.6.0: фоновые тики скрытого окна — без WMI/hosts/обновлений/состояния, если ничего не изменилось.
+            int bgChanged = h.StateChangedCount;
+            int bgNet = h.Network.Calls;
+            int bgHosts = h.Hosts.ReadCalls;
+            int bgSvc = h.Services.Calls;
+            for (int i = 0; i < 600; i++) c.RefreshLight(true);
+            Check("idle background ticks quiet", h.StateChangedCount == bgChanged && h.Network.Calls == bgNet && h.Hosts.ReadCalls == bgHosts &&
+                h.Services.Calls == bgSvc && h.Probe.Calls == 2 && fs.CheckCalls == 0 && su.CheckCalls == 0 && h.Updates.Calls == 0 &&
+                h.Engine.Calls.Count == 0, "changed=" + (h.StateChangedCount - bgChanged) + " net=" + (h.Network.Calls - bgNet) +
+                " hosts=" + (h.Hosts.ReadCalls - bgHosts) + " svc=" + (h.Services.Calls - bgSvc));
 
             // Источник: таймеры TrayIcon не вызывают проверки обновлений/цепочку сами по себе.
             string traySource = File.ReadAllText(Path.Combine(Path.Combine(Path.Combine(_root, "src"), "ZapretTray"), "UI", "TrayIcon.cs"), Encoding.UTF8);
@@ -3741,6 +3922,83 @@ namespace ZapretTray.Tests
             string chainTick = timerBlocks.Length > 5 ? timerBlocks[5].Substring(0, Math.Min(500, timerBlocks[5].Length)) : "";
             Check("idle chain timer gated by startup args", chainTick.Contains("_startup.ResumeChain") && chainTick.Contains("_startup.Chain") &&
                 chainTick.Contains("TryRunChain"), chainTick);
+
+            // 0.6.0: фоновая политика опросов — 2 с в foreground (окно/операция/меню), 10 с в фоне.
+            Check("background polling constants", BackgroundPolling.ForegroundIntervalMs == 2000 && BackgroundPolling.BackgroundIntervalMs == 10000);
+            AppState idleState = new AppState();
+            Check("background polling hidden idle uses 10s", !BackgroundPolling.IsForeground(false, idleState, false) &&
+                BackgroundPolling.PollIntervalMs(false, idleState, false) == 10000 && !BackgroundPolling.IsOperationActive(idleState));
+            Check("background polling visible uses 2s", BackgroundPolling.IsForeground(true, idleState, false) &&
+                BackgroundPolling.PollIntervalMs(true, idleState, false) == 2000);
+            AppState busyState = new AppState(); busyState.IsBusy = true;
+            Check("background polling busy uses 2s", BackgroundPolling.IsForeground(false, busyState, false) &&
+                BackgroundPolling.PollIntervalMs(false, busyState, false) == 2000);
+            AppState chainState = new AppState(); chainState.ChainRunning = true;
+            Check("background polling chain uses 2s", BackgroundPolling.IsOperationActive(chainState) &&
+                BackgroundPolling.PollIntervalMs(false, chainState, false) == 2000);
+            AppState autoState = new AppState(); autoState.AutoSelectRunning = true;
+            Check("background polling autoselect uses 2s", BackgroundPolling.IsOperationActive(autoState) &&
+                BackgroundPolling.PollIntervalMs(false, autoState, false) == 2000);
+            AppState kindState = new AppState(); kindState.BusyKind = OperationKind.Autostart;
+            Check("background polling busy kind uses 2s", BackgroundPolling.IsOperationActive(kindState));
+            Check("background polling menu open uses 2s", BackgroundPolling.IsForeground(false, idleState, true) &&
+                BackgroundPolling.PollIntervalMs(false, idleState, true) == 2000);
+
+            // Источник TrayIcon: адаптивный интервал, Bind только для видимого окна, свежие данные при показе/меню, гейты автоподключения.
+            Check("tray background polling constants used", traySource.Contains("BackgroundPolling.ForegroundIntervalMs") &&
+                traySource.Contains("BackgroundPolling.BackgroundIntervalMs") && traySource.Contains("private bool IsForegroundPolling()") &&
+                traySource.Contains("BackgroundPolling.IsForeground(_statusForm.Visible, _controller.State, _menu.Visible)") &&
+                traySource.Contains("RefreshLight(!IsForegroundPolling())") &&
+                traySource.Contains("_statusForm.VisibleChanged += delegate { UpdatePollInterval(); }") &&
+                traySource.Contains("_menu.Closed += delegate { UpdatePollInterval(); }"));
+            int applyIdx = traySource.IndexOf("private void ApplyState(AppState state)", StringComparison.Ordinal);
+            string applyBlock = applyIdx >= 0 ? traySource.Substring(applyIdx, Math.Min(1400, traySource.Length - applyIdx)) : "";
+            Check("tray apply state binds only visible", applyBlock.Contains("if (_statusForm.Visible) _statusForm.Bind(state);") &&
+                applyBlock.Contains("if (!string.Equals(_lastTooltip, tooltip, StringComparison.Ordinal))") &&
+                applyBlock.Contains("UpdatePollInterval();"), applyBlock);
+            int showIdx2 = traySource.IndexOf("private void ShowStatus()", StringComparison.Ordinal);
+            string showBlock = showIdx2 >= 0 ? traySource.Substring(showIdx2, Math.Min(700, traySource.Length - showIdx2)) : "";
+            Check("tray show status binds and refreshes", showBlock.Contains("_statusForm.Bind(_controller.State);") &&
+                showBlock.Contains("_controller.RefreshNow();") && showBlock.Contains("UpdatePollInterval();"), showBlock);
+            int openIdx2 = traySource.IndexOf("_menu.Opening += delegate", StringComparison.Ordinal);
+            string openBlock2 = openIdx2 >= 0 ? traySource.Substring(openIdx2, Math.Min(260, traySource.Length - openIdx2)) : "";
+            Check("tray menu opening uses 2s interval", openBlock2.Contains("_pollTimer.Interval = PollIntervalMs;") &&
+                openBlock2.Contains("_controller.RefreshBeforeMenu();"), openBlock2);
+            Check("tray startup probe gated by autoconnect",
+                traySource.Contains("if (!_startup.Chain && !_startup.ResumeChain && _controller.State.AutoConnectOnStart) _startupProbeTimer.Start();"));
+            Check("tray chain timer gated by autoconnect",
+                traySource.Contains("if (!resume && !_controller.State.AutoConnectOnStart) return;") &&
+                traySource.Contains("if (_startup.ResumeChain || (_startup.Chain && _controller.State.AutoConnectOnStart)) _chainTimer.Start();"));
+            Check("tray autoconnect toggle wired", traySource.Contains("_statusForm.AutoConnectToggleRequested += delegate (bool enabled) { ToggleAutoConnect(enabled); };") &&
+                traySource.Contains("private void ToggleAutoConnect(bool enabled)") &&
+                traySource.Contains("_controller.TrySetAutoConnectOnStart(enabled)"));
+
+            // 0.6.0: контроллер в фоне — WMI-сеть не чаще 2 мин, service 60 с, hosts 2 мин; foreground — 15/30 с.
+            Harness ht = new Harness(tmp, "idle-bg-ttl");
+            ht.SaveSettings("general (ALT 2).bat");
+            DateTime tnow = new DateTime(2026, 12, 21, 14, 0, 0, DateTimeKind.Utc);
+            ht.Clock = delegate { return tnow; };
+            AppController ct = ht.MakeController();
+            int tSvc0 = ht.Services.Calls, tNet0 = ht.Network.Calls, tHosts0 = ht.Hosts.ReadCalls, tChanged0 = ht.StateChangedCount;
+            for (int sec = 1; sec <= 130; sec++)
+            {
+                tnow = tnow.AddSeconds(1);
+                ct.RefreshLight(true);
+            }
+            Check("idle bg ttl service 60s twice", ht.Services.Calls == tSvc0 + 2, "svc=" + (ht.Services.Calls - tSvc0));
+            Check("idle bg ttl network 120s once", ht.Network.Calls == tNet0 + 1, "net=" + (ht.Network.Calls - tNet0));
+            Check("idle bg ttl hosts 120s once", ht.Hosts.ReadCalls == tHosts0 + 1, "hosts=" + (ht.Hosts.ReadCalls - tHosts0));
+            Check("idle bg ttl no state churn", ht.StateChangedCount == tChanged0 && ht.Engine.Calls.Count == 0 && ht.Updates.Calls == 0 &&
+                ht.Probe.Calls == 0, "changed=" + (ht.StateChangedCount - tChanged0));
+            int tSvc1 = ht.Services.Calls, tNet1 = ht.Network.Calls, tHosts1 = ht.Hosts.ReadCalls;
+            tnow = tnow.AddSeconds(1);
+            ct.RefreshLight(false);
+            Check("idle fg ttl caches fresh enough", ht.Services.Calls == tSvc1 && ht.Network.Calls == tNet1 && ht.Hosts.ReadCalls == tHosts1,
+                "svc=" + (ht.Services.Calls - tSvc1) + " net=" + (ht.Network.Calls - tNet1) + " hosts=" + (ht.Hosts.ReadCalls - tHosts1));
+            tnow = tnow.AddSeconds(21);
+            ct.RefreshLight(false);
+            Check("idle fg ttl expires 15/30s", ht.Services.Calls == tSvc1 + 1 && ht.Network.Calls == tNet1 + 1 && ht.Hosts.ReadCalls == tHosts1 + 1,
+                "svc=" + (ht.Services.Calls - tSvc1) + " net=" + (ht.Network.Calls - tNet1) + " hosts=" + (ht.Hosts.ReadCalls - tHosts1));
         }
 
         // 0.5.0: фейковый движок пишет last-config.txt (как настоящий Flowseal) для подтверждения применённого ALT.

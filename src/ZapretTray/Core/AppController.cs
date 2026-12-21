@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 
 namespace ZapretTray.Core
@@ -141,6 +142,11 @@ namespace ZapretTray.Core
         public string AutostartStatusText { get; set; }
         public bool CanToggleAutostart { get; set; }
         public string AutostartBlockedReason { get; set; }
+        // 0.6.0: настройки запуска, уведомление о миграции/автосоздании задачи и ошибка schtasks.
+        public bool AutostartWithWindows { get; set; }
+        public bool AutoConnectOnStart { get; set; }
+        public string LaunchNotice { get; set; }
+        public string AutostartErrorText { get; set; }
         public bool CanCheckFlowseal { get; set; }
         public string CheckFlowsealBlockedReason { get; set; }
         public bool CanCheckTrayUpdate { get; set; }
@@ -192,6 +198,10 @@ namespace ZapretTray.Core
             Autostart = new AutostartStatus();
             AutostartStatusText = "";
             AutostartBlockedReason = "";
+            AutostartWithWindows = true;
+            AutoConnectOnStart = true;
+            LaunchNotice = "";
+            AutostartErrorText = "";
             CheckFlowsealBlockedReason = "";
             CheckTrayUpdateBlockedReason = "";
             RunChainBlockedReason = "";
@@ -640,6 +650,8 @@ namespace ZapretTray.Core
         private readonly Func<DateTime> _utcNow;
         private readonly SynchronizationContext _uiContext;
         private static readonly TimeSpan HostsRefreshInterval = TimeSpan.FromSeconds(30);
+        // 0.6.0: при скрытом окне и без операции hosts читается не чаще раза в 2 минуты.
+        private static readonly TimeSpan BackgroundHostsRefreshInterval = TimeSpan.FromMinutes(2);
 
         private AppSettings _settings;
         private bool _configured;
@@ -665,6 +677,9 @@ namespace ZapretTray.Core
         // 0.5.0: StartupAutoFlow — один раз за запуск; пояснение для статуса.
         private bool _startupFlowRan;
         private string _flowNotice;
+        // 0.6.0: ошибка последнего изменения автозапуска и уведомление о настройках запуска.
+        private string _autostartError;
+        private string _launchNotice;
 
         public event EventHandler StateChanged;
         public event EventHandler<OperationOutcomeEventArgs> OperationCompleted;
@@ -748,6 +763,8 @@ namespace ZapretTray.Core
             _previousActiveFileExists = false;
             _startupFlowRan = false;
             _flowNotice = "";
+            _autostartError = "";
+            _launchNotice = "";
         }
 
         private bool _previousActiveFileExists;
@@ -759,6 +776,15 @@ namespace ZapretTray.Core
             _settingsWereCorrupt = corrupt;
             if (_settings == null) _settings = new AppSettings();
             if (corrupt) LogFiles.AppendAppLog(LogDirectory, Strings.SettingsCorruptLog);
+
+            // 0.6.0: старые settings.json без полей запуска получают значения по умолчанию (true) и сохраняются.
+            bool migrated = _settings.HadMissingLaunchSettings;
+            if (migrated)
+            {
+                _settings.HadMissingLaunchSettings = false;
+                TrySaveSettings();
+                LogFiles.AppendAppLog(LogDirectory, Strings.LaunchMigrationLog);
+            }
 
             string validation = FlowsealConfigs.ValidateFolder(_settings.ZapretDir);
             if (validation == null)
@@ -784,6 +810,17 @@ namespace ZapretTray.Core
             _active = _activeStore.Load();
             _previousActiveFileExists = File.Exists(_activeStore.FilePath);
             RefreshAutostartCore();
+            bool autoCreated = false;
+            if (_configured && _settings.AutostartWithWindows)
+            {
+                autoCreated = EnsureAutostartTaskForLaunch();
+                if (migrated) _launchNotice = BuildLaunchNotice(Strings.LaunchMigrationNotice, autoCreated);
+                else if (autoCreated) _launchNotice = Strings.LaunchDefaultsNotice;
+            }
+            else if (migrated)
+            {
+                _launchNotice = Strings.LaunchMigrationNotice;
+            }
             RefreshRaw(true, true, true);
             RefreshActiveMatching();
             RebuildState();
@@ -791,17 +828,74 @@ namespace ZapretTray.Core
 
         private void RefreshAutostartCore()
         {
+            _autostartStatus = QueryAutostartStatus();
+        }
+
+        private AutostartStatus QueryAutostartStatus()
+        {
+            bool autoConnect = _settings == null ? true : _settings.AutoConnectOnStart;
             try
             {
-                _autostartStatus = _autostart.GetStatus() ?? new AutostartStatus();
+                return _autostart.GetStatus(autoConnect) ?? new AutostartStatus();
             }
             catch (Exception ex)
             {
                 AutostartStatus status = new AutostartStatus();
                 status.State = AutostartState.Unknown;
                 status.Message = string.Format(Strings.AutostartUnknownFormat, ex.Message ?? "");
-                _autostartStatus = status;
+                return status;
             }
+        }
+
+        private static string AutostartStateName(AutostartStatus status)
+        {
+            return status == null ? "?" : status.State.ToString();
+        }
+
+        private static string JoinNotice(string left, string right)
+        {
+            if (string.IsNullOrEmpty(left)) return right ?? "";
+            if (string.IsNullOrEmpty(right)) return left;
+            return left + " " + right;
+        }
+
+        private string BuildLaunchNotice(string baseNotice, bool autoCreated)
+        {
+            string notice = baseNotice ?? "";
+            if (autoCreated) return JoinNotice(notice, Strings.LaunchTaskCreatedSuffix);
+            if (!string.IsNullOrEmpty(_autostartError)) return JoinNotice(notice, _autostartError);
+            AutostartStatus status = _autostartStatus ?? new AutostartStatus();
+            if (status.State == AutostartState.Enabled) return JoinNotice(notice, Strings.LaunchTaskPresentSuffix);
+            if (status.State == AutostartState.Unknown) return JoinNotice(notice, Strings.LaunchTaskUnknownSuffix);
+            return notice;
+        }
+
+        /// <summary>
+        /// 0.6.0: при включённом автозапуске сама создаёт/пересоздаёт задачу планировщика
+        /// (чистая установка, миграция, отсутствующая/устаревшая задача). Unknown не трогаем.
+        /// </summary>
+        private bool EnsureAutostartTaskForLaunch()
+        {
+            if (_settings == null || !_settings.AutostartWithWindows) return false;
+            AutostartStatus current = _autostartStatus ?? new AutostartStatus();
+            if (current.State == AutostartState.Unknown || current.State == AutostartState.Enabled) return false;
+            bool autoConnect = _settings.AutoConnectOnStart;
+            string error;
+            try { error = _autostart.Enable(autoConnect); }
+            catch (Exception ex) { error = string.Format(Strings.AutostartErrorFormat, ex.Message ?? ""); }
+            RefreshAutostartCore();
+            if (!string.IsNullOrEmpty(error))
+            {
+                _autostartError = error;
+                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.AutostartLogFormat,
+                    "ошибка автоматического создания: " + error));
+                return false;
+            }
+            _autostartError = "";
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.AutostartLogFormat,
+                "создан автоматически; state=" + AutostartStateName(_autostartStatus) +
+                "; аргументы=" + (autoConnect ? "--chain" : "нет")));
+            return true;
         }
 
         public AutostartStatus GetAutostartStatus()
@@ -818,6 +912,7 @@ namespace ZapretTray.Core
         public string SetZapretDirectory(string path)
         {
             if (_busyKind != OperationKind.None) return Strings.ReasonBusy;
+            bool hadFolder = _configured;
             string error = FlowsealConfigs.ValidateFolder(path);
             if (error != null) return error;
             string full = Path.GetFullPath(path.Trim().Trim('"'));
@@ -843,6 +938,9 @@ namespace ZapretTray.Core
             if (_settings != null)
             {
                 next.PinnedConfig = FlowsealConfigs.FindIgnoreCase(configs, _settings.PinnedConfig) ?? "";
+                // 0.6.0: настройки запуска переносятся при смене папки.
+                next.AutostartWithWindows = _settings.AutostartWithWindows;
+                next.AutoConnectOnStart = _settings.AutoConnectOnStart;
                 if (_settings.ExtraFields != null) next.ExtraFields = new Dictionary<string, object>(_settings.ExtraFields);
             }
             try { _settingsStore.Save(next); }
@@ -857,6 +955,17 @@ namespace ZapretTray.Core
             _active = null;
             _previousActiveFileExists = false;
             if (_probeResults != null) _probeStale = true;
+            RefreshAutostartCore();
+            bool autoCreated = EnsureAutostartTaskForLaunch();
+            if (!hadFolder)
+            {
+                string baseNotice = string.IsNullOrEmpty(_launchNotice) ? Strings.LaunchDefaultsNotice : _launchNotice;
+                _launchNotice = BuildLaunchNotice(baseNotice, autoCreated);
+            }
+            else if (autoCreated)
+            {
+                _launchNotice = Strings.LaunchDefaultsNotice;
+            }
             RefreshRaw(true, true, true);
             RefreshActiveMatching();
             LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.FolderChangedLogFormat, full));
@@ -892,14 +1001,60 @@ namespace ZapretTray.Core
 
         private void RefreshRaw(bool forceService, bool forceHosts, bool forceNetwork)
         {
-            _snapshot = _monitor.GetBypassSnapshot(forceService);
-            _network = _monitor.GetNetworkStatus(forceNetwork);
+            RefreshRaw(forceService, forceHosts, forceNetwork, false);
+        }
+
+        private void RefreshRaw(bool forceService, bool forceHosts, bool forceNetwork, bool background)
+        {
+            _snapshot = _monitor.GetBypassSnapshot(forceService, background);
+            _network = _monitor.GetNetworkStatus(forceNetwork, background);
             DateTime now = _utcNow();
-            if (forceHosts || _hosts == null || (now - _lastHostsReadUtc) >= HostsRefreshInterval)
+            TimeSpan hostsTtl = background ? BackgroundHostsRefreshInterval : HostsRefreshInterval;
+            if (forceHosts || _hosts == null || (now - _lastHostsReadUtc) >= hostsTtl)
             {
                 _hosts = _hostsInspector.Inspect();
                 _lastHostsReadUtc = now;
             }
+        }
+
+        /// <summary>
+        /// 0.6.0: компактная подпись фоновых данных; если фоновый тик ничего реально не изменил,
+        /// состояние не пересобирается и StateChanged не поднимается.
+        /// </summary>
+        private string BackgroundDataSignature()
+        {
+            StringBuilder sb = new StringBuilder();
+            BypassSnapshot snap = _snapshot;
+            if (snap == null) sb.Append("snap:null");
+            else
+            {
+                sb.Append("s:").Append((int)snap.Kind).Append('|').Append(snap.AnyServiceOwned ? '1' : '0').Append('|')
+                    .Append(snap.RunningServiceName ?? "").Append('|').Append(snap.InstalledZapretService ? '1' : '0').Append('|')
+                    .Append(snap.ZapretServiceState ?? "").Append('|').Append(snap.ZapretServiceProcessId);
+                if (snap.Processes != null)
+                {
+                    for (int i = 0; i < snap.Processes.Count; i++)
+                    {
+                        BypassProcessInfo p = snap.Processes[i];
+                        sb.Append(';').Append(p == null ? "" : (p.Name ?? "") + ":" + p.Pid);
+                    }
+                }
+            }
+            NetworkStatus net = _network;
+            if (net == null) sb.Append("|net:null");
+            else sb.Append("|n:").Append((int)net.Kind).Append('|').Append(net.AdapterNames ?? "").Append('|').Append(net.Error ?? "");
+            HostsBlockStatus hosts = _hosts;
+            if (hosts == null) sb.Append("|hosts:null");
+            else
+            {
+                sb.Append("|h:").Append(hosts.Available ? '1' : '0').Append('|').Append(hosts.Error ?? "").Append('|')
+                    .Append(hosts.HasBlock ? '1' : '0').Append('|').Append(hosts.BlockCount).Append('|').Append(hosts.HostLineCount);
+                if (hosts.Addresses != null) sb.Append('|').Append(string.Join(",", hosts.Addresses.ToArray()));
+                if (hosts.HostNames != null) sb.Append('|').Append(string.Join(",", hosts.HostNames.ToArray()));
+            }
+            ActiveRun active = _active;
+            sb.Append("|a:").Append(active == null ? "" : (active.Config ?? "") + ":" + (active.Source ?? ""));
+            return sb.ToString();
         }
 
         private void RefreshActiveMatching()
@@ -1059,6 +1214,10 @@ namespace ZapretTray.Core
             s.AutostartStatusText = autostart.Message ?? "";
             if (busy) { s.CanToggleAutostart = false; s.AutostartBlockedReason = Strings.ReasonAutostartBusy; }
             else { s.CanToggleAutostart = true; s.AutostartBlockedReason = ""; }
+            s.AutostartWithWindows = _settings == null ? true : _settings.AutostartWithWindows;
+            s.AutoConnectOnStart = _settings == null ? true : _settings.AutoConnectOnStart;
+            s.LaunchNotice = _launchNotice ?? "";
+            s.AutostartErrorText = _autostartError ?? "";
 
             // ----- Шаг 3: отдельные проверки обновлений -----
             if (busy) { s.CanCheckFlowseal = false; s.CheckFlowsealBlockedReason = Strings.ReasonCheckFlowsealBusy; }
@@ -1166,9 +1325,27 @@ namespace ZapretTray.Core
 
         public void RefreshLight()
         {
+            RefreshLight(false);
+        }
+
+        /// <summary>
+        /// background=true — тик скрытого окна без операции: кэши WMI/service/hosts длиннее,
+        /// состояние пересобирается только при реальном изменении данных.
+        /// </summary>
+        public void RefreshLight(bool background)
+        {
             if (_busyKind != OperationKind.None) return;
-            RefreshRaw(false, false, false);
+            if (!background)
+            {
+                RefreshRaw(false, false, false, false);
+                RefreshActiveMatching();
+                RebuildState();
+                return;
+            }
+            string before = BackgroundDataSignature();
+            RefreshRaw(false, false, false, true);
             RefreshActiveMatching();
+            if (string.Equals(before, BackgroundDataSignature(), StringComparison.Ordinal)) return;
             RebuildState();
         }
 
@@ -1182,12 +1359,12 @@ namespace ZapretTray.Core
             RebuildState();
         }
 
-        /// <summary>Перед открытием меню: свежие ALT, процессы и принадлежность службе; сеть и hosts — по кэшу.</summary>
+        /// <summary>Перед открытием меню: свежие ALT, процессы, служба, сеть и hosts (как при открытии окна).</summary>
         public void RefreshBeforeMenu()
         {
             if (_busyKind != OperationKind.None) return;
             ReloadConfigsCore();
-            RefreshRaw(true, false, false);
+            RefreshRaw(true, true, true);
             RefreshActiveMatching();
             RebuildState();
         }
@@ -1975,6 +2152,8 @@ namespace ZapretTray.Core
         {
             if (_busyKind != OperationKind.None) return false;
             if (_startupFlowRan) return false;
+            // 0.6.0: при выключенном автоподключении при старте — только пассивный статус, без запуска/автоподбора.
+            if (_settings == null || !_settings.AutoConnectOnStart) return false;
             if (!_configured) return false;
             ReloadConfigsCore();
             RefreshRaw(true, false, false);
@@ -3000,28 +3179,44 @@ namespace ZapretTray.Core
             RefreshRaw(false, false, false);
             RebuildState();
             if (!_state.CanToggleAutostart) return false;
+            bool autoConnect = _settings == null ? true : _settings.AutoConnectOnStart;
+            _autostartError = "";
+            _launchNotice = "";
             BeginBusy(OperationKind.Autostart, Strings.AutostartBusyTitle);
             ThreadPool.QueueUserWorkItem(delegate
             {
                 string error;
-                try { error = enable ? _autostart.Enable() : _autostart.Disable(); }
+                try { error = enable ? _autostart.Enable(autoConnect) : _autostart.Disable(); }
                 catch (Exception ex) { error = string.Format(Strings.AutostartErrorFormat, ex.Message ?? ""); }
                 AutostartStatus status;
-                try { status = _autostart.GetStatus() ?? new AutostartStatus(); }
+                try { status = _autostart.GetStatus(autoConnect) ?? new AutostartStatus(); }
                 catch (Exception ex)
                 {
                     status = new AutostartStatus();
                     status.State = AutostartState.Unknown;
                     status.Message = string.Format(Strings.AutostartUnknownFormat, ex.Message ?? "");
                 }
-                PostToUi(delegate { CompleteAutostart(enable, error, status); });
+                PostToUi(delegate { CompleteAutostart(enable, autoConnect, error, status); });
             });
             return true;
         }
 
-        private void CompleteAutostart(bool enable, string error, AutostartStatus status)
+        private void CompleteAutostart(bool enable, bool autoConnect, string error, AutostartStatus status)
         {
             if (status != null) _autostartStatus = status;
+            _autostartError = string.IsNullOrEmpty(error) ? "" : error;
+            if (_settings != null)
+            {
+                // 0.6.0: настройка следует за фактическим состоянием задачи (при ошибке schtasks чекбокс не врёт).
+                bool actualEnabled = _autostartStatus != null && _autostartStatus.State == AutostartState.Enabled;
+                if (enable)
+                    _settings.AutostartWithWindows = string.IsNullOrEmpty(error) ? true : actualEnabled;
+                else
+                    _settings.AutostartWithWindows = string.IsNullOrEmpty(error)
+                        ? false
+                        : (_autostartStatus != null && _autostartStatus.State != AutostartState.Disabled);
+                TrySaveSettings();
+            }
             EndBusy();
             RebuildState();
 
@@ -3036,7 +3231,7 @@ namespace ZapretTray.Core
             else if (enable)
             {
                 outcome.Title = Strings.AutostartEnabledTitle;
-                outcome.Message = Strings.AutostartEnabledMessage;
+                outcome.Message = autoConnect ? Strings.AutostartEnabledMessage : Strings.AutostartEnabledPassiveMessage;
             }
             else
             {
@@ -3044,7 +3239,79 @@ namespace ZapretTray.Core
                 outcome.Message = Strings.AutostartDisabledMessage;
             }
             string logDetail = !string.IsNullOrEmpty(error) ? ("ошибка: " + error) : (enable ? "включён" : "выключен");
-            logDetail += "; state=" + (_autostartStatus == null ? "?" : _autostartStatus.State.ToString());
+            logDetail += "; state=" + AutostartStateName(_autostartStatus);
+            if (enable) logDetail += "; аргументы=" + (autoConnect ? "--chain" : "нет");
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.AutostartLogFormat, logDetail));
+            RaiseCompleted(outcome);
+        }
+
+        /// <summary>
+        /// 0.6.0: переключение автоподключения при старте. Значение сохраняется сразу;
+        /// если задача автозапуска включена — она пересоздаётся с --chain или без него.
+        /// </summary>
+        public bool TrySetAutoConnectOnStart(bool autoConnect)
+        {
+            if (_busyKind != OperationKind.None) return false;
+            if (_settings == null) return false;
+            bool previous = _settings.AutoConnectOnStart;
+            if (previous == autoConnect)
+            {
+                RebuildState();
+                return true;
+            }
+            bool taskWasEnabled = _autostartStatus != null && _autostartStatus.State == AutostartState.Enabled;
+            _settings.AutoConnectOnStart = autoConnect;
+            _settings.HadMissingLaunchSettings = false;
+            TrySaveSettings();
+            LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.AutoConnectLogFormat, autoConnect ? "включено" : "выключено"));
+            _launchNotice = "";
+            _autostartError = "";
+            if (_settings.AutostartWithWindows && taskWasEnabled)
+            {
+                BeginBusy(OperationKind.Autostart, Strings.AutostartBusyTitle);
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    string error;
+                    try { error = _autostart.Enable(autoConnect); }
+                    catch (Exception ex) { error = string.Format(Strings.AutostartErrorFormat, ex.Message ?? ""); }
+                    AutostartStatus status;
+                    try { status = _autostart.GetStatus(autoConnect) ?? new AutostartStatus(); }
+                    catch (Exception ex)
+                    {
+                        status = new AutostartStatus();
+                        status.State = AutostartState.Unknown;
+                        status.Message = string.Format(Strings.AutostartUnknownFormat, ex.Message ?? "");
+                    }
+                    PostToUi(delegate { CompleteAutoConnectSync(autoConnect, error, status); });
+                });
+                return true;
+            }
+            RefreshAutostartCore();
+            RebuildState();
+            return true;
+        }
+
+        private void CompleteAutoConnectSync(bool autoConnect, string error, AutostartStatus status)
+        {
+            if (status != null) _autostartStatus = status;
+            _autostartError = string.IsNullOrEmpty(error) ? "" : error;
+            EndBusy();
+            RebuildState();
+            OperationOutcome outcome = new OperationOutcome();
+            outcome.Kind = OperationKind.Autostart;
+            if (!string.IsNullOrEmpty(error))
+            {
+                outcome.IsError = true;
+                outcome.Title = Strings.AutostartFailedTitle;
+                outcome.Message = error;
+            }
+            else
+            {
+                outcome.Title = Strings.AutostartSyncTitle;
+                outcome.Message = autoConnect ? Strings.AutostartSyncChainMessage : Strings.AutostartSyncPassiveMessage;
+            }
+            string logDetail = !string.IsNullOrEmpty(error) ? ("ошибка синхронизации: " + error)
+                : ("пересоздан; state=" + AutostartStateName(_autostartStatus) + "; аргументы=" + (autoConnect ? "--chain" : "нет"));
             LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.AutostartLogFormat, logDetail));
             RaiseCompleted(outcome);
         }

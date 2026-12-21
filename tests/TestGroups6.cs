@@ -1066,7 +1066,7 @@ namespace ZapretTray.Tests
                     form.Show();
 
                     // --- Ход автоподбора: прогресс, кнопка отмены, доступность, клик.
-                    EqInt("ui4 tab cancel auto", 17, form.CancelAutoSelectButton.TabIndex);
+                    EqInt("ui4 tab cancel auto", 18, form.CancelAutoSelectButton.TabIndex);
                     Eq("ui4 cancel auto text", Strings.ButtonCancelAutoSelect, form.CancelAutoSelectButton.Text);
                     Check("ui4 initial hidden auto widgets", !form.AutoSelectProgressVisible && form.AutoSelectProgressText == "" &&
                         !form.CancelAutoSelectButton.Visible);
@@ -1176,14 +1176,14 @@ namespace ZapretTray.Tests
                     EqInt("scroll back to top", 0, form.ScrollY);
 
                     // --- Guard-проверки исходников: без пустого MouseWheel, меню трея без Clear при Opening.
-                    Eq("version step51", "0.5.1", AppInfo.Version);
+                    Eq("version step60", "0.6.0", AppInfo.Version);
                     string appDir = Path.Combine(Path.Combine(_root, "src"), "ZapretTray");
                     string manifestSource = File.ReadAllText(Path.Combine(appDir, "app.manifest"), Encoding.UTF8);
                     string programSource = File.ReadAllText(Path.Combine(appDir, "Program.cs"), Encoding.UTF8);
-                    Check("version manifest 051", manifestSource.Contains("version=\"0.5.1.0\""));
-                    Check("version program 051", programSource.Contains("AssemblyVersion(\"0.5.1.0\")") &&
-                        programSource.Contains("AssemblyFileVersion(\"0.5.1.0\")") &&
-                        programSource.Contains("AssemblyInformationalVersion(\"0.5.1\")"), programSource);
+                    Check("version manifest 060", manifestSource.Contains("version=\"0.6.0.0\""));
+                    Check("version program 060", programSource.Contains("AssemblyVersion(\"0.6.0.0\")") &&
+                        programSource.Contains("AssemblyFileVersion(\"0.6.0.0\")") &&
+                        programSource.Contains("AssemblyInformationalVersion(\"0.6.0\")"), programSource);
                     string statusSource = File.ReadAllText(Path.Combine(appDir, "UI", "StatusForm.cs"), Encoding.UTF8);
                     Check("scroll dock order without bring to front", statusSource.Contains("Controls.Add(_scroll);") &&
                         statusSource.Contains("Controls.Add(_footer);") &&

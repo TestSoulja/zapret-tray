@@ -643,6 +643,36 @@ namespace ZapretTray.Tests
             AppController cu = hu.MakeController();
             Check("startup unconfigured refused", !cu.TryStartupAutoFlow() && !cu.HasStartupAutoFlowRun && hu.Engine.Calls.Count == 0);
 
+            // 0.6.0: автоподключение при старте выключено -> только пассивный статус, ручные действия работают.
+            Harness hoff = new Harness(tmp, "startup-autoconnect-off");
+            AppSettings offSettings = new AppSettings();
+            offSettings.ZapretDir = hoff.ZapretDir;
+            offSettings.SelectedConfig = "general.bat";
+            offSettings.AutoConnectOnStart = false;
+            hoff.Settings.Save(offSettings);
+            hoff.Flowseal = new FakeFlowsealUpdateService();
+            hoff.SelfUpdate = new FakeSelfUpdateService();
+            AppController coff = hoff.MakeController();
+            hoff.Probe.Handler = delegate { return ProbeFixtures.Ok(); };
+            hoff.Engine.Handler = delegate (IList<string> args, Action<string> line)
+            {
+                if (JoinArgs(args) == JoinArgs(EngineCommands.LaunchAlt(hoff.ZapretDir, "general.bat")))
+                {
+                    hoff.Processes.Processes.Clear();
+                    hoff.Processes.Processes.Add(FakeProcessApi.Proc("winws2.exe", 1241));
+                    WriteLastChoiceFile(hoff, "general.bat");
+                    return FakeEngineHost.Result(0);
+                }
+                return FakeEngineHost.Result(9);
+            };
+            Check("startup autoConnect off passive", !coff.State.AutoConnectOnStart && coff.State.AutostartWithWindows &&
+                !coff.TryStartupAutoFlow() && !coff.HasStartupAutoFlowRun && hoff.Engine.Calls.Count == 0 && hoff.Probe.Calls == 0,
+                "ac=" + coff.State.AutoConnectOnStart + " ran=" + coff.HasStartupAutoFlowRun + " eng=" + hoff.Engine.Calls.Count);
+            Check("startup autoConnect off manual chain works", hoff.RunOp(delegate { return coff.TryRunChain(); }) &&
+                hoff.LastOutcome != null && hoff.LastOutcome.Kind == OperationKind.Chain && hoff.LastOutcome.IsSuccess &&
+                hoff.Engine.Calls.Count == 1 && hoff.Probe.Calls == 2 && !coff.State.ChainRunning && coff.State.IconKind == TrayIconKind.Running,
+                hoff.LastOutcome == null ? "null" : hoff.LastOutcome.Title + "|" + hoff.LastOutcome.Message);
+
             // Шаг 3 цепочки: закреплённый ALT — только он, без автоподбора, без дублирующей проверки на шаге 4.
             Harness hch = new Harness(tmp, "startup-chain-pinned");
             hch.SaveSettings("general.bat");

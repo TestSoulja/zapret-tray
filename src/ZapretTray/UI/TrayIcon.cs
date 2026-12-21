@@ -50,7 +50,9 @@ namespace ZapretTray.UI
     /// <summary>Трей: иконка, меню, окно статуса, подтверждения и уведомления.</summary>
     public sealed class TrayAppContext : ApplicationContext
     {
-        private const int PollIntervalMs = 2000;
+        // 0.6.0: 2 с при открытом окне/операции/меню, 10 с в фоне (скрытое окно без операции).
+        private const int PollIntervalMs = BackgroundPolling.ForegroundIntervalMs;
+        private const int BackgroundPollIntervalMs = BackgroundPolling.BackgroundIntervalMs;
         private const int BusyTickMs = 500;
         private const int StartupProbeDelayMs = 2000;
         private const int BalloonTimeoutMs = 3000;
@@ -70,6 +72,7 @@ namespace ZapretTray.UI
         private readonly Dictionary<TrayIconKind, Icon> _statusIcons;
         private readonly Icon _appIcon;
         private TrayIconKind? _currentIconKind;
+        private string _lastTooltip = "";
         private bool _exiting;
         private bool _cleanedUp;
         // Шаг 4: пункты меню создаются один раз и обновляются на месте — без Clear() при Opening (без мигания).
@@ -128,7 +131,9 @@ namespace ZapretTray.UI
             _statusForm.CancelChainRequested += delegate { if (!_exiting) _controller.TryCancelChain(); };
             _statusForm.CancelAutoSelectRequested += delegate { if (!_exiting) _controller.TryCancelAutoSelect(); };
             _statusForm.AutostartToggleRequested += delegate (bool enabled) { ToggleAutostart(enabled); };
+            _statusForm.AutoConnectToggleRequested += delegate (bool enabled) { ToggleAutoConnect(enabled); };
             _statusForm.RepairAutostartRequested += delegate { ToggleAutostart(true); };
+            _statusForm.VisibleChanged += delegate { UpdatePollInterval(); };
             _statusForm.RestartDiscordRequested += delegate { ConfirmAndRestartDiscord(); };
             _statusForm.RemovePinsRequested += delegate { ConfirmAndRemovePins(); };
             _statusForm.ChooseFolderRequested += delegate { ChooseFolder(); };
@@ -148,9 +153,11 @@ namespace ZapretTray.UI
             _menu.Opening += delegate
             {
                 if (_exiting) return;
+                _pollTimer.Interval = PollIntervalMs;
                 _controller.RefreshBeforeMenu();
                 UpdateMenu(_controller.State);
             };
+            _menu.Closed += delegate { UpdatePollInterval(); };
 
             _notifyIcon = new NotifyIcon();
             _notifyIcon.Icon = GetStatusIcon(TrayIconKind.NotConfigured);
@@ -169,9 +176,11 @@ namespace ZapretTray.UI
             _pollTimer.Tick += delegate
             {
                 if (_exiting) return;
-                if (!_controller.State.IsBusy) _controller.RefreshLight();
+                UpdatePollInterval();
+                if (!_controller.State.IsBusy) _controller.RefreshLight(!IsForegroundPolling());
             };
             _pollTimer.Start();
+            UpdatePollInterval();
 
             _busyTimer = new System.Windows.Forms.Timer();
             _busyTimer.Interval = BusyTickMs;
@@ -193,7 +202,7 @@ namespace ZapretTray.UI
                 if (_exiting) return;
                 _controller.TryStartupAutoFlow();
             };
-            if (!_startup.Chain && !_startup.ResumeChain) _startupProbeTimer.Start();
+            if (!_startup.Chain && !_startup.ResumeChain && _controller.State.AutoConnectOnStart) _startupProbeTimer.Start();
 
             // Сигнал готовности новому процессу после self-update: трей уже создан, настройки и мьютекс на месте.
             _readyTimer = new System.Windows.Forms.Timer();
@@ -226,12 +235,14 @@ namespace ZapretTray.UI
                 if (_exiting) return;
                 bool resume = _startup.ResumeChain;
                 if (!resume && !_startup.Chain) return;
+                // 0.6.0: автоматическая цепочка при входе — только если включено автоподключение при старте.
+                if (!resume && !_controller.State.AutoConnectOnStart) return;
                 if (!_controller.TryRunChain(resume))
                 {
                     // Не настроено/занято — цепочка не повторяется.
                 }
             };
-            if (_startup.Chain || _startup.ResumeChain) _chainTimer.Start();
+            if (_startup.ResumeChain || (_startup.Chain && _controller.State.AutoConnectOnStart)) _chainTimer.Start();
 
             _controller.StateChanged += OnStateChanged;
             _controller.OperationCompleted += OnOperationCompleted;
@@ -253,13 +264,30 @@ namespace ZapretTray.UI
             ApplyState(_controller.State);
         }
 
+        private bool IsForegroundPolling()
+        {
+            return BackgroundPolling.IsForeground(_statusForm.Visible, _controller.State, _menu.Visible);
+        }
+
+        private void UpdatePollInterval()
+        {
+            if (_pollTimer == null) return;
+            int interval = IsForegroundPolling() ? PollIntervalMs : BackgroundPollIntervalMs;
+            if (_pollTimer.Interval != interval) _pollTimer.Interval = interval;
+        }
+
         private void ApplyState(AppState state)
         {
             if (state == null) return;
             UpdateIcon(state.IconKind);
             string tooltip = TrayStatusEvaluator.ClampTooltip(state.Tooltip);
-            _notifyIcon.Text = tooltip;
-            _statusForm.Bind(state);
+            if (!string.Equals(_lastTooltip, tooltip, StringComparison.Ordinal))
+            {
+                _lastTooltip = tooltip;
+                _notifyIcon.Text = tooltip;
+            }
+            // 0.6.0: скрытое окно не перерисовываем на фоновых тиках — только иконка/тултип.
+            if (_statusForm.Visible) _statusForm.Bind(state);
             if (state.IsBusy)
             {
                 if (!_busyTimer.Enabled) _busyTimer.Start();
@@ -268,6 +296,7 @@ namespace ZapretTray.UI
             {
                 _busyTimer.Stop();
             }
+            UpdatePollInterval();
         }
 
         private Icon GetStatusIcon(TrayIconKind kind)
@@ -368,6 +397,17 @@ namespace ZapretTray.UI
                 _statusForm.Bind(_controller.State);
         }
 
+        private void ToggleAutoConnect(bool enabled)
+        {
+            if (_exiting)
+            {
+                _statusForm.Bind(_controller.State);
+                return;
+            }
+            if (!_controller.State.CanToggleAutostart || !_controller.TrySetAutoConnectOnStart(enabled))
+                _statusForm.Bind(_controller.State);
+        }
+
         private void CheckFlowseal()
         {
             if (_exiting || !_controller.State.CanCheckFlowseal) return;
@@ -427,8 +467,10 @@ namespace ZapretTray.UI
             if (_exiting) return;
             if (!_statusForm.Visible) _statusForm.Show();
             if (_statusForm.WindowState == FormWindowState.Minimized) _statusForm.WindowState = FormWindowState.Normal;
+            _statusForm.Bind(_controller.State);
             _statusForm.Activate();
             _controller.RefreshNow();
+            UpdatePollInterval();
             _statusForm.BringToFront();
         }
 

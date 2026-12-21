@@ -91,6 +91,8 @@ namespace ZapretTray.UI
         private readonly FlatButton _cancelAutoSelectButton;
         private readonly FlatButton _repairAutostartButton;
         private readonly FlatCheckBox _autostartCheck;
+        private readonly FlatCheckBox _autoConnectCheck;
+        private readonly Label _launchNotice;
         private readonly Label _autostartStatus;
         private readonly Label _chainProgress;
         private readonly Label _autoSelectProgress;
@@ -136,6 +138,7 @@ namespace ZapretTray.UI
         public event EventHandler CancelAutoSelectRequested;
         public event EventHandler RepairAutostartRequested;
         public Action<bool> AutostartToggleRequested;
+        public Action<bool> AutoConnectToggleRequested;
         public event EventHandler RestartDiscordRequested;
         public event EventHandler RemovePinsRequested;
         public event EventHandler ChooseFolderRequested;
@@ -166,7 +169,10 @@ namespace ZapretTray.UI
         public FlatButton RepairAutostartButton { get { return _repairAutostartButton; } }
         public FlatCheckBox AutostartCheck { get { return _autostartCheck; } }
         public FlatCheckBox AutostartCheckBox { get { return _autostartCheck; } }
+        public FlatCheckBox AutoConnectCheck { get { return _autoConnectCheck; } }
+        public FlatCheckBox AutoConnectCheckBox { get { return _autoConnectCheck; } }
         public string AutostartStatusText { get { return _autostartStatus.Text; } }
+        public string LaunchNoticeText { get { return _launchNotice.Visible ? _launchNotice.Text : ""; } }
         public string ChainProgressText { get { return _chainProgress.Visible ? _chainProgress.Text : ""; } }
         public bool ChainProgressVisible { get { return _chainProgress.Visible; } }
         public FlatButton CloseButton { get { return _closeButton; } }
@@ -407,6 +413,19 @@ namespace ZapretTray.UI
                 if (_updating) return;
                 if (AutostartToggleRequested != null) AutostartToggleRequested(_autostartCheck.Checked);
             };
+            _autoConnectCheck = new FlatCheckBox();
+            _autoConnectCheck.Text = Strings.AutoConnectCheckBox;
+            _autoConnectCheck.Font = _bodyFont;
+            _autoConnectCheck.BackColor = Theme.CardBackground;
+            _autoConnectCheck.AccessibleName = Strings.AccessibleAutoConnectCheck;
+            _autoConnectCheck.WrapText = true;
+            _autoConnectCheck.CheckedChanged += delegate
+            {
+                if (_updating) return;
+                if (AutoConnectToggleRequested != null) AutoConnectToggleRequested(_autoConnectCheck.Checked);
+            };
+            _launchNotice = NewLabel("", _smallFont, Theme.NoticeAmberText, ContentAlignment.TopLeft, false);
+            _launchNotice.Visible = false;
             _autostartStatus = NewLabel("", _smallFont, Theme.TextSecondary, ContentAlignment.TopLeft, false);
             _autostartStatus.Visible = false;
             _chainProgress = NewLabel("", _bodyBoldFont, Theme.AccentButton, ContentAlignment.MiddleLeft, true);
@@ -420,6 +439,8 @@ namespace ZapretTray.UI
             _updatesCard.Controls.Add(_updatesTray);
             _updatesCard.Controls.Add(_updatesHint);
             _updatesCard.Controls.Add(_autostartCheck);
+            _updatesCard.Controls.Add(_autoConnectCheck);
+            _updatesCard.Controls.Add(_launchNotice);
             _updatesCard.Controls.Add(_autostartStatus);
             _updatesCard.Controls.Add(_repairAutostartButton);
             _updatesCard.Controls.Add(_autoSelectProgress);
@@ -490,7 +511,7 @@ namespace ZapretTray.UI
 
             // ---------------- Tab-порядок ----------------
             _selectedConfigRow.Combo.TabIndex = 0;
-            _pinCheck.TabIndex = 18;
+            _pinCheck.TabIndex = 19;
             _autoSelectButton.TabIndex = 1;
             _startButton.TabIndex = 2;
             _stopButton.TabIndex = 3;
@@ -505,9 +526,10 @@ namespace ZapretTray.UI
             _checkTrayUpdateButton.TabIndex = 12;
             _runChainButton.TabIndex = 13;
             _autostartCheck.TabIndex = 14;
-            _cancelChainButton.TabIndex = 15;
-            _repairAutostartButton.TabIndex = 16;
-            _cancelAutoSelectButton.TabIndex = 17;
+            _autoConnectCheck.TabIndex = 15;
+            _cancelChainButton.TabIndex = 16;
+            _repairAutostartButton.TabIndex = 17;
+            _cancelAutoSelectButton.TabIndex = 18;
 
             _selectedConfigRow.Combo.SelectedIndexChanged += delegate
             {
@@ -708,6 +730,14 @@ namespace ZapretTray.UI
             return size.Height;
         }
 
+        // 0.6.0: высота чекбокса с учётом переноса длинной подписи (WrapText).
+        private int CheckBoxHeight(FlatCheckBox check, int width)
+        {
+            int textW = Math.Max(1, width - Px(36));
+            int textH = check.WrapText ? MeasureTextHeight(check.Text, check.Font, textW) : check.Font.Height;
+            return Math.Max(Px(28), textH + Px(4));
+        }
+
         private int LayoutButtonRows(int x0, int y0, int width, params ButtonRow[] rows)
         {
             int gapX = Px(8);
@@ -882,7 +912,10 @@ namespace ZapretTray.UI
                 int updTextH2 = MeasureTextHeight(_updatesTray.Text, _bodyFont, innerW);
                 int updLineGap = Px(4);
                 int hintH = _updatesHintShown ? MeasureTextHeight(_updatesHint.Text, _bodyBoldFont, innerW) + Px(2) : 0;
-                int autoCheckH = Px(28);
+                int autoCheckH = CheckBoxHeight(_autostartCheck, innerW);
+                int autoConnectCheckH = CheckBoxHeight(_autoConnectCheck, innerW);
+                int noticeH = _launchNotice.Visible
+                    ? MeasureTextHeight(_launchNotice.Text, _smallFont, Math.Max(1, innerW - Px(4))) + Px(2) : 0;
                 int autoStatusH = _autostartStatus.Visible
                     ? MeasureTextHeight(_autostartStatus.Text, _smallFont, Math.Max(1, innerW - Px(4))) + Px(2) : 0;
                 int repairH = _repairAutostartButton.Visible ? Px(Theme.ButtonHeight) + Px(8) : 0;
@@ -901,6 +934,13 @@ namespace ZapretTray.UI
                 }
                 _autostartCheck.SetBounds(innerLeftPad, uy, innerW, autoCheckH);
                 uy += autoCheckH;
+                _autoConnectCheck.SetBounds(innerLeftPad, uy, innerW, autoConnectCheckH);
+                uy += autoConnectCheckH;
+                if (_launchNotice.Visible)
+                {
+                    _launchNotice.SetBounds(innerLeftPad + Px(4), uy, Math.Max(1, innerW - Px(4)), noticeH);
+                    uy += noticeH + Px(4);
+                }
                 if (_autostartStatus.Visible)
                 {
                     _autostartStatus.SetBounds(innerLeftPad + Px(4), uy, Math.Max(1, innerW - Px(4)), autoStatusH);
@@ -1180,15 +1220,22 @@ namespace ZapretTray.UI
                     _updatesHint.Text = Strings.HintUpdateInstallNextStep;
                 }
 
-                // ---------- Автозапуск ----------
+                // ---------- Запуск: автозапуск и автоподключение ----------
                 _autostartCheck.Checked = s.AutostartEnabled;
                 _autostartCheck.Enabled = s.CanToggleAutostart;
                 _autostartCheck.Hint = s.CanToggleAutostart ? "" : (s.AutostartBlockedReason ?? "");
                 _tips.SetToolTip(_autostartCheck, _autostartCheck.Hint);
-                _autostartStatus.Text = s.AutostartStatusText ?? "";
+                _autoConnectCheck.Checked = s.AutoConnectOnStart;
+                _autoConnectCheck.Enabled = s.CanToggleAutostart;
+                _autoConnectCheck.Hint = s.CanToggleAutostart ? "" : (s.AutostartBlockedReason ?? "");
+                _tips.SetToolTip(_autoConnectCheck, _autoConnectCheck.Hint);
+                _launchNotice.Text = s.LaunchNotice ?? "";
+                _launchNotice.Visible = _launchNotice.Text.Length > 0;
+                string autostartError = s.AutostartErrorText ?? "";
+                _autostartStatus.Text = autostartError.Length > 0 ? autostartError : (s.AutostartStatusText ?? "");
                 _autostartStatus.Visible = _autostartStatus.Text.Length > 0;
-                _autostartStatus.ForeColor = (s.AutostartOtherPath || s.AutostartUnknown)
-                    ? Theme.NoticeAmberText : Theme.TextMuted;
+                _autostartStatus.ForeColor = autostartError.Length > 0 ? Theme.ErrorText
+                    : ((s.AutostartOtherPath || s.AutostartUnknown) ? Theme.NoticeAmberText : Theme.TextMuted);
                 _repairAutostartButton.Visible = s.AutostartOtherPath;
                 SetButton(_repairAutostartButton, s.CanToggleAutostart,
                     s.CanToggleAutostart ? Strings.AutostartRepairHint : (s.AutostartBlockedReason ?? ""));

@@ -176,6 +176,44 @@ namespace ZapretTray.Tests
             File.WriteAllText(store.FilePath, "{\"schema\":1}", new UTF8Encoding(false));
             loaded = store.Load(out corrupt);
             Check("settings missing fields ok", loaded != null && !corrupt && loaded.ZapretDir == "" && loaded.SelectedConfig == "");
+
+            // 0.6.0: настройки запуска — новые файлы по умолчанию true, старые без полей читаются как true и помечаются к миграции.
+            AppSettings fresh = new AppSettings();
+            Check("settings launch defaults true", fresh.AutostartWithWindows && fresh.AutoConnectOnStart && !fresh.HadMissingLaunchSettings);
+            fresh.AutostartWithWindows = false;
+            fresh.AutoConnectOnStart = false;
+            store.Save(fresh);
+            string launchJson = File.ReadAllText(store.FilePath, Encoding.UTF8);
+            Check("settings launch json fields", launchJson.Contains("\"autostartWithWindows\":false") &&
+                launchJson.Contains("\"autoConnectOnStart\":false"), launchJson);
+            AppSettings launchRound = store.Load(out corrupt);
+            Check("settings launch roundtrip", !corrupt && launchRound != null && !launchRound.AutostartWithWindows &&
+                !launchRound.AutoConnectOnStart && !launchRound.HadMissingLaunchSettings);
+            fresh.AutostartWithWindows = true;
+            fresh.AutoConnectOnStart = false;
+            store.Save(fresh);
+            launchRound = store.Load(out corrupt);
+            Check("settings launch roundtrip mixed", !corrupt && launchRound != null && launchRound.AutostartWithWindows &&
+                !launchRound.AutoConnectOnStart && !launchRound.HadMissingLaunchSettings);
+
+            File.WriteAllText(store.FilePath, "{\"schema\":1}", new UTF8Encoding(false));
+            AppSettings oldSettings = store.Load(out corrupt);
+            Check("settings old launch defaults true", !corrupt && oldSettings != null && oldSettings.AutostartWithWindows &&
+                oldSettings.AutoConnectOnStart && oldSettings.HadMissingLaunchSettings);
+            File.WriteAllText(store.FilePath, "{\"schema\":1,\"autostartWithWindows\":false}", new UTF8Encoding(false));
+            AppSettings halfOld = store.Load(out corrupt);
+            Check("settings half old launch migrates", !corrupt && halfOld != null && !halfOld.AutostartWithWindows &&
+                halfOld.AutoConnectOnStart && halfOld.HadMissingLaunchSettings);
+            File.WriteAllText(store.FilePath, "{\"schema\":1,\"autostartWithWindows\":false,\"autoConnectOnStart\":true}", new UTF8Encoding(false));
+            AppSettings bothPresent = store.Load(out corrupt);
+            Check("settings both launch fields no migration", !corrupt && bothPresent != null && !bothPresent.AutostartWithWindows &&
+                bothPresent.AutoConnectOnStart && !bothPresent.HadMissingLaunchSettings);
+            File.WriteAllText(store.FilePath, "{\"schema\":1,\"autostartWithWindows\":\"yes\",\"autoConnectOnStart\":true}", new UTF8Encoding(false));
+            loaded = store.Load(out corrupt);
+            Check("settings launch wrong type corrupt", loaded == null && corrupt);
+            File.WriteAllText(store.FilePath, "{\"schema\":1,\"autoConnectOnStart\":5}", new UTF8Encoding(false));
+            loaded = store.Load(out corrupt);
+            Check("settings autoconnect wrong type corrupt", loaded == null && corrupt);
         }
 
         // ---------------------------------------------------------------- active
@@ -475,6 +513,41 @@ namespace ZapretTray.Tests
             svc.SetProcessService("zapret", 0, "Stopped");
             snap = monitor.GetBypassSnapshot(true);
             Check("monitor installed stopped service", snap.InstalledZapretService && snap.ZapretServiceState == "Stopped" && !snap.AnyServiceOwned);
+
+            // 0.6.0: фоновые кэши — service 60 с (смена PID сразу), сеть 120 с; foreground остаётся 15/30 с.
+            FakeProcessApi apiBg = new FakeProcessApi();
+            FakeServiceProbe svcBg = new FakeServiceProbe();
+            FakeNetworkProvider netBg = new FakeNetworkProvider();
+            DateTime nowBg = new DateTime(2026, 12, 21, 13, 0, 0, DateTimeKind.Utc);
+            BypassMonitor bg = new BypassMonitor(apiBg, svcBg, netBg, delegate { return nowBg; },
+                TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30));
+            bg.GetBypassSnapshot(false, true);
+            bg.GetNetworkStatus(false, true);
+            int svcBgCalls = svcBg.Calls;
+            int netBgCalls = netBg.Calls;
+            nowBg = nowBg.AddSeconds(59);
+            bg.GetBypassSnapshot(false, true);
+            bg.GetNetworkStatus(false, true);
+            Check("monitor background caches hit 59s", svcBg.Calls == svcBgCalls && netBg.Calls == netBgCalls,
+                svcBg.Calls + "|" + svcBgCalls + "|" + netBg.Calls + "|" + netBgCalls);
+            nowBg = nowBg.AddSeconds(2);
+            bg.GetBypassSnapshot(false, true);
+            bg.GetNetworkStatus(false, true);
+            Check("monitor background service expired 61s, network still cached",
+                svcBg.Calls == svcBgCalls + 1 && netBg.Calls == netBgCalls,
+                svcBg.Calls + "|" + svcBgCalls + "|" + netBg.Calls + "|" + netBgCalls);
+            apiBg.Processes.Add(FakeProcessApi.Proc("winws2", 900));
+            bg.GetBypassSnapshot(false, true);
+            Check("monitor background pid change requery", svcBg.Calls == svcBgCalls + 2, svcBg.Calls + "|" + svcBgCalls);
+            nowBg = nowBg.AddSeconds(60);
+            bg.GetBypassSnapshot(false, true);
+            bg.GetNetworkStatus(false, true);
+            Check("monitor background network expired 121s", netBg.Calls == netBgCalls + 1, netBg.Calls + "|" + netBgCalls);
+            bg.GetNetworkStatus(true, true);
+            Check("monitor background network force", netBg.Calls == netBgCalls + 2, netBg.Calls + "|" + netBgCalls);
+            int svcFgCalls = svcBg.Calls;
+            bg.GetBypassSnapshot(false, false);
+            Check("monitor foreground service after background call", svcBg.Calls == svcFgCalls, svcBg.Calls + "|" + svcFgCalls);
         }
 
         // ---------------------------------------------------------------- stopper

@@ -403,6 +403,7 @@ namespace ZapretTray.Tests
         public FakeProcessApi Processes = new FakeProcessApi();
         public FakeServiceProbe Services = new FakeServiceProbe();
         public FakeNetworkProvider Network = new FakeNetworkProvider();
+        public Func<DateTime> Clock;
         public FakeEngineHost Engine = new FakeEngineHost();
         public FakeDiscordController Discord = new FakeDiscordController();
         public FakeProbeService Probe = new FakeProbeService();
@@ -454,9 +455,10 @@ namespace ZapretTray.Tests
             // WinForms-формы, созданные в других группах тестов, могли установить WindowsFormsSynchronizationContext;
             // в консольном harness без цикла сообщений PostToUi должен выполняться синхронно.
             SynchronizationContext.SetSynchronizationContext(null);
-            BypassMonitor monitor = new BypassMonitor(Processes, Services, Network);
+            Func<DateTime> clock = Clock ?? (delegate { return DateTime.UtcNow; });
+            BypassMonitor monitor = new BypassMonitor(Processes, Services, Network, clock, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30));
             Stopper = new BypassStopper(Processes, Services, TimeSpan.FromMilliseconds(200), 5, delegate (int ms) { });
-            Controller = new AppController(Settings, Active, Engine, monitor, Stopper, Hosts, Discord, LocalAppData, null, null, Probe, Updates,
+            Controller = new AppController(Settings, Active, Engine, monitor, Stopper, Hosts, Discord, LocalAppData, clock, null, Probe, Updates,
                 Flowseal, SelfUpdate, Autostart, Chain);
             Controller.OperationCompleted += delegate (object s, OperationOutcomeEventArgs e)
             {
