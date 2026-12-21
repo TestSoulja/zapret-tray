@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 using ZapretTray.Core;
@@ -1326,6 +1328,164 @@ namespace ZapretTray.Tests
                 iconSource.Contains("Форма всегда одна, статус — только цвет индикатора") &&
                 !iconSource.Contains("TrayIconKind.ServiceManaged:") == false || iconSource.Contains("TrayIconKind.ServiceManaged"));
             Check("icon-static png sheet exists", File.Exists(Path.Combine(Path.Combine(_root, "docs"), "screenshots", "tray-icons-100.png")));
+        }
+
+        // ================================================================ 0.5.1: багфикс
+
+        [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+        private static extern IntPtr BugfixSendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        private static void TestBugfix051(string tmp)
+        {
+            // ---------- 0. Пометка «Пины hosts»: найденный блок — инфо-марка «i», не «!».
+            Eq("bugfix mark info char", "i", new CheckRow { Mark = CheckMark.Info }.MarkText);
+            Eq("bugfix mark warn char stays", "!", new CheckRow { Mark = CheckMark.Warn }.MarkText);
+            Check("bugfix mark info blue", Theme.MarkInfo == Theme.AccentBlue && Theme.MarkColor(CheckMark.Info) == Theme.AccentBlue &&
+                Theme.MarkColor(CheckMark.Warn) == Theme.MarkWarn && Theme.MarkColor(CheckMark.Ok) == Theme.MarkOk &&
+                Theme.MarkColor(CheckMark.Fail) == Theme.MarkFail && Theme.MarkColor(CheckMark.None) == Theme.MarkNone);
+            Check("bugfix mark info contrast", Theme.ContrastRatio(Theme.MarkInfo, Theme.CardBackground) >= 4.5,
+                Theme.ContrastRatio(Theme.MarkInfo, Theme.CardBackground).ToString("0.00"));
+            {
+                AppState s = VerdictBase();
+                s.Hosts = new HostsBlockStatus
+                {
+                    Available = true,
+                    HasBlock = true,
+                    BlockCount = 1,
+                    HostLineCount = 2,
+                    Addresses = new List<string> { "162.159.141.232", "162.159.131.233" }
+                };
+                StatusVerdict v = VerdictOf(s);
+                CheckRow row = CheckRowById(v, "hosts");
+                Eq("bugfix hosts found mark info", "i", row.MarkText);
+                Check("bugfix hosts found mark info enum", row.Mark == CheckMark.Info);
+                Eq("bugfix hosts found text", "блок найден: строк 2, адресов 2 — можно удалить кнопкой „Удалить пины из hosts“", row.Status);
+                Check("bugfix hosts found verdict green", v.Color == StatusColor.Green, v.Color.ToString());
+                s.Hosts = new HostsBlockStatus
+                {
+                    Available = true,
+                    HasBlock = true,
+                    BlockCount = 2,
+                    HostLineCount = 3,
+                    Addresses = new List<string> { "1.1.1.1" }
+                };
+                CheckRow multi = CheckRowById(VerdictOf(s), "hosts");
+                Eq("bugfix hosts multiple mark info", "i", multi.MarkText);
+                Eq("bugfix hosts multiple text", "блок найден: блоков 2, строк 3, адресов 1 — можно удалить кнопкой „Удалить пины из hosts“", multi.Status);
+                s.Hosts = new HostsBlockStatus { Available = true, HasBlock = false, Addresses = new List<string>() };
+                CheckRow none = CheckRowById(VerdictOf(s), "hosts");
+                Check("bugfix hosts not found ok", none.Mark == CheckMark.Ok && none.MarkText == "✓" && none.Status == "блок не найден",
+                    none.MarkText + "|" + none.Status);
+                s.Hosts = new HostsBlockStatus { Available = false, Error = "нет доступа" };
+                CheckRow fail = CheckRowById(VerdictOf(s), "hosts");
+                Check("bugfix hosts unavailable fail", fail.Mark == CheckMark.Fail && fail.MarkText == "✕" &&
+                    fail.Status == "не удалось прочитать: нет доступа", fail.MarkText + "|" + fail.Status);
+                // Прочие предупреждения остаются «!» (служба установлена).
+                AppState sw = VerdictBase();
+                sw.InstalledZapretService = true;
+                CheckRow svc = CheckRowById(VerdictOf(sw), "service");
+                Check("bugfix service still warn", svc.Mark == CheckMark.Warn && svc.MarkText == "!", svc.MarkText);
+            }
+
+            // ---------- 2. Порядок блоков и 1. Колесо мыши над ComboBox/чекбоксами/кнопками/карточкой.
+            using (Icon appIcon = IconFactory.CreateAppIcon(32))
+            {
+                using (StatusForm form = new StatusForm(appIcon, 1.0f, 1.0f))
+                {
+                    form.StartPosition = FormStartPosition.Manual;
+                    form.Location = new Point(-32000, -32000);
+                    form.ClientSize = new Size(720, 620);
+                    form.Show();
+                    AppState state = UiState3();
+                    state.Updates = FakeUpdateCheckService.UpToDate();
+                    if (!state.Configs.Contains("general.bat")) state.Configs.Add("general.bat");
+                    if (!state.Configs.Contains("general (ALT 10).bat")) state.Configs.Add("general (ALT 10).bat");
+                    StatusEvaluator.Evaluate(state);
+                    form.Bind(state);
+                    Application.DoEvents();
+
+                    FieldInfo checksF = typeof(StatusForm).GetField("_checksCard", BindingFlags.Instance | BindingFlags.NonPublic);
+                    FieldInfo actionsF = typeof(StatusForm).GetField("_actionsCard", BindingFlags.Instance | BindingFlags.NonPublic);
+                    FieldInfo detailsF = typeof(StatusForm).GetField("_detailsCard", BindingFlags.Instance | BindingFlags.NonPublic);
+                    FieldInfo updatesF = typeof(StatusForm).GetField("_updatesCard", BindingFlags.Instance | BindingFlags.NonPublic);
+                    CardPanel checksCard = (CardPanel)checksF.GetValue(form);
+                    CardPanel actionsCard = (CardPanel)actionsF.GetValue(form);
+                    CardPanel detailsCard = (CardPanel)detailsF.GetValue(form);
+                    CardPanel updatesCard = (CardPanel)updatesF.GetValue(form);
+                    Check("bugfix block order positions", checksCard.Top < actionsCard.Top && actionsCard.Top < detailsCard.Top && detailsCard.Top < updatesCard.Top,
+                        checksCard.Top + " < " + actionsCard.Top + " < " + detailsCard.Top + " < " + updatesCard.Top);
+                    Check("bugfix block order gap no overlap", checksCard.Bottom <= actionsCard.Top && actionsCard.Bottom <= detailsCard.Top && detailsCard.Bottom <= updatesCard.Top,
+                        checksCard.Bottom + "|" + actionsCard.Bottom + "|" + detailsCard.Bottom);
+                    Check("bugfix block order titles", checksCard.AccessibleName == Strings.CardChecksTitle && actionsCard.AccessibleName == Strings.CardActionsTitle &&
+                        detailsCard.AccessibleName == Strings.GroupState && updatesCard.AccessibleName == Strings.CardUpdatesTitle,
+                        checksCard.AccessibleName + "|" + actionsCard.AccessibleName + "|" + detailsCard.AccessibleName + "|" + updatesCard.AccessibleName);
+                    Check("bugfix block order tab indexes", checksCard.TabIndex == 0 && actionsCard.TabIndex == 1 &&
+                        detailsCard.TabIndex == 2 && updatesCard.TabIndex == 3,
+                        checksCard.TabIndex + "|" + actionsCard.TabIndex + "|" + detailsCard.TabIndex + "|" + updatesCard.TabIndex);
+                    Panel content = checksCard.Parent as Panel;
+                    Check("bugfix block order children", content != null &&
+                        content.Controls.GetChildIndex(actionsCard) < content.Controls.GetChildIndex(detailsCard) &&
+                        content.Controls.GetChildIndex(detailsCard) < content.Controls.GetChildIndex(updatesCard),
+                        content == null ? "no parent" : content.Controls.GetChildIndex(actionsCard) + "|" + content.Controls.GetChildIndex(detailsCard) + "|" + content.Controls.GetChildIndex(updatesCard));
+
+                    // Закрытый ComboBox: колесо не меняет SelectedIndex и прокручивает страницу.
+                    ComboBox combo = form.ConfigCombo;
+                    Check("bugfix combo visible", combo.Visible && combo.Items.Count >= 2, "visible=" + combo.Visible + " items=" + combo.Items.Count);
+                    int startIndex = combo.SelectedIndex;
+                    if (startIndex < 0) { combo.SelectedIndex = 0; startIndex = combo.SelectedIndex; }
+                    IntPtr wheelDown = new IntPtr(unchecked((int)((-120 & 0xFFFF) << 16)));
+                    IntPtr wheelUp = new IntPtr(unchecked((int)((120 & 0xFFFF) << 16)));
+                    form.ScrollY = 0;
+                    Application.DoEvents();
+                    BugfixSendMessage(combo.Handle, Theme.WM_MOUSEWHEEL, wheelDown, IntPtr.Zero);
+                    Application.DoEvents();
+                    EqInt("bugfix combo wheel keeps selected index", startIndex, combo.SelectedIndex);
+                    Check("bugfix combo wheel scrolls page", form.ScrollY > 0, "scrollY=" + form.ScrollY + " max=" + form.MaxScrollY);
+
+                    // Колесо над «Закрепить этот ALT», «Автозапуск…», кнопками и карточкой прокручивает окно.
+                    Control[] wheelTargets = new Control[] { form.PinCheck, form.AutostartCheck, form.AutoSelectButton, form.ProbeButton, checksCard };
+                    string[] wheelNames = new string[] { "pin check", "autostart check", "auto button", "probe button", "card" };
+                    for (int i = 0; i < wheelTargets.Length; i++)
+                    {
+                        Control target = wheelTargets[i];
+                        form.ScrollY = 0;
+                        Application.DoEvents();
+                        BugfixSendMessage(target.Handle, Theme.WM_MOUSEWHEEL, wheelDown, IntPtr.Zero);
+                        Application.DoEvents();
+                        Check("bugfix wheel scrolls page over " + wheelNames[i], form.ScrollY > 0, "scrollY=" + form.ScrollY + " max=" + form.MaxScrollY);
+                    }
+                    // Колесо вверх возвращает страницу обратно; над ComboBox индекс тоже не меняется.
+                    form.ScrollY = Math.Min(120, form.MaxScrollY);
+                    if (form.ScrollY < 10) form.ScrollY = Math.Max(0, form.MaxScrollY);
+                    int beforeUp = form.ScrollY;
+                    form.PinCheck.Focus();
+                    BugfixSendMessage(form.PinCheck.Handle, Theme.WM_MOUSEWHEEL, wheelUp, IntPtr.Zero);
+                    Application.DoEvents();
+                    Check("bugfix wheel up over pin check", form.ScrollY < beforeUp, beforeUp + " -> " + form.ScrollY);
+                    int idxBeforeUp = combo.SelectedIndex;
+                    BugfixSendMessage(combo.Handle, Theme.WM_MOUSEWHEEL, wheelUp, IntPtr.Zero);
+                    Application.DoEvents();
+                    EqInt("bugfix combo wheel up keeps index", idxBeforeUp, combo.SelectedIndex);
+
+                    // Guard исходников 0.5.1.
+                    string appDir = Path.Combine(Path.Combine(_root, "src"), "ZapretTray");
+                    string themeSource = File.ReadAllText(Path.Combine(Path.Combine(appDir, "UI"), "Theme.cs"), Encoding.UTF8);
+                    string statusSource = File.ReadAllText(Path.Combine(Path.Combine(appDir, "UI"), "StatusForm.cs"), Encoding.UTF8);
+                    string evalSource = File.ReadAllText(Path.Combine(Path.Combine(appDir, "Core"), "StatusEvaluator.cs"), Encoding.UTF8);
+                    Check("bugfix combo wndproc guard", themeSource.Contains("m.Msg == Theme.WM_MOUSEWHEEL && !DroppedDown") &&
+                        themeSource.Contains("ForwardWheelToScrollParent") &&
+                        themeSource.Contains("SendMessage(scroll.Handle, WM_MOUSEWHEEL, wParam, lParam)"));
+                    int actionPos = statusSource.IndexOf("// ---------- «Действия» (0.5.1: над «Состоянием») ----------", StringComparison.Ordinal);
+                    int detailsPos = statusSource.IndexOf("// ---------- «Состояние» (бывшие «Подробности») ----------", StringComparison.Ordinal);
+                    int updatesPos = statusSource.IndexOf("// ---------- «Обновления и запуск» ----------", StringComparison.Ordinal);
+                    Check("bugfix order layout guard", actionPos > 0 && detailsPos > actionPos && updatesPos > detailsPos,
+                        actionPos + "|" + detailsPos + "|" + updatesPos);
+                    Check("bugfix order child index guard", statusSource.Contains("_content.Controls.SetChildIndex(_actionsCard, 2);"));
+                    Check("bugfix hosts mark info source", evalSource.Contains("CheckMark.Info") && evalSource.Contains("Strings.MarkInfo"));
+                    form.AllowClose = true;
+                    form.Close();
+                }
+            }
         }
 
         private static Bitmap CompositeOn(Bitmap icon, Color background)

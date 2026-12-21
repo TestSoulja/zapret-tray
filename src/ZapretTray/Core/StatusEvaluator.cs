@@ -18,6 +18,8 @@ namespace ZapretTray.Core
     {
         None,
         Ok,
+        /// <summary>0.5.1: нейтральная информационная марка (синяя «i»), не предупреждение.</summary>
+        Info,
         Warn,
         Fail
     }
@@ -47,6 +49,7 @@ namespace ZapretTray.Core
                 switch (Mark)
                 {
                     case CheckMark.Ok: return Strings.MarkOk;
+                    case CheckMark.Info: return Strings.MarkInfo;
                     case CheckMark.Warn: return Strings.MarkWarn;
                     case CheckMark.Fail: return Strings.MarkFail;
                     default: return Strings.MarkNone;
@@ -587,7 +590,8 @@ namespace ZapretTray.Core
             string status = h.BlockCount > 1
                 ? string.Format(Strings.CheckHostsFoundMultipleFormat, h.BlockCount, h.HostLineCount, addresses)
                 : string.Format(Strings.CheckHostsFoundFormat, h.HostLineCount, addresses);
-            return MakeRow("hosts", Strings.CheckHosts, CheckMark.Warn, status, time);
+            // 0.5.1: найденный блок пинов — не проблема, а инфо-состояние; в вердикте не учитывается.
+            return MakeRow("hosts", Strings.CheckHosts, CheckMark.Info, status, time);
         }
 
         private static CheckRow BuildDiscordCheck(ProbeResults probe, bool hasResult, bool stale, DiscordProbeStatus discord, DateTime localNow)

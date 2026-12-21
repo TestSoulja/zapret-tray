@@ -2916,10 +2916,10 @@ namespace ZapretTray.Tests
 
             Check("s3 tray uptodate op", ht.RunOp(delegate { return ct.TryCheckTrayUpdate(); }));
             Check("s3 tray uptodate outcome", ht.LastOutcome != null && ht.LastOutcome.Kind == OperationKind.SelfUpdate && ht.LastOutcome.IsSuccess &&
-                ht.LastOutcome.Title == Strings.UpdateTrayNoChangeTitle && ht.LastOutcome.Message == "Zapret Tray: 0.5.0 — актуально" &&
+                ht.LastOutcome.Title == Strings.UpdateTrayNoChangeTitle && ht.LastOutcome.Message == "Zapret Tray: 0.5.1 — актуально" &&
                 !ht.LastOutcome.IsHandoff, ht.LastOutcome.Title + "|" + ht.LastOutcome.Message);
             Check("s3 tray uptodate state", ct.State.Updates.ZapretTray.State == UpdateState.UpToDate &&
-                ct.State.Updates.ZapretTray.Message == "Zapret Tray: 0.5.0 — актуально" && !ct.State.Updates.ZapretTray.InstallInNextStep &&
+                ct.State.Updates.ZapretTray.Message == "Zapret Tray: 0.5.1 — актуально" && !ct.State.Updates.ZapretTray.InstallInNextStep &&
                 su.CheckCalls == 1 && su.InstallCalls == 0 && !ct.State.IsBusy, ct.State.Updates.ZapretTray.Message);
 
             su.CheckHandler = delegate { return FakeSelfUpdateService.Available("0.4.0"); };

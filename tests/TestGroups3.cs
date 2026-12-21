@@ -1209,10 +1209,10 @@ namespace ZapretTray.Tests
                 AppState s = VerdictBase();
                 s.Hosts = new HostsBlockStatus { HasBlock = true, HostLineCount = 2, BlockCount = 1, Addresses = new List<string> { "162.159.141.232", "162.159.131.233" } };
                 StatusVerdict v = VerdictOf(s);
-                Eq("verdict hosts found row", "Пины hosts|!|блок найден: строк 2, адресов 2|12:34:56", CheckById(v, "hosts"));
+                Eq("verdict hosts found row", "Пины hosts|i|блок найден: строк 2, адресов 2 — можно удалить кнопкой „Удалить пины из hosts“|12:34:56", CheckById(v, "hosts"));
                 Check("verdict hosts found still green", v.Color == StatusColor.Green, v.Color.ToString());
                 s.Hosts = new HostsBlockStatus { HasBlock = true, HostLineCount = 3, BlockCount = 2, Addresses = new List<string> { "1.1.1.1" } };
-                Eq("verdict hosts multiple row", "Пины hosts|!|блок найден: блоков 2, строк 3, адресов 1|12:34:56", CheckById(VerdictOf(s), "hosts"));
+                Eq("verdict hosts multiple row", "Пины hosts|i|блок найден: блоков 2, строк 3, адресов 1 — можно удалить кнопкой „Удалить пины из hosts“|12:34:56", CheckById(VerdictOf(s), "hosts"));
                 s.Hosts = new HostsBlockStatus { Available = false, Error = "нет доступа" };
                 Eq("verdict hosts unavailable row", "Пины hosts|✕|не удалось прочитать: нет доступа|12:34:56", CheckById(VerdictOf(s), "hosts"));
                 Check("verdict hosts unavailable still green", VerdictOf(s).Color == StatusColor.Green);

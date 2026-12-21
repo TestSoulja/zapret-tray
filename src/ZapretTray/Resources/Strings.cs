@@ -329,6 +329,7 @@ namespace ZapretTray
         public const string CheckDiscord = "Discord-медиа";
         public const string CheckYoutube = "YouTube (сайт)";
         public const string MarkOk = "✓";
+        public const string MarkInfo = "i";
         public const string MarkWarn = "!";
         public const string MarkFail = "✕";
         public const string MarkNone = "—";
@@ -352,8 +353,9 @@ namespace ZapretTray
         public const string CheckServiceInstalledRunningFormat = "установлена, запущена (PID {0})";
         public const string CheckServiceRunningBypassFormat = "управляет обходом (PID {0})";
         public const string CheckHostsNotFound = "блок не найден";
-        public const string CheckHostsFoundFormat = "блок найден: строк {0}, адресов {1}";
-        public const string CheckHostsFoundMultipleFormat = "блок найден: блоков {0}, строк {1}, адресов {2}";
+        // 0.5.1: найденный блок пинов — инфо-состояние (синяя «i»), не предупреждение.
+        public const string CheckHostsFoundFormat = "блок найден: строк {0}, адресов {1} — можно удалить кнопкой „Удалить пины из hosts“";
+        public const string CheckHostsFoundMultipleFormat = "блок найден: блоков {0}, строк {1}, адресов {2} — можно удалить кнопкой „Удалить пины из hosts“";
         public const string CheckHostsUnavailableFormat = "не удалось прочитать: {0}";
         public const string CheckDiscordOkFormat = "OK · HTTP {0} · {1} с";
         public const string CheckDiscordPartialFormat = "частично · HTTP {0} · {1} с";

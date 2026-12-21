@@ -7,8 +7,9 @@ using ZapretTray.Core;
 namespace ZapretTray.UI
 {
     /// <summary>
-    /// Окно статуса в тёмной теме 0.5.0: верхний баннер вердикта, карточка «Что проверено»,
-    /// подробности, обновления и действия. Только отображает AppState (вердикт считает Core)
+    /// Окно статуса в тёмной теме 0.5.1: верхний баннер вердикта, далее по порядку карточки
+    /// «Что проверено» → «Действия» → «Состояние» → «Обновления и запуск» (0.5.1: «Действия»
+    /// подняты над «Состоянием»). Только отображает AppState (вердикт считает Core)
     /// и поднимает события действий; бизнес-логики и подтверждений здесь нет.
     /// </summary>
     public sealed class StatusForm : Form
@@ -335,7 +336,7 @@ namespace ZapretTray.UI
             }
             _content.Controls.Add(_checksCard);
 
-            // ---------------- Карточка «Подробности» ----------------
+            // ---------------- Карточка «Состояние» ----------------
             _detailsCard = NewCard(Strings.GroupState);
             _detailsHeader = NewCardTitle(Strings.GroupState);
             _detailsCard.Controls.Add(_detailsHeader);
@@ -367,7 +368,7 @@ namespace ZapretTray.UI
             _lastLineRow = AddDetailRow(Strings.LabelLastLine, true, false);
             _content.Controls.Add(_detailsCard);
 
-            // ---------------- Карточка «Обновления» ----------------
+            // ---------------- Карточка «Обновления и запуск» ----------------
             _updatesCard = NewCard(Strings.CardUpdatesTitle);
             _updatesHeader = NewCardTitle(Strings.CardUpdatesTitle);
             _updatesTime = NewLabel("", _smallFont, Theme.TextMuted, ContentAlignment.MiddleRight, true);
@@ -462,6 +463,15 @@ namespace ZapretTray.UI
             foreach (FlatButton b in allButtons) _actionsCard.Controls.Add(b);
             _actionsCard.Controls.Add(_cancelAutoSelectButton);
             _content.Controls.Add(_actionsCard);
+
+            // 0.5.1: порядок блоков «Что проверено» → «Действия» → «Состояние» → «Обновления и запуск».
+            // Карточки созданы в порядке checks/details/updates/actions; переставляем «Действия» третьими
+            // (после «Что проверено»), чтобы z-порядок и обход по Tab совпадали с визуальным порядком.
+            _content.Controls.SetChildIndex(_actionsCard, 2);
+            _checksCard.TabIndex = 0;
+            _actionsCard.TabIndex = 1;
+            _detailsCard.TabIndex = 2;
+            _updatesCard.TabIndex = 3;
 
             _scroll.Controls.Add(_content);
 
@@ -794,7 +804,20 @@ namespace ZapretTray.UI
                 }
                 y += checksH + gap;
 
-                // ---------- «Подробности» ----------
+                // ---------- «Действия» (0.5.1: над «Состоянием») ----------
+                int actionsPadTop = cardPad + headerH + Px(4);
+                _actionsHeader.SetBounds(innerLeftPad, cardPad, innerW, headerH);
+                List<ButtonRow> actionRows = new List<ButtonRow>();
+                actionRows.Add(new ButtonRow(_autoSelectButton, _startButton, _stopButton, _probeButton));
+                actionRows.Add(new ButtonRow(_restartDiscordButton, _removePinsButton, _chooseFolderButton));
+                actionRows.Add(new ButtonRow(_openFolderButton, _openLogButton));
+                if (_cancelAutoSelectButton.Visible) actionRows.Add(new ButtonRow(_cancelAutoSelectButton));
+                int buttonsH = LayoutButtonRows(innerLeftPad, actionsPadTop, innerW, actionRows.ToArray());
+                int actionsH = actionsPadTop + buttonsH + cardPad;
+                _actionsCard.SetBounds(cardX, y, cardW, actionsH);
+                y += actionsH + gap;
+
+                // ---------- «Состояние» (бывшие «Подробности») ----------
                 int captionW = Px(208);
                 int valueX = innerLeftPad + captionW + Px(8);
                 int valueW = Math.Max(Px(120), innerW - captionW - Px(8));
@@ -908,21 +931,7 @@ namespace ZapretTray.UI
                 _updatesCard.SetBounds(cardX, y, cardW, updatesH);
                 _updatesHeader.SetBounds(innerLeftPad, cardPad, Math.Max(0, innerW - timeW - colGap), headerH);
                 _updatesTime.SetBounds(innerLeftPad + innerW - timeW, cardPad + Px(2), timeW, headerH - Px(2));
-                y += updatesH + gap;
-
-                // ---------- «Действия» ----------
-                int actionsPadTop = cardPad + headerH + Px(4);
-                _actionsHeader.SetBounds(innerLeftPad, cardPad, innerW, headerH);
-                List<ButtonRow> actionRows = new List<ButtonRow>();
-                actionRows.Add(new ButtonRow(_autoSelectButton, _startButton, _stopButton, _probeButton));
-                actionRows.Add(new ButtonRow(_restartDiscordButton, _removePinsButton, _chooseFolderButton));
-                actionRows.Add(new ButtonRow(_openFolderButton, _openLogButton));
-                if (_cancelAutoSelectButton.Visible) actionRows.Add(new ButtonRow(_cancelAutoSelectButton));
-                int buttonsH = LayoutButtonRows(innerLeftPad, actionsPadTop, innerW, actionRows.ToArray());
-                int actionsH = actionsPadTop + buttonsH + cardPad;
-                _actionsCard.SetBounds(cardX, y, cardW, actionsH);
-                // Кнопки — дочерние элементы карточки, поэтому их координаты относительно неё.
-                y += actionsH + pad;
+                y += updatesH + pad;
 
                 int newW = formW;
                 int newH = y;

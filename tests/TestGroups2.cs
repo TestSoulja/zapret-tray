@@ -95,10 +95,12 @@ namespace ZapretTray.Tests
 
             // Check marks and colors.
             Eq("mark ok", "✓", new CheckRow { Mark = CheckMark.Ok }.MarkText);
+            Eq("mark info", "i", new CheckRow { Mark = CheckMark.Info }.MarkText);
             Eq("mark warn", "!", new CheckRow { Mark = CheckMark.Warn }.MarkText);
             Eq("mark fail", "✕", new CheckRow { Mark = CheckMark.Fail }.MarkText);
             Eq("mark none", "—", new CheckRow { Mark = CheckMark.None }.MarkText);
-            Check("mark colors distinct", Theme.MarkOk != Theme.MarkWarn && Theme.MarkWarn != Theme.MarkFail && Theme.MarkFail != Theme.MarkNone);
+            Check("mark colors distinct", Theme.MarkOk != Theme.MarkInfo && Theme.MarkInfo != Theme.MarkWarn && Theme.MarkWarn != Theme.MarkFail &&
+                Theme.MarkFail != Theme.MarkNone && Theme.MarkInfo == Theme.AccentBlue && Theme.MarkColor(CheckMark.Info) == Theme.MarkInfo);
             Eq("short discord ok", "OK", StatusEvaluator.DiscordShortState(ProbeConstants.StateOk));
             Eq("short discord partial", "частично", StatusEvaluator.DiscordShortState(ProbeConstants.StatePartial));
             Eq("short discord failed", "не отвечает", StatusEvaluator.DiscordShortState(ProbeConstants.StateFailed));

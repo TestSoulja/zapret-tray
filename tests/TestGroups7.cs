@@ -113,6 +113,7 @@ namespace ZapretTray.Tests
             DarkColorEq("accent blue", "#5A9BFF", Theme.AccentBlue);
             DarkColorEq("accent neutral", "#7F93B0", Theme.AccentNeutral);
             DarkColorEq("mark ok", "#36CC86", Theme.MarkOk);
+            DarkColorEq("mark info", "#5A9BFF", Theme.MarkInfo);
             DarkColorEq("mark warn", "#F5B942", Theme.MarkWarn);
             DarkColorEq("mark fail", "#F06565", Theme.MarkFail);
             DarkColorEq("mark none", "#7F93B0", Theme.MarkNone);
@@ -216,8 +217,8 @@ namespace ZapretTray.Tests
             DarkContrastPair("banner gray title", gray.Title, gray.Background, 4.5);
             DarkContrastPair("banner gray text", gray.Text, gray.Background, 4.5);
 
-            // Марки проверок ✓ / ! / ✕ / — на карточке и на фоне окна.
-            foreach (CheckMark m in new CheckMark[] { CheckMark.Ok, CheckMark.Warn, CheckMark.Fail, CheckMark.None })
+            // Марки проверок ✓ / i / ! / ✕ / — на карточке и на фоне окна.
+            foreach (CheckMark m in new CheckMark[] { CheckMark.Ok, CheckMark.Info, CheckMark.Warn, CheckMark.Fail, CheckMark.None })
             {
                 Color mc = Theme.MarkColor(m);
                 DarkContrastPair("mark " + m + " on card", mc, Theme.CardBackground, 4.5);

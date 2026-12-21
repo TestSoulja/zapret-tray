@@ -576,6 +576,7 @@ namespace ZapretTray.Tests
             RunGroup("dialogs", TestDialogs);
             RunGroup("geometry", TestGeometry);
             RunGroup("icons-static", TestIconsStatic);
+            RunGroup("bugfix-051", TestBugfix051);
             }
             catch (Exception ex)
             {

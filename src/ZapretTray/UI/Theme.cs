@@ -80,6 +80,7 @@ namespace ZapretTray.UI
 
         // ------------------------------------------------------------ марки проверок и текст-статусы
         public static readonly Color MarkOk = Color.FromArgb(0x36, 0xCC, 0x86);           // #36CC86
+        public static readonly Color MarkInfo = Color.FromArgb(0x5A, 0x9B, 0xFF);         // #5A9BFF — инфо-марка «i» (0.5.1)
         public static readonly Color MarkWarn = Color.FromArgb(0xF5, 0xB9, 0x42);         // #F5B942
         public static readonly Color MarkFail = Color.FromArgb(0xF0, 0x65, 0x65);         // #F06565
         public static readonly Color MarkNone = Color.FromArgb(0x7F, 0x93, 0xB0);         // #7F93B0
@@ -108,6 +109,37 @@ namespace ZapretTray.UI
 
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
         private static extern int SetWindowTheme(IntPtr hwnd, string subAppName, string subIdList);
+
+        [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+        private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        /// <summary>WM_MOUSEWHEEL: колесо мыши.</summary>
+        public const int WM_MOUSEWHEEL = 0x020A;
+
+        /// <summary>
+        /// 0.5.1: передать WM_MOUSEWHEEL ближайшему родителю с AutoScroll (окну статуса), чтобы колесо
+        /// над ComboBox/чекбоксом/кнопкой/карточкой прокручивало страницу, а не терялось и не меняло ALT.
+        /// </summary>
+        public static bool ForwardWheelToScrollParent(Control source, IntPtr wParam, IntPtr lParam)
+        {
+            if (source == null) return false;
+            try
+            {
+                Control parent = source.Parent;
+                while (parent != null)
+                {
+                    ScrollableControl scroll = parent as ScrollableControl;
+                    if (scroll != null && scroll.AutoScroll && scroll.IsHandleCreated)
+                    {
+                        SendMessage(scroll.Handle, WM_MOUSEWHEEL, wParam, lParam);
+                        return true;
+                    }
+                    parent = parent.Parent;
+                }
+            }
+            catch (Exception) { }
+            return false;
+        }
 
         private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
         private const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
@@ -236,6 +268,7 @@ namespace ZapretTray.UI
             switch (mark)
             {
                 case CheckMark.Ok: return MarkOk;
+                case CheckMark.Info: return MarkInfo;
                 case CheckMark.Warn: return MarkWarn;
                 case CheckMark.Fail: return MarkFail;
                 default: return MarkNone;
@@ -362,6 +395,17 @@ namespace ZapretTray.UI
         {
             Invalidate();
             base.OnLostFocus(e);
+        }
+
+        // 0.5.1: колесо над кнопкой прокручивает окно статуса, а не теряется.
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Theme.WM_MOUSEWHEEL && Theme.ForwardWheelToScrollParent(this, m.WParam, m.LParam))
+            {
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
         }
 
         protected override void OnPaint(PaintEventArgs pevent)
@@ -497,6 +541,17 @@ namespace ZapretTray.UI
             base.OnLostFocus(e);
         }
 
+        // 0.5.1: колесо над чекбоксом прокручивает окно статуса, а не теряется.
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Theme.WM_MOUSEWHEEL && Theme.ForwardWheelToScrollParent(this, m.WParam, m.LParam))
+            {
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
         protected override void OnPaint(PaintEventArgs pevent)
         {
             Graphics g = pevent.Graphics;
@@ -564,6 +619,17 @@ namespace ZapretTray.UI
             // Дочерние элементы (кнопки, подписи) рисуют фон по BackColor родителя; он равен фону карточки.
             BackColor = Theme.CardBackground;
             Margin = new Padding(0);
+        }
+
+        // 0.5.1: колесо над карточкой (и над её подписями) прокручивает окно статуса.
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Theme.WM_MOUSEWHEEL && Theme.ForwardWheelToScrollParent(this, m.WParam, m.LParam))
+            {
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -835,6 +901,14 @@ namespace ZapretTray.UI
 
         protected override void WndProc(ref Message m)
         {
+            // 0.5.1: закрытый ComboBox не меняет выбранный ALT колесом мыши — колесо уходит
+            // родителю (окну статуса) для прокрутки страницы; раскрытый список ведёт себя обычно.
+            if (m.Msg == Theme.WM_MOUSEWHEEL && !DroppedDown)
+            {
+                Theme.ForwardWheelToScrollParent(this, m.WParam, m.LParam);
+                m.Result = IntPtr.Zero;
+                return;
+            }
             base.WndProc(ref m);
             if (!IsHandleCreated) return;
             if (m.Msg == 0x000F)
