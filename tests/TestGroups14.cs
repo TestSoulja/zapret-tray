@@ -23,14 +23,14 @@ namespace ZapretTray.Tests
             string readme = File.ReadAllText(Path.Combine(_root, "README.md"), Encoding.UTF8);
 
             // ---------- Версия 0.6.7.
-            Eq("067 app version", "1.2.0", AppInfo.Version);
+            Eq("067 app version", "1.2.1", AppInfo.Version);
             string appDir = Path.Combine(Path.Combine(_root, "src"), "ZapretTray");
             string manifest = File.ReadAllText(Path.Combine(appDir, "app.manifest"), Encoding.UTF8);
             string program = File.ReadAllText(Path.Combine(appDir, "Program.cs"), Encoding.UTF8);
-            Check("067 manifest version", manifest.Contains("version=\"1.2.0.0\""));
-            Check("067 program version", program.Contains("AssemblyVersion(\"1.2.0.0\")") &&
-                program.Contains("AssemblyFileVersion(\"1.2.0.0\")") &&
-                program.Contains("AssemblyInformationalVersion(\"1.2.0\")"), program);
+            Check("067 manifest version", manifest.Contains("version=\"1.2.1.0\""));
+            Check("067 program version", program.Contains("AssemblyVersion(\"1.2.1.0\")") &&
+                program.Contains("AssemblyFileVersion(\"1.2.1.0\")") &&
+                program.Contains("AssemblyInformationalVersion(\"1.2.1\")"), program);
 
             // ---------- SVG: никаких textLength/lengthAdjust, натуральный шаг моноширинного шрифта.
             Check("067 logo svg no textLength", svg.IndexOf("textLength", StringComparison.OrdinalIgnoreCase) < 0);
@@ -125,8 +125,9 @@ namespace ZapretTray.Tests
             }
             Check("067 readme logo removed in 068", !logoImg.Success && readme.Contains("docs/zapret-tray-overview.svg"), logoImg.Value + " w=" + imgW);
             Check("067 readme version 100", readme.Contains("**1.1.0**") && readme.Contains("e27918f") &&
-                featuresDoc.Contains("**Статус:** 1.2.0") && featuresDoc.Contains("версия 1.2.0") &&
-                checklistsDoc.Contains("Ручной чек-лист 1.2.0") && checklistsDoc.Contains("Ручной чек-лист 1.1.0") &&
+                featuresDoc.Contains("**Статус:** 1.2.1") && featuresDoc.Contains("версия 1.2.1") &&
+                checklistsDoc.Contains("Ручной чек-лист 1.2.1") && checklistsDoc.Contains("Ручной чек-лист 1.2.0") &&
+                checklistsDoc.Contains("Ручной чек-лист 1.1.0") &&
                 featuresDoc.Contains("#121821"));
             string ss = screenshotsDoc;
             Check("067 readme screenshots current 068", ss.Length > 500 && ss.Contains("0.6.8") &&

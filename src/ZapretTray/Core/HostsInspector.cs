@@ -101,17 +101,43 @@ namespace ZapretTray.Core
                     bytes = memory.ToArray();
                 }
 
-                string text;
-                if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
-                    text = Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
-                else
-                    text = Encoding.Default.GetString(bytes);
-                return InspectText(text);
+                return InspectLines(ParseLines(bytes));
             }
             catch (Exception ex)
             {
                 return new HostsBlockStatus { Available = false, Error = ex.Message };
             }
+        }
+
+        internal sealed class FileLine
+        {
+            internal int Start;
+            internal int End;
+            internal string Text;
+        }
+
+        // [Start, End) включает исходный перевод строки, но не BOM.
+        internal static List<FileLine> ParseLines(byte[] bytes)
+        {
+            if (Array.IndexOf(bytes, (byte)0) >= 0 ||
+                (bytes.Length >= 2 && ((bytes[0] == 0xff && bytes[1] == 0xfe) ||
+                                       (bytes[0] == 0xfe && bytes[1] == 0xff))))
+                throw new InvalidDataException(Strings.HostsUnsupportedFormat);
+
+            bool bom = bytes.Length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf;
+            Encoding encoding = bom ? Encoding.UTF8 : Encoding.Default;
+            List<FileLine> lines = new List<FileLine>();
+            int pos = bom ? 3 : 0;
+            while (pos < bytes.Length)
+            {
+                int start = pos;
+                while (pos < bytes.Length && bytes[pos] != '\r' && bytes[pos] != '\n') pos++;
+                string text = encoding.GetString(bytes, start, pos - start);
+                if (pos < bytes.Length && bytes[pos] == '\r') pos++;
+                if (pos < bytes.Length && bytes[pos] == '\n') pos++;
+                lines.Add(new FileLine { Start = start, End = pos, Text = text });
+            }
+            return lines;
         }
 
         public static bool IsRawGithubHost(string host)
@@ -129,8 +155,23 @@ namespace ZapretTray.Core
 
         public static HostsBlockStatus InspectText(string text)
         {
+            using (StringReader reader = new StringReader(text ?? ""))
+            {
+                List<string> lines = new List<string>();
+                string line;
+                while ((line = reader.ReadLine()) != null) lines.Add(line);
+                return InspectLines(lines);
+            }
+        }
+
+        internal static HostsBlockStatus InspectLines(IEnumerable<FileLine> lines)
+        {
+            return InspectLines(lines.Select(line => line.Text));
+        }
+
+        private static HostsBlockStatus InspectLines(IEnumerable<string> lines)
+        {
             HostsBlockStatus status = new HostsBlockStatus();
-            if (string.IsNullOrEmpty(text)) return status;
 
             bool inBlock = false;
             HashSet<string> addresses = new HashSet<string>(StringComparer.Ordinal);
@@ -138,11 +179,10 @@ namespace ZapretTray.Core
             List<string> addressOrder = new List<string>();
             List<string> nameOrder = new List<string>();
 
-            string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
-            string[] lines = normalized.Split('\n');
-            for (int index = 0; index < lines.Length; index++)
+            int lineNumber = 0;
+            foreach (string line in lines)
             {
-                string line = lines[index];
+                lineNumber++;
                 string trimmed = line.Trim();
                 if (string.Equals(trimmed, PinStart, StringComparison.OrdinalIgnoreCase))
                 {
@@ -207,7 +247,7 @@ namespace ZapretTray.Core
                 if (raw) status.RawGithubCount++;
                 if (pin) status.YtimgPinCount++;
                 HostsProblemLine problem = new HostsProblemLine();
-                problem.LineNumber = index + 1;
+                problem.LineNumber = lineNumber;
                 problem.Text = line;
                 problem.Kind = raw ? ProblemRawGithub : ProblemYtimgPin;
                 problem.Hosts = string.Join(", ", matched.ToArray());

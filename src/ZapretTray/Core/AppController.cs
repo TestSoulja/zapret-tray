@@ -160,6 +160,8 @@ namespace ZapretTray.Core
         public bool HostsReminderDisabled { get; set; }
         public bool CanToggleHostsReminder { get; set; }
         public string HostsReminderBlockedReason { get; set; }
+        // 1.2.1: ошибка сохранения настройки напоминаний (видна в UI и сбрасывается при успехе).
+        public string HostsReminderErrorText { get; set; }
         public bool CanFixHosts { get; set; }
         public string FixHostsBlockedReason { get; set; }
         public bool CanRestoreHosts { get; set; }
@@ -225,6 +227,7 @@ namespace ZapretTray.Core
             ChooseFolderBlockedReason = "";
             AutoSelectBlockedReason = "";
             HostsReminderBlockedReason = "";
+            HostsReminderErrorText = "";
             FixHostsBlockedReason = "";
             RestoreHostsBlockedReason = "";
             HostsBackupName = "";
@@ -815,6 +818,9 @@ namespace ZapretTray.Core
         private volatile string _lastEngineLine;
         private AppState _state;
         private bool _settingsWereCorrupt;
+        private SettingsLoadStatus _settingsLoadStatus;
+        private string _settingsLoadNotice;
+        private string _hostsReminderError;
         private ProbeResults _probeResults;
         private bool _probeStale;
         private bool _probeHadBypass;
@@ -852,6 +858,8 @@ namespace ZapretTray.Core
 
         public string LogDirectory { get { return _engineHost.LogDirectory; } }
         public bool SettingsWereCorrupt { get { return _settingsWereCorrupt; } }
+        public SettingsLoadStatus SettingsLoadStatus { get { return _settingsLoadStatus; } }
+        public string SettingsLoadNotice { get { return _settingsLoadNotice ?? ""; } }
         public AppState State { get { return _state; } }
         public DiscordWatchdog Watchdog { get { return _watchdog; } }
         public bool IsDiscordWatchdogChecking { get { return _watchdogChecking; } }
@@ -928,6 +936,9 @@ namespace ZapretTray.Core
             _flowNotice = "";
             _autostartError = "";
             _launchNotice = "";
+            _settingsLoadStatus = SettingsLoadStatus.NotLoaded;
+            _settingsLoadNotice = "";
+            _hostsReminderError = "";
         }
 
         private bool _previousActiveFileExists;
@@ -937,8 +948,38 @@ namespace ZapretTray.Core
             bool corrupt;
             _settings = _settingsStore.Load(out corrupt);
             _settingsWereCorrupt = corrupt;
+            _settingsLoadStatus = _settingsStore.LastLoadStatus;
+            _settingsLoadNotice = "";
             if (_settings == null) _settings = new AppSettings();
-            if (corrupt) LogFiles.AppendAppLog(LogDirectory, Strings.SettingsCorruptLog);
+            if (corrupt)
+            {
+                // 1.2.1: сообщение отражает фактический результат переноса повреждённого файла.
+                if (_settingsStore.LastLoadStatus == SettingsLoadStatus.CorruptArchived)
+                {
+                    string archived = Path.GetFileName(_settingsStore.ArchivedPath ?? _settingsStore.BadFilePath);
+                    _settingsLoadNotice = string.Format(Strings.FirstRunCorruptArchivedFormat, archived);
+                    LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.SettingsCorruptArchivedLogFormat, archived));
+                }
+                else
+                {
+                    _settingsLoadNotice = Strings.FirstRunCorruptNotArchived;
+                    LogFiles.AppendAppLog(LogDirectory,
+                        string.Format(Strings.SettingsCorruptNotArchivedLogFormat, _settingsStore.LoadError ?? ""));
+                }
+                _launchNotice = _settingsLoadNotice;
+            }
+            else if (_settingsStore.LastLoadStatus == SettingsLoadStatus.UnsupportedSchema)
+            {
+                _settingsLoadNotice = Strings.SettingsUnsupportedSchemaLog;
+                LogFiles.AppendAppLog(LogDirectory, _settingsLoadNotice);
+                _launchNotice = _settingsLoadNotice;
+            }
+            else if (_settingsStore.LastLoadStatus == SettingsLoadStatus.Unavailable)
+            {
+                _settingsLoadNotice = string.Format(Strings.SettingsReadErrorLogFormat, _settingsStore.LoadError ?? "");
+                LogFiles.AppendAppLog(LogDirectory, _settingsLoadNotice);
+                _launchNotice = _settingsLoadNotice;
+            }
 
             // 0.6.0: старые settings.json без полей запуска получают значения по умолчанию (true) и сохраняются.
             bool migrated = _settings.HadMissingLaunchSettings;
@@ -1069,10 +1110,15 @@ namespace ZapretTray.Core
             return _autostartStatus;
         }
 
-        private void TrySaveSettings()
+        private string TrySaveSettings()
         {
-            try { _settingsStore.Save(_settings); }
-            catch (Exception ex) { LogFiles.AppendAppLog(LogDirectory, "Не удалось сохранить settings.json: " + ex.Message); }
+            try { _settingsStore.Save(_settings); return null; }
+            catch (Exception ex)
+            {
+                string message = string.Format(Strings.SettingsSaveErrorFormat, ex.Message);
+                LogFiles.AppendAppLog(LogDirectory, message);
+                return message;
+            }
         }
 
         public string SetZapretDirectory(string path)
@@ -1544,6 +1590,7 @@ namespace ZapretTray.Core
             else { s.CanToggleDiscordWatchdog = true; s.DiscordWatchdogBlockedReason = ""; }
             // 1.1.0: настройка «не напоминать о hosts» и доступность действий с hosts.
             s.HostsReminderDisabled = _settings != null && _settings.HostsReminderDisabled;
+            s.HostsReminderErrorText = _hostsReminderError ?? "";
             if (busy) { s.CanToggleHostsReminder = false; s.HostsReminderBlockedReason = Strings.ReasonBusy; }
             else { s.CanToggleHostsReminder = true; s.HostsReminderBlockedReason = ""; }
             HostsBlockStatus hostsState = s.Hosts ?? new HostsBlockStatus();
@@ -2158,12 +2205,25 @@ namespace ZapretTray.Core
         {
             _hostsPromptDismissed = true;
             bool muted = _settings != null && _settings.HostsReminderDisabled;
+            // 1.2.1: сначала сохраняем копию настроек, публикуем состояние только после успешной записи.
             if (disableReminders && _settings != null && !_settings.HostsReminderDisabled)
             {
-                _settings.HostsReminderDisabled = true;
-                TrySaveSettings();
-                muted = true;
-                LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.HostsReminderToggleLogFormat, "отключены"));
+                AppSettings next = _settings.Copy();
+                next.HostsReminderDisabled = true;
+                try
+                {
+                    _settingsStore.Save(next);
+                    _settings = next;
+                    _hostsReminderError = "";
+                    muted = true;
+                    LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.HostsReminderToggleLogFormat, "отключены"));
+                }
+                catch (Exception ex)
+                {
+                    string error = string.Format(Strings.HostsReminderSaveErrorFormat, ex.Message);
+                    _hostsReminderError = error;
+                    LogFiles.AppendAppLog(LogDirectory, error);
+                }
             }
             HostsBlockStatus h = _hosts ?? new HostsBlockStatus();
             LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.HostsPromptAnswerLogFormat,
@@ -2181,11 +2241,28 @@ namespace ZapretTray.Core
             if (_settings.HostsReminderDisabled == disabled)
             {
                 _hostsPromptDismissed = true;
+                _hostsReminderError = "";
                 RebuildState();
                 return true;
             }
-            _settings.HostsReminderDisabled = disabled;
-            TrySaveSettings();
+            // 1.2.1: сохраняем копию до публикации; при сбое состояние не меняется, ошибка возвращается в UI,
+            // а повторный вызов с тем же значением снова пробует записать на диск.
+            AppSettings next = _settings.Copy();
+            next.HostsReminderDisabled = disabled;
+            try
+            {
+                _settingsStore.Save(next);
+            }
+            catch (Exception ex)
+            {
+                string error = string.Format(Strings.HostsReminderSaveErrorFormat, ex.Message);
+                _hostsReminderError = error;
+                LogFiles.AppendAppLog(LogDirectory, error);
+                RebuildState();
+                return false;
+            }
+            _settings = next;
+            _hostsReminderError = "";
             LogFiles.AppendAppLog(LogDirectory, string.Format(Strings.HostsReminderToggleLogFormat,
                 disabled ? "отключены" : "включены"));
             // Переключение в настройках не вызывает немедленный диалог; напомним при следующем запуске/проверке.
@@ -4343,7 +4420,7 @@ namespace ZapretTray.Core
             ctx.LocalAppData = _localAppData ?? "";
             ctx.LogDirectory = LogDirectory ?? "";
             ctx.GeneratedAtLocal = _utcNow().ToLocalTime();
-            ctx.AppLogTail = DiagnosticsExporter.ReadAppLogTail(LogDirectory, DiagnosticsExporter.AppLogTailLines);
+            ctx.AppLogTail = DiagnosticsExporter.ReadAppLogTail(LogDirectory);
             ctx.DefaultDirectory = DiagnosticsExporter.DefaultDirectory(_localAppData);
             return DiagnosticsExporter.Build(_state ?? new AppState(), ctx);
         }

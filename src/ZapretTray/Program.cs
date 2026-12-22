@@ -15,9 +15,9 @@ using ZapretTray.UI;
 [assembly: AssemblyCopyright("Copyright © 2026 TestSoulja")]
 [assembly: ComVisible(false)]
 [assembly: Guid("6b0f8e2c-5c1d-4a57-9d0e-7a1c2f3b4d5e")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
-[assembly: AssemblyInformationalVersion("1.2.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
+[assembly: AssemblyInformationalVersion("1.2.1")]
 
 namespace ZapretTray
 {
@@ -113,7 +113,7 @@ namespace ZapretTray
                             string detected = FlowsealConfigs.FindContainingBundle(Application.ExecutablePath);
                             using (Icon appIcon = IconFactory.CreateAppIcon(32))
                             using (FirstRunDialog dialog = new FirstRunDialog(
-                                detected ?? "", detected != null, controller.SettingsWereCorrupt,
+                                detected ?? "", detected != null, controller.SettingsLoadNotice,
                                 controller.SetZapretDirectory, appIcon))
                             {
                                 if (DialogOnTop.ShowModal(dialog, null) != DialogResult.OK)

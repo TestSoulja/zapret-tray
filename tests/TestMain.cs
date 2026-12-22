@@ -739,7 +739,11 @@ namespace ZapretTray.Tests
             RunGroup("release-100", TestRelease100);
             RunGroup("release-110", TestRelease110);
                 RunGroup("scenarios", TestScenarios);
-                RunGroup("v120", TestV120);
+                    RunGroup("v120", TestV120);
+                    RunGroup("atomic-release-121", TestAtomicRelease121);
+                    RunGroup("hosts-121", TestHosts121);
+                    RunGroup("settings-121", TestSettings121);
+                    RunGroup("log-121", TestLog121);
             }
             catch (Exception ex)
             {

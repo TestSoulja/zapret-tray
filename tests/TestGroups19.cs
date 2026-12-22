@@ -499,7 +499,7 @@ namespace ZapretTray.Tests
                 ctx.LocalAppData = "C:\\Users\\u\\AppData\\Local";
                 ctx.LogDirectory = "C:\\Users\\u\\AppData\\Local\\ZapretTray\\logs";
                 ctx.GeneratedAtLocal = new DateTime(2026, 12, 21, 14, 30, 0);
-                ctx.AppLogTail = "line-1\nline-2";
+                ctx.AppLogTail = new AppLogResult(AppLogStatus.Read, "line-1\nline-2");
                 ctx.DefaultDirectory = "C:\\Users\\u\\AppData\\Local\\ZapretTray\\logs";
                 DiagnosticsReport rep = DiagnosticsExporter.Build(full, ctx);
                 string rt = rep.Text;
@@ -539,9 +539,11 @@ namespace ZapretTray.Tests
                 string logDir = Path.Combine(tmp, "v120-s14-log");
                 Directory.CreateDirectory(logDir);
                 File.WriteAllText(Path.Combine(logDir, "app.log"), many.ToString(), new UTF8Encoding(false));
-                string readTail = DiagnosticsExporter.ReadAppLogTail(logDir, 40);
-                Check("120 s14 read app.log tail", readTail.StartsWith("line-20") && readTail.EndsWith("line-59") &&
-                    DiagnosticsExporter.ReadAppLogTail(Path.Combine(logDir, "missing"), 40) == "");
+                AppLogResult readTail = DiagnosticsExporter.ReadAppLogTail(logDir);
+                AppLogResult missing = DiagnosticsExporter.ReadAppLogTail(Path.Combine(logDir, "missing"));
+                Check("120 s14 read app.log tail", readTail.Status == AppLogStatus.Read && readTail.Text == tail &&
+                    readTail.Text.StartsWith("line-20") && readTail.Text.EndsWith("line-59") &&
+                    missing.Status == AppLogStatus.NoDirectory && missing.Text == "");
                 string defDir = DiagnosticsExporter.DefaultDirectory("C:\\Users\\u\\AppData\\Local");
                 Check("120 s14 default dir under localappdata logs", defDir == Path.Combine(Path.Combine("C:\\Users\\u\\AppData\\Local", "ZapretTray"), "logs") &&
                     DiagnosticsExporter.DefaultDirectory("") == "");
@@ -657,7 +659,9 @@ namespace ZapretTray.Tests
                     readme.Contains("Один `ZapretTray.exe`") &&
                     readme.Contains("Один раз запустил — дальше сам") &&
                     readme.Contains("Работает в фоне, без консольного окна") &&
-                    readme.Contains("0,14 % одного ядра, ~66 МБ (замер 21.12.2026, окно скрыто)") &&
+                    readme.Contains("на версии 1.1.0 — 0,14 % одного ядра, ~66 МБ (замер 21.12.2026, окно скрыто)") &&
+                    !readme.Contains("**Лёгкий:** 0,14") &&
+                    readme.Contains("по левому клику на значке трея, по клику на уведомлении или через «Открыть статус»") &&
                     readme.Contains("Windows 10 1903+ / Windows 11, .NET Framework 4.8, Flowseal 2.0.0") &&
                     readme.Contains("docs/screenshots/status-green-110.png"));
                 MatchCollection steps = Regex.Matches(readme, @"(?m)^\d+\. ");
@@ -675,10 +679,11 @@ namespace ZapretTray.Tests
                 Check("120 docs readme load table", readme.Contains("## Нагрузка в простое") &&
                     readme.Contains("| `ZapretTray.exe` | 0,14 % одного ядра") &&
                     readme.Contains("| `winws2.exe` (Flowseal, не трей) |") &&
-                    readme.Contains("360 с, 21.12.2026, окно скрыто, обход работает, метод `Get-Process`"));
+                    readme.Contains("Замер на 1.1.0: 360 с, 21.12.2026, окно скрыто, обход работает, метод `Get-Process`"));
                 Check("120 docs readme status and fixed problems", readme.Contains("## Статус") &&
-                    readme.Contains("**1.2.0** — текущая версия (релиз [`v1.2.0`]") &&
-                    readme.Contains("**1.1.0** — предыдущая (релиз [`v1.1.0`]") && readme.Contains("e27918f") &&
+                    readme.Contains("**1.2.1** — текущая версия (релиз [`v1.2.1`]") &&
+                    readme.Contains("**1.2.0** — предыдущая (релиз [`v1.2.0`]") &&
+                    readme.Contains("**1.1.0** — релиз [`v1.1.0`]") && readme.Contains("e27918f") &&
                     readme.Contains("**1.0.0** — первый публичный релиз") &&
                     !readme.Contains("рабочем дереве") && !readme.Contains("ещё не создавались") &&
                     readme.Contains("## Решение проблем") &&
@@ -686,18 +691,22 @@ namespace ZapretTray.Tests
                     !readme.Contains("1.0.0) in-box") &&
                     !readme.Contains("__TESTS__") && Regex.IsMatch(readme, @"\d+ проверок"));
                 Check("120 docs features moved without old version tags", features.Contains("# Возможности Zapret Tray") &&
-                    features.Contains("**Статус:** 1.2.0") && features.Contains("Диагностика запуска (1.2.0)") &&
+                    features.Contains("**Статус:** 1.2.1") && features.Contains("Диагностика запуска (1.2.0)") &&
                     features.Contains("Свежесть блока `hosts` (1.2.0") &&
-                    features.Contains("Экспорт текстовой диагностики (1.2.0)") &&
+                    features.Contains("Экспорт текстовой диагностики (1.2.0; обновлено в 1.2.1)") &&
+                    features.Contains("хвост `app.log`") &&
+                    features.Contains("могут содержать пути, адреса и текст удалённых записей") &&
                     !features.Contains("(0.6.") && !readme.Contains("(0.6.") &&
                     !Regex.IsMatch(features, @"\((0\.[56]\.\d)"));
                 Check("120 docs how-it-works text scheme moved", how.Contains("# Как работает Zapret Tray") &&
                     how.Contains("how-it-works.svg") && how.Contains("Текстовая схема") &&
                     how.Contains("fix-discord-media.ps1 v1.12.0") && how.Contains("Системный hosts") &&
                     how.Contains("Служба `zapret` не управляется") && !how.Contains("(docs/how-it-works.svg)"));
-                Check("120 docs checklists moved and updated", checklists.Contains("Ручной чек-лист 1.2.0") &&
+                Check("120 docs checklists moved and updated", checklists.Contains("Ручной чек-лист 1.2.1") &&
+                    checklists.Contains("Ручной чек-лист 1.2.0") &&
                     checklists.Contains("Ручной чек-лист 1.1.0") && checklists.Contains("S10") &&
                     checklists.Contains("S03") && checklists.Contains("S14") &&
+                    checklists.Contains("могут быть пути, адреса и текст удалённых записей") &&
                     !checklists.Contains("__TESTS__") &&
                     Regex.IsMatch(checklists, @"\*\*\d+ проверок\*\*"));
                 Check("120 docs screenshots doc references all pngs and marks 0.6.8",

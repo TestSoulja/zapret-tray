@@ -95,6 +95,7 @@ namespace ZapretTray.UI
         private readonly FlatCheckBox _discordWatchdogCheck;
         // 1.1.0: настройка «больше не напоминать о hosts» и ручные действия с hosts.
         private readonly FlatCheckBox _hostsReminderCheck;
+        private readonly Label _hostsReminderError;
         private readonly Label _launchNotice;
         private readonly Label _autostartStatus;
         private readonly Label _chainProgress;
@@ -191,6 +192,7 @@ namespace ZapretTray.UI
         public FlatCheckBox DiscordWatchdogCheckBox { get { return _discordWatchdogCheck; } }
         public FlatCheckBox HostsReminderCheck { get { return _hostsReminderCheck; } }
         public FlatCheckBox HostsReminderCheckBox { get { return _hostsReminderCheck; } }
+        public string HostsReminderErrorText { get { return _hostsReminderError.Text ?? ""; } }
         public FlatButton FixHostsButton { get { return _fixHostsButton; } }
         public FlatButton RestoreHostsButton { get { return _restoreHostsButton; } }
         public FlatButton UpdateHostsButton { get { return _updateHostsButton; } }
@@ -305,7 +307,7 @@ namespace ZapretTray.UI
 
             AutoScaleMode = AutoScaleMode.None;
             Font = Theme.Font(10f * _fontSim, FontStyle.Regular);
-            Text = Strings.StatusWindowTitle;
+            Text = string.Format(Strings.StatusWindowTitleFormat, AppInfo.Version);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.PageBackground;
             ShowInTaskbar = true;
@@ -492,6 +494,8 @@ namespace ZapretTray.UI
                 if (_updating) return;
                 if (HostsReminderToggleRequested != null) HostsReminderToggleRequested(_hostsReminderCheck.Checked);
             };
+            _hostsReminderError = NewLabel("", _smallFont, Theme.ErrorText, ContentAlignment.TopLeft, false);
+            _hostsReminderError.Visible = false;
             _launchNotice = NewLabel("", _smallFont, Theme.NoticeAmberText, ContentAlignment.TopLeft, false);
             _launchNotice.Visible = false;
             _autostartStatus = NewLabel("", _smallFont, Theme.TextSecondary, ContentAlignment.TopLeft, false);
@@ -510,6 +514,7 @@ namespace ZapretTray.UI
             _updatesCard.Controls.Add(_autoConnectCheck);
             _updatesCard.Controls.Add(_discordWatchdogCheck);
             _updatesCard.Controls.Add(_hostsReminderCheck);
+            _updatesCard.Controls.Add(_hostsReminderError);
             _updatesCard.Controls.Add(_launchNotice);
             _updatesCard.Controls.Add(_autostartStatus);
             _updatesCard.Controls.Add(_repairAutostartButton);
@@ -1011,6 +1016,8 @@ namespace ZapretTray.UI
                 int autoConnectCheckH = CheckBoxHeight(_autoConnectCheck, innerW);
                 int watchdogCheckH = CheckBoxHeight(_discordWatchdogCheck, innerW);
                 int hostsReminderCheckH = CheckBoxHeight(_hostsReminderCheck, innerW);
+                int hostsReminderErrorH = _hostsReminderError.Visible
+                    ? MeasureTextHeight(_hostsReminderError.Text, _smallFont, Math.Max(1, innerW - Px(4))) + Px(2) : 0;
                 int noticeH = _launchNotice.Visible
                     ? MeasureTextHeight(_launchNotice.Text, _smallFont, Math.Max(1, innerW - Px(4))) + Px(2) : 0;
                 int autoStatusH = _autostartStatus.Visible
@@ -1037,6 +1044,11 @@ namespace ZapretTray.UI
                 uy += watchdogCheckH;
                 _hostsReminderCheck.SetBounds(innerLeftPad, uy, innerW, hostsReminderCheckH);
                 uy += hostsReminderCheckH;
+                if (_hostsReminderError.Visible)
+                {
+                    _hostsReminderError.SetBounds(innerLeftPad + Px(4), uy, Math.Max(1, innerW - Px(4)), hostsReminderErrorH);
+                    uy += hostsReminderErrorH + Px(4);
+                }
                 if (_launchNotice.Visible)
                 {
                     _launchNotice.SetBounds(innerLeftPad + Px(4), uy, Math.Max(1, innerW - Px(4)), noticeH);
@@ -1369,6 +1381,8 @@ namespace ZapretTray.UI
                 _hostsReminderCheck.Enabled = s.CanToggleHostsReminder;
                 _hostsReminderCheck.Hint = s.CanToggleHostsReminder ? "" : (s.HostsReminderBlockedReason ?? "");
                 _tips.SetToolTip(_hostsReminderCheck, _hostsReminderCheck.Hint);
+                _hostsReminderError.Text = s.HostsReminderErrorText ?? "";
+                _hostsReminderError.Visible = _hostsReminderError.Text.Length > 0;
                 _launchNotice.Text = s.LaunchNotice ?? "";
                 _launchNotice.Visible = _launchNotice.Text.Length > 0;
                 string autostartError = s.AutostartErrorText ?? "";

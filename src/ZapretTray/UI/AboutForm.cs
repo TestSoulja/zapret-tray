@@ -25,7 +25,7 @@ namespace ZapretTray.UI
 
             AutoScaleMode = AutoScaleMode.None;
             Font = Theme.Font(10f * _fontSim, FontStyle.Regular);
-            Text = Strings.AboutTitle;
+            Text = string.Format(Strings.AboutTitleFormat, appVersion);
             StartPosition = FormStartPosition.CenterScreen;
             // 0.6.5: в заголовке «О программе» — иконка приложения (зелёный ASCII-енот).
             try

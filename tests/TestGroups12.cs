@@ -117,8 +117,9 @@ namespace ZapretTray.Tests
             Check("065 readme mentions green ascii raccoon", featuresDoc.Contains("ASCII-енот") && featuresDoc.Contains("зелёный ASCII-енот"));
             Check("065 readme overview kept", readme.Contains("docs/zapret-tray-overview.svg"));
             Check("066 readme version 100", readme.Contains("**1.1.0**") && readme.Contains("e27918f") &&
-                featuresDoc.Contains("**Статус:** 1.2.0") && featuresDoc.Contains("версия 1.2.0") &&
-                checklistsDoc.Contains("Ручной чек-лист 1.2.0") && checklistsDoc.Contains("Ручной чек-лист 1.1.0"));
+                featuresDoc.Contains("**Статус:** 1.2.1") && featuresDoc.Contains("версия 1.2.1") &&
+                checklistsDoc.Contains("Ручной чек-лист 1.2.1") && checklistsDoc.Contains("Ручной чек-лист 1.2.0") &&
+                checklistsDoc.Contains("Ручной чек-лист 1.1.0"));
             Check("065 readme old shield text removed", !readme.Contains("щит с молнией") && !readme.Contains("точка-индикатор иконки трея") &&
                 !readme.Contains("сам щит-логотип") && !readme.Contains("прежняя иконка") && !readme.Contains("старая иконка"));
             Check("065 readme tray section ascii raccoon", featuresDoc.Contains("Иконка трея") &&
@@ -215,7 +216,9 @@ namespace ZapretTray.Tests
             // ---------- Окно «О программе»: логотип-панель (#36CC86 на #121821, прямые углы) и иконка в заголовке.
             using (AboutForm about = new AboutForm(AppInfo.Version, new EmbeddedAssets(), 1.0f))
             {
-                Check("065 about has app icon in title", about.ShowIcon && about.Icon != null && about.Text == Strings.AboutTitle);
+                Check("065 about has app icon in title", about.ShowIcon && about.Icon != null &&
+                about.Text == string.Format(Strings.AboutTitleFormat, AppInfo.Version) &&
+                about.Text.Contains("1.2.1"));
                 about.StartPosition = FormStartPosition.Manual;
                 about.Location = new Point(-3000, -3000);
                 about.Show();

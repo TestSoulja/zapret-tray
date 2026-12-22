@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Web.Script.Serialization;
 
@@ -24,6 +25,13 @@ namespace ZapretTray.Core
         public bool HostsReminderDisabled { get; set; }
         // Неизвестные поля из settings.json: сохраняются при записи, схема не ломается.
         internal Dictionary<string, object> ExtraFields { get; set; }
+
+        internal AppSettings Copy()
+        {
+            AppSettings copy = (AppSettings)MemberwiseClone();
+            copy.ExtraFields = new Dictionary<string, object>(ExtraFields, StringComparer.Ordinal);
+            return copy;
+        }
 
         public AppSettings()
         {
@@ -66,11 +74,21 @@ namespace ZapretTray.Core
         }
     }
 
+    public enum SettingsLoadStatus
+    {
+        NotLoaded, Missing, Loaded, Unavailable, UnsupportedSchema, CorruptArchived, CorruptNotArchived
+    }
+
     public sealed class SettingsStore
     {
         public const int CurrentSchema = 1;
         public string FilePath { get; private set; }
         public string BadFilePath { get { return FilePath + ".bad"; } }
+        public SettingsLoadStatus LastLoadStatus { get; private set; }
+        public string ArchivedPath { get; private set; }
+        public string LoadError { get; private set; }
+        private byte[] _snapshotBytes;
+        private bool _tracked;
 
         public SettingsStore(string localAppData)
         {
@@ -81,18 +99,47 @@ namespace ZapretTray.Core
         public AppSettings Load(out bool wasCorrupt)
         {
             wasCorrupt = false;
-            if (!File.Exists(FilePath)) return null;
+            ArchivedPath = null;
+            LoadError = null;
+            _snapshotBytes = null;
+            _tracked = false;
+            LastLoadStatus = SettingsLoadStatus.Unavailable;
+
+            byte[] bytes;
+            try { bytes = ReadCurrentBytes(); }
+            catch (Exception ex)
+            {
+                // 1.2.1: временная недоступность (занятый файл, права) — не повреждение, файл не трогаем.
+                LoadError = string.Format(Strings.SettingsReadErrorFormat, ex.Message);
+                _tracked = true; // сохранять поверх непрочитанного файла нельзя
+                return null;
+            }
+            if (bytes == null)
+            {
+                LastLoadStatus = SettingsLoadStatus.Missing;
+                return null;
+            }
+            _snapshotBytes = bytes;
+            _tracked = true;
 
             try
             {
-                string text = File.ReadAllText(FilePath, new UTF8Encoding(false));
+                string text = Decode(bytes);
                 if (string.IsNullOrWhiteSpace(text)) throw new FormatException("empty settings");
                 JavaScriptSerializer serializer = new JavaScriptSerializer();
                 object raw = serializer.DeserializeObject(text);
                 IDictionary<string, object> obj = raw as IDictionary<string, object>;
                 if (obj == null) throw new FormatException("settings root");
-                int schema = JsonUtil.GetInt(obj, "schema");
-                if (schema != CurrentSchema) throw new FormatException("settings schema");
+                object schema;
+                if (!obj.TryGetValue("schema", out schema) || schema == null) throw new FormatException("settings schema");
+                if (!(schema is int)) throw new FormatException("settings schema");
+                if ((int)schema != CurrentSchema)
+                {
+                    // 1.2.1: неизвестная версия схемы — не повреждение; файл не переименовываем и не перезаписываем.
+                    LastLoadStatus = SettingsLoadStatus.UnsupportedSchema;
+                    LoadError = Strings.SettingsUnsupportedSchema;
+                    return null;
+                }
 
                 object dirValue;
                 object cfgValue;
@@ -117,7 +164,6 @@ namespace ZapretTray.Core
                 if (hostsReminderValue != null && !(hostsReminderValue is bool)) throw new FormatException("hostsReminderDisabled");
 
                 AppSettings settings = new AppSettings();
-                settings.Schema = schema;
                 settings.ZapretDir = dirValue == null ? "" : ((string)dirValue).Trim();
                 settings.SelectedConfig = cfgValue == null ? "" : ((string)cfgValue).Trim();
                 // Старые settings.json без pinnedConfig читаются: поле пустое.
@@ -137,13 +183,53 @@ namespace ZapretTray.Core
                         pair.Key == "discordWatchdogEnabled" || pair.Key == "hostsReminderDisabled") continue;
                     settings.ExtraFields[pair.Key] = pair.Value;
                 }
+                LastLoadStatus = SettingsLoadStatus.Loaded;
                 return settings;
             }
             catch (Exception)
             {
+                // Неверный JSON/типы/кодировка — подтверждённое повреждение: уникальная копия .bad.
                 wasCorrupt = true;
+                _snapshotBytes = bytes;
                 TryMoveToBad();
                 return null;
+            }
+        }
+
+        private static string Decode(byte[] bytes)
+        {
+            using (MemoryStream stream = new MemoryStream(bytes))
+            using (StreamReader reader = new StreamReader(stream, new UTF8Encoding(false, true), true))
+                return reader.ReadToEnd();
+        }
+
+        private byte[] ReadCurrentBytes()
+        {
+            try { return File.ReadAllBytes(FilePath); }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+        }
+
+        private void CheckUnchanged()
+        {
+            byte[] current;
+            try { current = ReadCurrentBytes(); }
+            catch (Exception ex) { throw new IOException(string.Format(Strings.SettingsReadErrorFormat, ex.Message), ex); }
+            bool same = _snapshotBytes == null
+                ? current == null
+                : (current != null && current.SequenceEqual(_snapshotBytes));
+            if (!same) throw new IOException(Strings.SettingsChanged);
+        }
+
+        private string UniqueBadPath()
+        {
+            if (!File.Exists(BadFilePath) && !Directory.Exists(BadFilePath)) return BadFilePath;
+            int suffix = 2;
+            while (true)
+            {
+                string candidate = BadFilePath + "." + suffix.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (!File.Exists(candidate) && !Directory.Exists(candidate)) return candidate;
+                suffix++;
             }
         }
 
@@ -151,18 +237,28 @@ namespace ZapretTray.Core
         {
             try
             {
-                if (File.Exists(BadFilePath)) File.Delete(BadFilePath);
-                File.Move(FilePath, BadFilePath);
+                string target = UniqueBadPath();
+                CheckUnchanged();
+                File.Move(FilePath, target);
+                ArchivedPath = target;
+                _snapshotBytes = null;
+                LastLoadStatus = SettingsLoadStatus.CorruptArchived;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // Если файл занят или каталог недоступен, первый запуск всё равно покажется.
+                LastLoadStatus = SettingsLoadStatus.CorruptNotArchived;
+                LoadError = string.Format(Strings.SettingsArchiveErrorFormat, ex.Message);
             }
         }
 
         public void Save(AppSettings settings)
         {
             if (settings == null) throw new ArgumentNullException("settings");
+            if (settings.Schema != CurrentSchema) throw new InvalidOperationException(Strings.SettingsUnsupportedSchema);
+            if (LastLoadStatus == SettingsLoadStatus.UnsupportedSchema)
+                throw new IOException(Strings.SettingsUnsupportedSchema);
+            if (LastLoadStatus == SettingsLoadStatus.CorruptNotArchived)
+                throw new IOException(string.IsNullOrEmpty(LoadError) ? Strings.SettingsCorruptNotArchived : LoadError);
             string dir = Path.GetDirectoryName(FilePath);
             if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
 
@@ -182,33 +278,17 @@ namespace ZapretTray.Core
 
             JavaScriptSerializer serializer = new JavaScriptSerializer();
             string json = serializer.Serialize(obj);
-            string temp = FilePath + ".tmp";
-            try
+            byte[] data = new UTF8Encoding(false).GetBytes(json);
+            // Проверка неизменности непосредственно перед заменой сужает окно гонки с внешней правкой.
+            AtomicFile.Write(FilePath, data, delegate
             {
-                File.WriteAllText(temp, json, new UTF8Encoding(false));
-                if (File.Exists(FilePath))
-                {
-                    try
-                    {
-                        File.Replace(temp, FilePath, null, true);
-                    }
-                    catch (Exception)
-                    {
-                        // Запасной путь для нестандартных файловых систем.
-                        File.Delete(FilePath);
-                        File.Move(temp, FilePath);
-                    }
-                }
-                else
-                {
-                    File.Move(temp, FilePath);
-                }
-            }
-            finally
-            {
-                try { if (File.Exists(temp)) File.Delete(temp); }
-                catch (Exception) { }
-            }
+                if (_tracked) CheckUnchanged();
+                else if (File.Exists(FilePath)) throw new IOException(Strings.SettingsChanged);
+            });
+            _snapshotBytes = data;
+            _tracked = true;
+            if (LastLoadStatus == SettingsLoadStatus.Missing || LastLoadStatus == SettingsLoadStatus.CorruptArchived)
+                LastLoadStatus = SettingsLoadStatus.Loaded;
         }
     }
 }

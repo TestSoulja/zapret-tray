@@ -6,6 +6,22 @@ using System.Text;
 
 namespace ZapretTray.Core
 {
+    public enum AppLogStatus { Read, Empty, Missing, NoDirectory, AccessDenied, IoError }
+
+    public sealed class AppLogResult
+    {
+        public AppLogStatus Status { get; private set; }
+        public string Text { get; private set; }
+        public bool Truncated { get; private set; }
+
+        internal AppLogResult(AppLogStatus status, string text = "", bool truncated = false)
+        {
+            Status = status;
+            Text = text;
+            Truncated = truncated;
+        }
+    }
+
     public sealed class DiagnosticsContext
     {
         public AppSettings Settings { get; set; }
@@ -16,7 +32,7 @@ namespace ZapretTray.Core
         public string LocalAppData { get; set; }
         public string LogDirectory { get; set; }
         public DateTime GeneratedAtLocal { get; set; }
-        public string AppLogTail { get; set; }
+        public AppLogResult AppLogTail { get; set; }
         public string DefaultDirectory { get; set; }
 
         public DiagnosticsContext()
@@ -29,7 +45,7 @@ namespace ZapretTray.Core
             LocalAppData = "";
             LogDirectory = "";
             GeneratedAtLocal = DateTime.MinValue;
-            AppLogTail = "";
+            AppLogTail = new AppLogResult(AppLogStatus.NoDirectory);
             DefaultDirectory = "";
         }
     }
@@ -55,6 +71,8 @@ namespace ZapretTray.Core
     public static class DiagnosticsExporter
     {
         public const int AppLogTailLines = 40;
+        public const int AppLogReadLimit = 64 * 1024;
+        private const int BlockSize = 4096;
 
         public static string DefaultDirectory(string localAppData)
         {
@@ -93,24 +111,190 @@ namespace ZapretTray.Core
             return sb.ToString();
         }
 
-        public static string ReadAppLogTail(string logDirectory, int maxLines)
+        internal static FileStream OpenAppLog(string logDirectory)
         {
-            if (string.IsNullOrEmpty(logDirectory)) return "";
+            // FileShare.Delete позволяет штатной ротации переместить файл, пока мы читаем открытый дескриптор
+            // (на Windows открытый с FileShare.ReadWrite без Delete может блокировать перемещение).
+            return new FileStream(Path.Combine(logDirectory, "app.log"), FileMode.Open,
+                FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
+        }
+
+        public static AppLogResult ReadAppLogTail(string logDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(logDirectory)) return new AppLogResult(AppLogStatus.NoDirectory);
             try
             {
-                string path = Path.Combine(logDirectory, "app.log");
-                if (!File.Exists(path)) return "";
-                string text;
-                using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                using (StreamReader reader = new StreamReader(stream, Encoding.UTF8, true))
-                {
-                    text = reader.ReadToEnd();
-                }
-                return TailLines(text, maxLines);
+                using (FileStream stream = OpenAppLog(logDirectory))
+                    return ReadLogStream(stream);
             }
-            catch (Exception)
+            catch (FileNotFoundException) { return new AppLogResult(AppLogStatus.Missing); }
+            catch (DirectoryNotFoundException) { return new AppLogResult(AppLogStatus.NoDirectory); }
+            catch (UnauthorizedAccessException) { return new AppLogResult(AppLogStatus.AccessDenied); }
+            catch (System.Security.SecurityException) { return new AppLogResult(AppLogStatus.AccessDenied); }
+            catch (IOException) { return new AppLogResult(AppLogStatus.IoError); }
+            catch (ArgumentException) { return new AppLogResult(AppLogStatus.IoError); }
+            catch (NotSupportedException) { return new AppLogResult(AppLogStatus.IoError); }
+        }
+
+        private static void ReadAt(Stream stream, long position, byte[] buffer, int offset, int count)
+        {
+            stream.Position = position;
+            while (count > 0)
             {
-                return "";
+                int read = stream.Read(buffer, offset, count);
+                if (read == 0) throw new EndOfStreamException();
+                offset += read;
+                count -= read;
+            }
+        }
+
+        private static int FirstLineBreakEnd(string text)
+        {
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c == '\r')
+                {
+                    if (i + 1 < text.Length && text[i + 1] == '\n') return i + 2;
+                    return i + 1;
+                }
+                if (c == '\n') return i + 1;
+            }
+            return -1;
+        }
+
+        internal static AppLogResult ReadLogStream(Stream stream)
+        {
+            if (stream == null) return new AppLogResult(AppLogStatus.IoError);
+            long fileLength;
+            try { fileLength = stream.Length; }
+            catch (Exception) { return new AppLogResult(AppLogStatus.IoError); }
+            if (fileLength <= 0) return new AppLogResult(AppLogStatus.Empty);
+            int headerLength = (int)Math.Min(4, fileLength);
+            byte[] header = new byte[headerLength];
+            ReadAt(stream, 0, header, 0, headerLength);
+
+            Encoding encoding = new UTF8Encoding(false);
+            int bom = 0;
+            int unit = 1;
+            // UTF-32 LE начинается так же, как UTF-16 LE, поэтому проверяем его раньше.
+            if (headerLength >= 4 && header[0] == 0xFF && header[1] == 0xFE && header[2] == 0x00 && header[3] == 0x00)
+            { encoding = new UTF32Encoding(false, false); bom = 4; unit = 4; }
+            else if (headerLength >= 4 && header[0] == 0x00 && header[1] == 0x00 && header[2] == 0xFE && header[3] == 0xFF)
+            { encoding = new UTF32Encoding(true, false); bom = 4; unit = 4; }
+            else if (headerLength >= 2 && header[0] == 0xFF && header[1] == 0xFE)
+            { encoding = new UnicodeEncoding(false, false); bom = 2; unit = 2; }
+            else if (headerLength >= 2 && header[0] == 0xFE && header[1] == 0xFF)
+            { encoding = new UnicodeEncoding(true, false); bom = 2; unit = 2; }
+            else if (headerLength >= 3 && header[0] == 0xEF && header[1] == 0xBB && header[2] == 0xBF)
+            { bom = 3; unit = 1; }
+
+            if (fileLength <= bom) return new AppLogResult(AppLogStatus.Empty);
+            // Неполный хвостовой байт многобайтной кодировки не декодируем.
+            long dataEnd = fileLength - ((fileLength - bom) % unit);
+            if (dataEnd <= bom) return new AppLogResult(AppLogStatus.Empty);
+
+            // Читаем не больше AppLogReadLimit байт всего (заголовок + данные).
+            int budget = Math.Max(unit, AppLogReadLimit - headerLength);
+            budget -= budget % unit;
+            if (budget < unit) budget = unit;
+            long dataLength = dataEnd - bom;
+            int capacity = (int)Math.Min(dataLength, (long)budget);
+            capacity -= capacity % unit;
+            if (capacity <= 0) return new AppLogResult(AppLogStatus.Empty);
+
+            byte[] buffer = new byte[capacity];
+            int filled = 0;
+            long readPos = dataEnd;
+            int separators = 0;
+            char nextChar = '\0';
+            bool atEnd = true;
+            // Читаем с конца блоками, пока не наберём достаточно разделителей строк или лимит байтов.
+            while (filled < capacity && separators < AppLogTailLines)
+            {
+                int room = capacity - filled;
+                int toRead = Math.Min(BlockSize, room);
+                toRead -= toRead % unit;
+                if (toRead <= 0) toRead = Math.Min(room, unit);
+                long blockStart = readPos - toRead;
+                int offset = capacity - filled - toRead;
+                ReadAt(stream, blockStart, buffer, offset, toRead);
+                if (unit == 1)
+                {
+                    // В UTF-8 байты 0x0A/0x0D не встречаются внутри многобайтных символов.
+                    for (int i = offset + toRead - 1; i >= offset; i--)
+                    {
+                        byte b = buffer[i];
+                        if (!atEnd && (b == 0x0A || (b == 0x0D && nextChar != '\n'))) separators++;
+                        atEnd = false;
+                        nextChar = b == 0x0A ? '\n' : (b == 0x0D ? '\r' : '\0');
+                    }
+                }
+                else
+                {
+                    // Блоки кратны размеру кодовой единицы, поэтому границы UTF-16/UTF-32 не рвутся.
+                    string block = encoding.GetString(buffer, offset, toRead);
+                    for (int i = block.Length - 1; i >= 0; i--)
+                    {
+                        char c = block[i];
+                        if (!atEnd && (c == '\n' || (c == '\r' && nextChar != '\n'))) separators++;
+                        atEnd = false;
+                        nextChar = c;
+                    }
+                }
+                filled += toRead;
+                readPos = blockStart;
+            }
+
+            int startIndex = capacity - filled;
+            bool reachedStart = readPos <= bom;
+            if (!reachedStart && unit == 1)
+            {
+                // Срез мог начаться посреди UTF-8 символа: пропускаем байты-продолжения.
+                while (startIndex < capacity && (buffer[startIndex] & 0xC0) == 0x80) startIndex++;
+            }
+            string suffix = encoding.GetString(buffer, startIndex, capacity - startIndex);
+            if (suffix.Length == 0) return new AppLogResult(AppLogStatus.Empty);
+
+            string text;
+            bool truncated;
+            if (reachedStart)
+            {
+                text = TailLines(suffix, AppLogTailLines);
+                truncated = false;
+            }
+            else
+            {
+                int cut = FirstLineBreakEnd(suffix);
+                if (cut < 0)
+                {
+                    // Одна строка длиннее лимита: возвращаем доступный хвост и помечаем усечение.
+                    text = suffix;
+                    truncated = true;
+                }
+                else
+                {
+                    // Первая строка окна может быть неполной — отбрасываем её.
+                    string complete = suffix.Substring(cut);
+                    text = TailLines(complete, AppLogTailLines);
+                    truncated = separators < AppLogTailLines;
+                }
+            }
+            return new AppLogResult(AppLogStatus.Read, text, truncated);
+        }
+
+        private static string LogCaption(AppLogResult log)
+        {
+            switch (log.Status)
+            {
+                case AppLogStatus.Read: return log.Truncated
+                    ? "(app.log: прочитан, начало усечено по лимиту байтов; диагностика неполна)"
+                    : "(app.log: прочитан)";
+                case AppLogStatus.Empty: return "(app.log: пуст)";
+                case AppLogStatus.Missing: return "(app.log: отсутствует; диагностика неполна)";
+                case AppLogStatus.NoDirectory: return "(app.log: нет каталога; диагностика неполна)";
+                case AppLogStatus.AccessDenied: return "(app.log: нет доступа; диагностика неполна)";
+                default: return "(app.log: ошибка ввода-вывода; диагностика неполна)";
             }
         }
 
@@ -359,10 +543,9 @@ namespace ZapretTray.Core
             // ----- Хвост app.log -----
             sb.AppendLine();
             sb.AppendLine("== Хвост app.log (последние " + AppLogTailLines + " строк) ==");
-            if (string.IsNullOrEmpty(ctx.AppLogTail))
-                sb.AppendLine("(app.log не найден или пуст)");
-            else
-                sb.AppendLine(ctx.AppLogTail);
+            AppLogResult log = ctx.AppLogTail ?? new AppLogResult(AppLogStatus.NoDirectory);
+            sb.AppendLine(LogCaption(log));
+            if (log.Status == AppLogStatus.Read) sb.AppendLine(log.Text);
 
             DiagnosticsReport report = new DiagnosticsReport();
             report.Text = sb.ToString();

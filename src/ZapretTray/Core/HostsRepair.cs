@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 
 namespace ZapretTray.Core
 {
@@ -69,52 +68,53 @@ namespace ZapretTray.Core
         /// <summary>Удаляет проблемные строки (raw.githubusercontent.com, пины ytimg/ggpht вне блока движка).</summary>
         public static HostsFixResult Fix(string hostsPath, DateTime localNow)
         {
+            return Fix(hostsPath, localNow, null);
+        }
+
+        internal static HostsFixResult Fix(string hostsPath, DateTime localNow, Action beforeSnapshotCheck)
+        {
             HostsFixResult result = new HostsFixResult();
             if (string.IsNullOrEmpty(hostsPath))
             {
                 result.Error = "путь к hosts не задан";
                 return result;
             }
-            HostsBlockStatus before = HostsInspector.InspectFile(hostsPath);
-            if (!before.Available)
-            {
-                result.Error = "не удалось прочитать hosts: " + (before.Error ?? "");
-                return result;
-            }
-            if (!before.HasProblems)
-            {
-                result.Error = "проблемных записей в hosts не найдено";
-                return result;
-            }
-
             byte[] bytes;
+            List<HostsInspector.FileLine> lines;
             try
             {
                 bytes = File.ReadAllBytes(hostsPath);
+                lines = HostsInspector.ParseLines(bytes);
+            }
+            catch (InvalidDataException ex)
+            {
+                result.Error = ex.Message;
+                return result;
             }
             catch (Exception ex)
             {
                 result.Error = "не удалось прочитать hosts: " + ex.Message;
                 return result;
             }
-            bool bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
-            string text = bom
-                ? Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3)
-                : Encoding.Default.GetString(bytes);
-
-            HashSet<int> removeLines = new HashSet<int>();
-            foreach (HostsProblemLine problem in before.Problems) removeLines.Add(problem.LineNumber);
-
-            string[] rawLines = SplitLinesKeepEndings(text);
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < rawLines.Length; i++)
+            HostsBlockStatus before = HostsInspector.InspectLines(lines);
+            if (!before.HasProblems)
             {
-                if (removeLines.Contains(i + 1))
+                result.Error = "проблемных записей в hosts не найдено";
+                return result;
+            }
+
+            byte[] repaired;
+            using (MemoryStream output = new MemoryStream())
+            {
+                int start = 0;
+                foreach (HostsProblemLine problem in before.Problems)
                 {
-                    result.RemovedLines.Add((rawLines[i] ?? "").TrimEnd('\r', '\n'));
-                    continue;
+                    HostsInspector.FileLine line = lines[problem.LineNumber - 1];
+                    output.Write(bytes, start, line.Start - start);
+                    start = line.End;
                 }
-                sb.Append(rawLines[i]);
+                output.Write(bytes, start, bytes.Length - start);
+                repaired = output.ToArray();
             }
 
             // Резервная копия строго до изменения; без неё починка не выполняется.
@@ -132,8 +132,12 @@ namespace ZapretTray.Core
 
             try
             {
-                Encoding encoding = bom ? new UTF8Encoding(true) : Encoding.Default;
-                WriteAtomic(hostsPath, sb.ToString(), encoding);
+                WriteAtomic(hostsPath, repaired, bytes, beforeSnapshotCheck);
+            }
+            catch (SnapshotConflictException)
+            {
+                result.Error = Strings.HostsFixConflict;
+                return result;
             }
             catch (Exception ex)
             {
@@ -141,6 +145,7 @@ namespace ZapretTray.Core
                 return result;
             }
 
+            result.RemovedLines.AddRange(before.Problems.Select(p => p.Text));
             HostsBlockStatus after = HostsInspector.InspectFile(hostsPath);
             if (!after.Available || after.HasProblems)
             {
@@ -171,12 +176,7 @@ namespace ZapretTray.Core
             try
             {
                 byte[] bytes = File.ReadAllBytes(latest);
-                bool bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
-                string text = bom
-                    ? Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3)
-                    : Encoding.Default.GetString(bytes);
-                Encoding encoding = bom ? new UTF8Encoding(true) : Encoding.Default;
-                WriteAtomic(hostsPath, text, encoding);
+                AtomicFile.Write(hostsPath, bytes);
                 result.RestoredFrom = latest;
                 result.BackupPath = latest;
                 result.Ok = true;
@@ -204,57 +204,19 @@ namespace ZapretTray.Core
             return path;
         }
 
-        private static string[] SplitLinesKeepEndings(string text)
-        {
-            List<string> lines = new List<string>();
-            if (string.IsNullOrEmpty(text)) return lines.ToArray();
-            int start = 0;
-            for (int i = 0; i < text.Length; i++)
-            {
-                if (text[i] == '\n')
-                {
-                    lines.Add(text.Substring(start, i - start + 1));
-                    start = i + 1;
-                }
-            }
-            if (start < text.Length) lines.Add(text.Substring(start));
-            return lines.ToArray();
-        }
+        private sealed class SnapshotConflictException : IOException { }
 
-        private static void WriteAtomic(string path, string text, Encoding encoding)
+        private static void WriteAtomic(string path, byte[] bytes, byte[] snapshot, Action beforeSnapshotCheck)
         {
-            string temp = path + ".zaprettray.tmp";
-            File.WriteAllText(temp, text, encoding);
-            try
+            AtomicFile.Write(path, bytes, delegate
             {
-                if (File.Exists(path))
-                {
-                    try
-                    {
-                        File.Replace(temp, path, null, true);
-                    }
-                    catch (Exception)
-                    {
-                        // Запасной путь для нестандартных файловых систем; если файл только для чтения —
-                        // исключение уходит наверх, оригинал остаётся нетронутым.
-                        File.Delete(path);
-                        File.Move(temp, path);
-                    }
-                }
-                else
-                {
-                    File.Move(temp, path);
-                }
-            }
-            catch (Exception)
-            {
+                if (beforeSnapshotCheck != null) beforeSnapshotCheck();
                 try
                 {
-                    if (File.Exists(temp)) File.Delete(temp);
+                    if (!snapshot.SequenceEqual(File.ReadAllBytes(path))) throw new SnapshotConflictException();
                 }
-                catch (Exception) { }
-                throw;
-            }
+                catch (FileNotFoundException) { throw new SnapshotConflictException(); }
+            });
         }
     }
 }

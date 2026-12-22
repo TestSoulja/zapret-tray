@@ -164,9 +164,12 @@ namespace ZapretTray.Tests
             Check("settings corrupt returns null+flag", loaded == null && corrupt);
             Check("settings corrupt moved to bad", !File.Exists(store.FilePath) && File.Exists(store.BadFilePath));
 
-            File.WriteAllText(store.FilePath, "{\"schema\":99,\"zapretDir\":\"C:\\\\z\",\"selectedConfig\":\"general.bat\"}", new UTF8Encoding(false));
+            string wrongSchemaText = "{\"schema\":99,\"zapretDir\":\"C:\\\\z\",\"selectedConfig\":\"general.bat\"}";
+            File.WriteAllText(store.FilePath, wrongSchemaText, new UTF8Encoding(false));
             loaded = store.Load(out corrupt);
-            Check("settings wrong schema is corrupt", loaded == null && corrupt);
+            Check("settings wrong schema is unsupported and preserved", loaded == null && !corrupt &&
+                store.LastLoadStatus == SettingsLoadStatus.UnsupportedSchema &&
+                File.ReadAllText(store.FilePath, Encoding.UTF8) == wrongSchemaText);
 
             File.WriteAllText(store.FilePath, "{\"schema\":1,\"zapretDir\":5,\"selectedConfig\":\"general.bat\"}", new UTF8Encoding(false));
             loaded = store.Load(out corrupt);

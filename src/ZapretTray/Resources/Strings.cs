@@ -66,6 +66,7 @@ namespace ZapretTray
 
         // Поля окна статуса
         public const string StatusWindowTitle = "Zapret Tray — статус";
+        public const string StatusWindowTitleFormat = "Zapret Tray {0} — статус";
         public const string GroupState = "Состояние";
         public const string GroupActions = "Действия";
         // Секции шагов 2–3: каркас окна уже содержит их (скрытыми).
@@ -217,7 +218,9 @@ namespace ZapretTray
         public const string FirstRunHeader = "Выберите папку Flowseal 2.0.0";
         public const string FirstRunDescription = "Нужна папка Flowseal/zapret-discord-youtube 2.0.0: в ней должны быть bin\\winws2.exe и ALT-конфиги general*.bat. Трей не ищет папку по диску.";
         public const string FirstRunDetected = "Трей запущен из папки Flowseal — она уже подставлена. Можно выбрать другую.";
-        public const string FirstRunCorruptSettings = "Файл settings.json был повреждён и переименован в settings.json.bad.";
+        public const string FirstRunCorruptSettings = "Файл settings.json повреждён; подробности — в журнале приложения.";
+        public const string FirstRunCorruptArchivedFormat = "Файл settings.json был повреждён и сохранён как резервная копия: {0}.";
+        public const string FirstRunCorruptNotArchived = "Файл settings.json повреждён; сохранить резервную копию не удалось, файл оставлен на месте.";
         public const string FirstRunFolderLabel = "Папка Flowseal 2.0.0:";
         public const string FolderBrowserDescription = "Выберите папку Flowseal 2.0.0 (где лежат general.bat и bin\\winws2.exe)";
         public const string FirstRunInvalidTitle = "Неподходящая папка";
@@ -225,6 +228,7 @@ namespace ZapretTray
 
         // О программе
         public const string AboutTitle = "О программе Zapret Tray";
+        public const string AboutTitleFormat = "О программе Zapret Tray {0}";
         public const string AboutHeaderFormat = "Zapret Tray {0}";
         public const string AboutIndependent = "Автоматический однокнопочный подбор конфига (Discord + YouTube) для Flowseal/zapret-discord-youtube 2.0.0. Независимый проект, не является официальным продуктом Flowseal.";
         public const string AboutEngineFormat = "Движок: TestSoulja/discord-media-hosts-fix {0} (тег {1}), без изменений.\nСодержимое = v{0} (коммит {2}), вшитый файл с CRLF, sha256 {3}.";
@@ -262,7 +266,16 @@ namespace ZapretTray
         public const string EngineLogPrefixErr = "[stderr] ";
 
         // Журнал приложения (app.log)
-        public const string SettingsCorruptLog = "settings.json повреждён: файл переименован в settings.json.bad.";
+        public const string SettingsCorruptLog = "settings.json повреждён.";
+        public const string SettingsCorruptArchivedLogFormat = "settings.json повреждён: файл сохранён как резервная копия — {0}.";
+        public const string SettingsCorruptNotArchivedLogFormat = "settings.json повреждён, но сохранить резервную копию не удалось: {0}";
+        public const string SettingsUnsupportedSchema = "Версия схемы settings.json не поддерживается этой версией Zapret Tray.";
+        public const string SettingsUnsupportedSchemaLog = "settings.json не загружен: версия схемы не поддерживается. Файл оставлен без изменений, используются настройки по умолчанию.";
+        public const string SettingsReadErrorFormat = "Не удалось прочитать settings.json: {0}";
+        public const string SettingsReadErrorLogFormat = "{0}. Файл не изменён, используются настройки по умолчанию.";
+        public const string SettingsArchiveErrorFormat = "Не удалось сохранить повреждённый settings.json в резервную копию: {0}";
+        public const string SettingsChanged = "Файл settings.json изменился во время работы; повторите попытку.";
+        public const string SettingsCorruptNotArchived = "Повреждённый settings.json не удалось перенести в резервную копию.";
         public const string SettingsSaveErrorFormat = "Не удалось сохранить settings.json: {0}";
         public const string LaunchActiveSaveFailedMessage = "Bypass запущен, но не удалось сохранить active.json ({0}), поэтому конфиг не подтверждён.\n\nЛог: {1}";
         public const string EngineResultLogFormat = "Движок: {0}; старт={1}; код={2}; процессов winws={3}; лог={4}";
@@ -880,6 +893,8 @@ namespace ZapretTray
         public const string HostsFixSuccessTitle = "hosts исправлен";
         public const string HostsFixSuccessFormat = "Удалено проблемных строк: {0}. Резервная копия: {1}";
         public const string HostsFixErrorTitle = "Не удалось исправить hosts";
+        public const string HostsUnsupportedFormat = "Неподдерживаемый формат hosts: обнаружен UTF-16, UTF-32 или нулевой байт.";
+        public const string HostsFixConflict = "Файл hosts изменился во время исправления. Повторите анализ.";
         public const string HostsFixErrorMessageFormat = "{0}";
         public const string HostsFixLogFormat = "Hosts: удалено проблемных строк — {0} (raw.githubusercontent.com: {1}, пины ytimg/ggpht: {2}); резервная копия — {3}; удалённые строки: {4}";
         public const string HostsFixErrorLogFormat = "Hosts: ошибка исправления — {0}";
@@ -889,6 +904,7 @@ namespace ZapretTray
         public const string HostsRestoreLogFormat = "Hosts: восстановлен из резервной копии — {0}";
         public const string HostsRestoreErrorLogFormat = "Hosts: ошибка восстановления — {0}";
         public const string HostsReminderToggleLogFormat = "Hosts: напоминания {0}";
+        public const string HostsReminderSaveErrorFormat = "Не удалось сохранить настройку напоминаний о hosts в settings.json: {0}";
         public const string HostsPromptAnswerLogFormat = "Hosts: напоминание — выбран ответ «{0}»{1}; проблемные строки: {2}";
         public const string HostsPromptFixYes = "Да";
         public const string HostsPromptFixNo = "Нет";

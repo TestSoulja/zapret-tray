@@ -762,7 +762,8 @@ namespace ZapretTray.Tests
                     Check("ui updates uptodate text", form.UpdatesFlowsealText == "Flowseal: 2.0.0 — актуально" && form.UpdatesTrayText == "Zapret Tray: 0.2.0 — актуально", form.UpdatesFlowsealText + "|" + form.UpdatesTrayText);
                     Eq("ui updates hint hidden when no update", "", form.UpdatesHintText);
                     Check("ui buttons accessible", AllButtonsHaveAccessibleName(form) && !string.IsNullOrEmpty(form.ConfigCombo.AccessibleName) && !string.IsNullOrEmpty(form.CloseButton.AccessibleName));
-                    Check("ui form title", form.Text == Strings.StatusWindowTitle && form.BackColor == Theme.PageBackground);
+                    Check("ui form title", form.Text == string.Format(Strings.StatusWindowTitleFormat, AppInfo.Version) &&
+                form.Text.Contains("1.2.1") && form.BackColor == Theme.PageBackground);
                     Check("ui form key preview", form.KeyPreview && form.MinimizeBox && form.MaximizeBox);
                     Check("ui content lays out", form.ContentHeight > 300, form.ContentHeight.ToString());
 

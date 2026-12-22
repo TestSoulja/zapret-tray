@@ -22,13 +22,26 @@ namespace ZapretTray.UI
         public TextBox PathBox { get { return _pathBox; } }
 
         public FirstRunDialog(string initialPath, bool detectedFromBundle, bool settingsCorrupt,
-            Func<string, string> applyFolder, Icon appIcon) : this(initialPath, detectedFromBundle, settingsCorrupt, applyFolder, appIcon, 0f)
+            Func<string, string> applyFolder, Icon appIcon) : this(initialPath, detectedFromBundle,
+                settingsCorrupt ? Strings.FirstRunCorruptSettings : "", applyFolder, appIcon, 0f)
         {
         }
 
         public FirstRunDialog(string initialPath, bool detectedFromBundle, bool settingsCorrupt,
+            Func<string, string> applyFolder, Icon appIcon, float scaleOverride) : this(initialPath, detectedFromBundle,
+                settingsCorrupt ? Strings.FirstRunCorruptSettings : "", applyFolder, appIcon, scaleOverride)
+        {
+        }
+
+        public FirstRunDialog(string initialPath, bool detectedFromBundle, string settingsNotice,
+            Func<string, string> applyFolder, Icon appIcon) : this(initialPath, detectedFromBundle, settingsNotice, applyFolder, appIcon, 0f)
+        {
+        }
+
+        public FirstRunDialog(string initialPath, bool detectedFromBundle, string settingsNotice,
             Func<string, string> applyFolder, Icon appIcon, float scaleOverride)
         {
+            if (settingsNotice == null) settingsNotice = "";
             if (applyFolder == null) throw new ArgumentNullException("applyFolder");
             _applyFolder = applyFolder;
             SelectedPath = "";
@@ -100,10 +113,10 @@ namespace ZapretTray.UI
 
             string notice = "";
             if (detectedFromBundle) notice = Strings.FirstRunDetected;
-            if (settingsCorrupt)
+            if (settingsNotice.Length > 0)
             {
                 if (notice.Length > 0) notice += "\n";
-                notice += Strings.FirstRunCorruptSettings;
+                notice += settingsNotice;
             }
             Label noticeLabel = new Label();
             noticeLabel.UseMnemonic = false;

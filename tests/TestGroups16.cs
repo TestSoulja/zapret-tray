@@ -27,21 +27,21 @@ namespace ZapretTray.Tests
             string releaseTemplate = File.Exists(templatePath) ? File.ReadAllText(templatePath, Encoding.UTF8) : "";
 
             // ---------- Версия 1.0.0 в исходниках.
-            Eq("100 app version", "1.2.0", AppInfo.Version);
+            Eq("100 app version", "1.2.1", AppInfo.Version);
             string manifest = File.ReadAllText(Path.Combine(appDir, "app.manifest"), Encoding.UTF8);
             string program = File.ReadAllText(Path.Combine(appDir, "Program.cs"), Encoding.UTF8);
-            Check("100 manifest version", manifest.Contains("version=\"1.2.0.0\""));
-            Check("100 program version", program.Contains("AssemblyVersion(\"1.2.0.0\")") &&
-                program.Contains("AssemblyFileVersion(\"1.2.0.0\")") &&
-                program.Contains("AssemblyInformationalVersion(\"1.2.0\")"), program);
+            Check("100 manifest version", manifest.Contains("version=\"1.2.1.0\""));
+            Check("100 program version", program.Contains("AssemblyVersion(\"1.2.1.0\")") &&
+                program.Contains("AssemblyFileVersion(\"1.2.1.0\")") &&
+                program.Contains("AssemblyInformationalVersion(\"1.2.1\")"), program);
 
             // ---------- Релизная сборка: FileVersion 1.0.0.0 и SHA256SUMS.txt.
             Check("100 dist exe and sums exist", File.Exists(exePath) && File.Exists(sumsPath), exePath);
             if (File.Exists(exePath))
             {
                 FileVersionInfo vi = FileVersionInfo.GetVersionInfo(exePath);
-                Check("100 dist exe FileVersion 1.2.0.0", vi.FileVersion == "1.2.0.0" &&
-                    vi.FileMajorPart == 1 && vi.FileMinorPart == 2 && vi.FileBuildPart == 0 && vi.FilePrivatePart == 0,
+                Check("100 dist exe FileVersion 1.2.1.0", vi.FileVersion == "1.2.1.0" &&
+                    vi.FileMajorPart == 1 && vi.FileMinorPart == 2 && vi.FileBuildPart == 1 && vi.FilePrivatePart == 0,
                     vi.FileVersion);
             }
             if (File.Exists(exePath) && File.Exists(sumsPath))
@@ -66,14 +66,16 @@ namespace ZapretTray.Tests
             string checklistsDoc = File.ReadAllText(Path.Combine(Path.Combine(_root, "docs"), "checklists.md"), Encoding.UTF8);
             string screenshotsDoc = File.ReadAllText(Path.Combine(Path.Combine(_root, "docs"), "screenshots.md"), Encoding.UTF8);
             Check("100 readme status checklist and release template", readme.StartsWith("# Zapret Tray\n", StringComparison.Ordinal) &&
-                readme.Contains("## Статус") && readme.Contains("**1.2.0** — текущая версия (релиз [`v1.2.0`]") &&
-                readme.Contains("**1.1.0** — предыдущая (релиз [`v1.1.0`]") && readme.Contains("e27918f") &&
+                readme.Contains("## Статус") && readme.Contains("**1.2.1** — текущая версия (релиз [`v1.2.1`]") &&
+                readme.Contains("**1.2.0** — предыдущая (релиз [`v1.2.0`]") &&
+                readme.Contains("**1.1.0** — релиз [`v1.1.0`]") && readme.Contains("e27918f") &&
                 readme.Contains("**1.0.0** — первый публичный релиз") &&
                 !readme.Contains("рабочем дереве") && !readme.Contains("ещё не создавались") &&
                 readme.Contains("docs/features.md") && readme.Contains("docs/checklists.md") &&
                 readme.Contains("docs/how-it-works.md") && readme.Contains("docs/screenshots.md") &&
-                checklistsDoc.Contains("Ручной чек-лист 1.2.0") && checklistsDoc.Contains("Ручной чек-лист 1.1.0") &&
-                featuresDoc.Contains("О программе» (версия 1.2.0") &&
+                checklistsDoc.Contains("Ручной чек-лист 1.2.1") && checklistsDoc.Contains("Ручной чек-лист 1.2.0") &&
+                checklistsDoc.Contains("Ручной чек-лист 1.1.0") &&
+                featuresDoc.Contains("О программе» (версия 1.2.1") &&
                 readme.Contains("docs/release-notes-template.md") && readme.Contains("нужен только `ZapretTray.exe`") &&
                 readme.Contains("`SHA256SUMS.txt` вручную"));
             Check("100 readme release and self-update", readme.Contains("v1.0.0") && readme.Contains("SHA256SUMS.txt") &&
@@ -102,7 +104,9 @@ namespace ZapretTray.Tests
             Check("120 history 1.2.0", File.Exists(hist120Path) && hist120Text.Contains("1.2.0") &&
                 hist120Text.Contains("S10") && hist120Text.Contains("S03") && hist120Text.Contains("S14") &&
                 hist120Text.Contains("e27918f"));
-            Check("120 history readme links 1.2.0 above 1.1.0", histReadme.Contains("[1.2.0](1.2.0.md)") &&
+            Check("120 history readme links 1.2.1 above 1.2.0 above 1.1.0", histReadme.Contains("[1.2.1](1.2.1.md)") &&
+                histReadme.Contains("[1.2.0](1.2.0.md)") &&
+                histReadme.IndexOf("[1.2.1]", StringComparison.Ordinal) < histReadme.IndexOf("[1.2.0]", StringComparison.Ordinal) &&
                 histReadme.IndexOf("[1.2.0]", StringComparison.Ordinal) < histReadme.IndexOf("[1.1.0]", StringComparison.Ordinal));
             string cl110 = idx110 >= 0 && idx100 > idx110 ? changelog.Substring(idx110, idx100 - idx110) : "";
             string cl100 = idx100 >= 0 && idx068 > idx100 ? changelog.Substring(idx100, idx068 - idx100) : "";
