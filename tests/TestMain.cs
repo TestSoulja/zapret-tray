@@ -847,6 +847,12 @@ namespace ZapretTray.Tests
             return Path.Combine(_root, relative);
         }
 
+        // Сравнения markdown/текста в тестах ожидают LF независимо от core.autocrlf на машине/CI.
+        private static string NormalizeNewlines(string text)
+        {
+            return text == null ? "" : text.Replace("\r\n", "\n").Replace("\r", "\n");
+        }
+
         private static T Throws<T>(Action action) where T : Exception
         {
             try { action(); }

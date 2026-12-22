@@ -16,7 +16,7 @@ namespace ZapretTray.Tests
             string distDir = Path.Combine(_root, "dist");
             string exePath = Path.Combine(distDir, "ZapretTray.exe");
             string sumsPath = Path.Combine(distDir, "SHA256SUMS.txt");
-            string readme = File.ReadAllText(Path.Combine(_root, "README.md"), Encoding.UTF8);
+            string readme = NormalizeNewlines(File.ReadAllText(Path.Combine(_root, "README.md"), Encoding.UTF8));
             string changelog = File.ReadAllText(Path.Combine(_root, "CHANGELOG.md"), Encoding.UTF8);
             string histReadme = File.ReadAllText(Path.Combine(Path.Combine(Path.Combine(_root, "docs"), "history"), "README.md"), Encoding.UTF8);
             string hist110Path = Path.Combine(Path.Combine(Path.Combine(_root, "docs"), "history"), "1.1.0.md");
@@ -35,16 +35,18 @@ namespace ZapretTray.Tests
                 program.Contains("AssemblyFileVersion(\"1.2.2.0\")") &&
                 program.Contains("AssemblyInformationalVersion(\"1.2.2\")"), program);
 
-            // ---------- Релизная сборка: FileVersion 1.0.0.0 и SHA256SUMS.txt.
-            Check("100 dist exe and sums exist", File.Exists(exePath) && File.Exists(sumsPath), exePath);
-            if (File.Exists(exePath))
-            {
-                FileVersionInfo vi = FileVersionInfo.GetVersionInfo(exePath);
-                Check("100 dist exe FileVersion 1.2.2.0", vi.FileVersion == "1.2.2.0" &&
-                    vi.FileMajorPart == 1 && vi.FileMinorPart == 2 && vi.FileBuildPart == 2 && vi.FilePrivatePart == 0,
-                    vi.FileVersion);
-            }
-            if (File.Exists(exePath) && File.Exists(sumsPath))
+            // ---------- Релизная сборка: FileVersion 1.2.2.0 и SHA256SUMS.txt.
+            bool exePresent = File.Exists(exePath);
+            bool sumsPresent = File.Exists(sumsPath);
+            Check("100 dist exe and sums exist", exePresent && sumsPresent, exePath);
+            FileVersionInfo vi = exePresent ? FileVersionInfo.GetVersionInfo(exePath) : null;
+            Check("100 dist exe FileVersion 1.2.2.0", vi != null && vi.FileVersion == "1.2.2.0" &&
+                vi.FileMajorPart == 1 && vi.FileMinorPart == 2 && vi.FileBuildPart == 2 && vi.FilePrivatePart == 0,
+                vi != null ? vi.FileVersion : "missing");
+            string exeHash = exePresent ? Sha256Hex(File.ReadAllBytes(exePath)) : "";
+            string sumsText = "";
+            bool sumsFormatOk = false;
+            if (exePresent && sumsPresent)
             {
                 byte[] sumsBytes = File.ReadAllBytes(sumsPath);
                 bool noBom = !(sumsBytes.Length >= 3 && sumsBytes[0] == 0xEF && sumsBytes[1] == 0xBB && sumsBytes[2] == 0xBF);
@@ -54,12 +56,12 @@ namespace ZapretTray.Tests
                     if (sumsBytes[i] > 127) ascii = false;
                     if (sumsBytes[i] == 0x0D) lfOnly = false;
                 }
-                string exeHash = Sha256Hex(File.ReadAllBytes(exePath));
-                string sumsText = Encoding.ASCII.GetString(sumsBytes);
-                Check("100 SHA256SUMS.txt format and hash match exe", noBom && ascii && lfOnly &&
-                    sumsText == exeHash + "  ZapretTray.exe\n", sumsText);
-                Eq("100 self-update parses release sums", exeHash, SelfUpdateService.ParseExpectedSha256(sumsText, "ZapretTray.exe"));
+                sumsText = Encoding.ASCII.GetString(sumsBytes);
+                sumsFormatOk = noBom && ascii && lfOnly && sumsText == exeHash + "  ZapretTray.exe\n";
             }
+            Check("100 SHA256SUMS.txt format and hash match exe", sumsFormatOk,
+                sumsPresent ? sumsText : "missing");
+            Eq("100 self-update parses release sums", exeHash, SelfUpdateService.ParseExpectedSha256(sumsText, "ZapretTray.exe"));
 
             // ---------- README (компактный 1.2.0) и docs/: статус, чек-листы, шаблон Release, без истории старых версий.
             string featuresDoc = File.ReadAllText(Path.Combine(Path.Combine(_root, "docs"), "features.md"), Encoding.UTF8);

@@ -975,6 +975,9 @@ namespace ZapretTray.Tests
                 }
 
                 // 150% DPI layout is larger and still lays out all rows.
+                // 2026-12-23: on GitHub hosted windows-latest (1024x768) the 1.5x form is clamped by
+                // SystemInformation.MaxWindowTrackSize (1044x788); then width/height stop at the track
+                // limit and only ContentHeight/MinimumSize grow, so assert the clamp explicitly.
                 StatusForm normal = new StatusForm(appIcon, 1.0f, 1.0f);
                 StatusForm big = new StatusForm(appIcon, 1.5f, 1.5f);
                 try
@@ -983,10 +986,25 @@ namespace ZapretTray.Tests
                     StatusEvaluator.Evaluate(state);
                     normal.Bind(state);
                     big.Bind(state);
-                    Check("ui dpi 150 larger window", big.Width > normal.Width && big.Height > normal.Height, big.Width + "x" + big.Height + " vs " + normal.Width + "x" + normal.Height);
+                    Size maxTrack = SystemInformation.MaxWindowTrackSize;
+                    bool widthClamped = big.Width >= maxTrack.Width;
+                    bool heightClamped = big.Height >= maxTrack.Height;
+                    bool widthOk = widthClamped ? big.Width == maxTrack.Width : big.Width > normal.Width;
+                    bool heightOk = heightClamped ? big.Height == maxTrack.Height : big.Height > normal.Height;
+                    Check("ui dpi 150 larger window", widthOk && heightOk &&
+                        big.ContentHeight > normal.ContentHeight && big.Width >= normal.Width && big.Height >= normal.Height,
+                        big.Width + "x" + big.Height + " vs " + normal.Width + "x" + normal.Height +
+                        " max=" + maxTrack.Width + "x" + maxTrack.Height +
+                        " content=" + big.ContentHeight + "/" + normal.ContentHeight +
+                        " clamped=" + widthClamped + "/" + heightClamped);
                     Check("ui dpi 150 larger min size", big.MinimumSize.Width > normal.MinimumSize.Width && big.MinimumSize.Height > normal.MinimumSize.Height);
                     Check("ui dpi 150 larger content", big.ContentHeight > normal.ContentHeight, big.ContentHeight + " vs " + normal.ContentHeight);
-                    Check("ui dpi 150 scale ratio", Math.Abs((double)big.Width / normal.Width - 1.5) < 0.08, ((double)big.Width / normal.Width).ToString("0.000"));
+                    double widthRatio = (double)big.Width / normal.Width;
+                    double contentRatio = (double)big.ContentHeight / normal.ContentHeight;
+                    double ratio = widthClamped ? contentRatio : widthRatio;
+                    Check("ui dpi 150 scale ratio", Math.Abs(ratio - 1.5) < 0.08,
+                        "width=" + widthRatio.ToString("0.000") + " content=" + contentRatio.ToString("0.000") +
+                        " used=" + (widthClamped ? "content" : "width") + " max=" + maxTrack.Width + "x" + maxTrack.Height);
                     Eq("ui dpi 150 rows intact", 8, big.VisibleCheckRowCount);
                     Eq("ui dpi 150 title", Strings.VerdictGreenTitle, big.BannerTitleText);
                 }

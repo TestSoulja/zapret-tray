@@ -1349,19 +1349,26 @@ namespace ZapretTray.Tests
                     string distDir = Path.Combine(_root, "dist");
                     string sumsPath = Path.Combine(distDir, "SHA256SUMS.txt");
                     string exePath = Path.Combine(distDir, "ZapretTray.exe");
-                    Check("release sums exists", File.Exists(sumsPath) && File.Exists(exePath), sumsPath);
-                    if (File.Exists(sumsPath) && File.Exists(exePath))
+                    bool releaseSumsPresent = File.Exists(sumsPath);
+                    bool releaseExePresent = File.Exists(exePath);
+                    Check("release sums exists", releaseSumsPresent && releaseExePresent, sumsPath);
+                    string releaseExeHash = releaseExePresent ? UpdateFiles.Sha256File(exePath) : "";
+                    string releaseSumsText = "";
+                    bool releaseSumsOk = false;
+                    if (releaseSumsPresent && releaseExePresent)
                     {
                         byte[] sumsBytes = File.ReadAllBytes(sumsPath);
                         bool sumsNoBom = !(sumsBytes.Length >= 3 && sumsBytes[0] == 0xEF && sumsBytes[1] == 0xBB && sumsBytes[2] == 0xBF);
                         bool sumsAscii = true;
                         for (int bi = 0; bi < sumsBytes.Length; bi++) if (sumsBytes[bi] > 127) { sumsAscii = false; break; }
-                        string exeHash = UpdateFiles.Sha256File(exePath);
-                        string sumsText = Encoding.ASCII.GetString(sumsBytes);
-                        Check("release sums ascii no bom", sumsNoBom && sumsAscii &&
-                            sumsText == exeHash + "  ZapretTray.exe\n", sumsText);
-                        Eq("release sums parse own exe", exeHash, SelfUpdateService.ParseExpectedSha256(sumsText, "ZapretTray.exe"));
+                        releaseSumsText = Encoding.ASCII.GetString(sumsBytes);
+                        releaseSumsOk = sumsNoBom && sumsAscii &&
+                            releaseSumsText == releaseExeHash + "  ZapretTray.exe\n";
                     }
+                    Check("release sums ascii no bom", releaseSumsOk,
+                        releaseSumsPresent ? releaseSumsText : "missing");
+                    Eq("release sums parse own exe", releaseExeHash,
+                        SelfUpdateService.ParseExpectedSha256(releaseSumsText, "ZapretTray.exe"));
                     string buildSource = File.ReadAllText(Path.Combine(_root, "build.ps1"), Encoding.UTF8);
                     Check("release build writes sums", buildSource.Contains("SHA256SUMS.txt") &&
                         buildSource.Contains("ZapretTray.exe' + \"`n\"") && buildSource.Contains("ASCIIEncoding"));

@@ -207,18 +207,10 @@ namespace ZapretTray.Tests
                 Check("120 s10 real probe sees winws2 and no conflict", realInfo.Winws2Exists &&
                     !realInfo.Winws2BlockedZone && realInfo.IsAdministrator && realInfo.DriverConflict == "",
                     realInfo.Winws2Exists + "|" + realInfo.DriverConflict);
-                bool ads = false;
-                try
-                {
-                    File.WriteAllText(exe + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n", new UTF8Encoding(false));
-                    ads = StartupEnvironmentProbe.HasZoneIdentifier(exe);
-                }
-                catch (Exception) { ads = false; }
-                if (ads)
-                {
-                    StartupEnvironmentInfo zoned = realProbe.Probe(realFlow);
-                    Check("120 s10 real probe detects zone identifier", zoniedOk(zoned), zoned.Winws2BlockedZone.ToString());
-                }
+                // Зональная метка (ADS :Zone.Identifier) на .NET Framework через File API не создаётся
+                // (NotSupportedException/File.Exists не видит поток), поэтому live-проверка ADS не
+                // выполняется ни локально, ни на CI — набор проверок одинаковый; текст подсказки
+                // и проброс флага проверяются выше на KnownState.
                 File.WriteAllText(Path.Combine(realBin, "WinDivert64.sys"), "stub");
                 File.WriteAllText(Path.Combine(realDrv, "mullvad-split-tunnel.sys"), "stub");
                 StartupEnvironmentInfo conflictReal = realProbe.Probe(realFlow);
@@ -644,7 +636,7 @@ namespace ZapretTray.Tests
 
             // ---------------------------------------------------------------- 1.2.0: README и docs
             {
-                string readme = File.ReadAllText(RepoPath("README.md"), Encoding.UTF8);
+                string readme = NormalizeNewlines(File.ReadAllText(RepoPath("README.md"), Encoding.UTF8));
                 string features = File.ReadAllText(RepoPath("docs/features.md"), Encoding.UTF8);
                 string how = File.ReadAllText(RepoPath("docs/how-it-works.md"), Encoding.UTF8);
                 string checklists = File.ReadAllText(RepoPath("docs/checklists.md"), Encoding.UTF8);

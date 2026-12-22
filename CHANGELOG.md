@@ -24,6 +24,7 @@
 ### Changed
 - Версия 1.2.2 (`AppInfo`, `Program.cs`, `app.manifest`); обновлены тесты версии, README, `docs/features.md`, `docs/how-it-works.md`, `docs/checklists.md`, история `docs/history/1.2.2.md` и `docs/release-notes-template.md`.
 - Документация: лимит восстановления после отмены — 40 секунд (вместо 8 секунд в описании), `PreviousConfig` при отмене до первого Discord-OK, завершение дерева движка и настройка YouTube.
+- Тесты CI: `.gitattributes` (`eol=lf` для markdown/исходников, вендорный движок остаётся `-text`), нормализация переводов строк в тестах, DPI 150% с учётом `SystemInformation.MaxWindowTrackSize` на экране 1024x768, эталон ASCII-енота в `tests/fixtures/` — 3457 проверок одинаково локально и в CI.
 
 ## [1.2.1] - 2026-12-22
 

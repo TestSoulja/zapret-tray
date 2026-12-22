@@ -3749,6 +3749,9 @@ namespace ZapretTray.Tests
                 }
 
                 // --- 150% DPI layout.
+                // 2026-12-23: on GitHub hosted windows-latest (1024x768) the 1.5x form is clamped by
+                // SystemInformation.MaxWindowTrackSize (1044x788); then width/height stop at the track
+                // limit and ContentHeight/MinimumSize still grow, so assert the clamp explicitly.
                 StatusForm normal = new StatusForm(appIcon, 1.0f, 1.0f);
                 StatusForm big = new StatusForm(appIcon, 1.5f, 1.5f);
                 try
@@ -3759,8 +3762,17 @@ namespace ZapretTray.Tests
                     ds.Updates = FakeUpdateCheckService.UpToDate();
                     normal.Bind(ds);
                     big.Bind(ds);
-                    Check("ui3 dpi 150 larger", big.Width > normal.Width && big.Height > normal.Height && big.ContentHeight > normal.ContentHeight,
-                        big.Width + "x" + big.Height + " / " + big.ContentHeight + " vs " + normal.Width + "x" + normal.Height + " / " + normal.ContentHeight);
+                    Size maxTrack = SystemInformation.MaxWindowTrackSize;
+                    bool widthClamped = big.Width >= maxTrack.Width;
+                    bool heightClamped = big.Height >= maxTrack.Height;
+                    bool widthOk = widthClamped ? big.Width == maxTrack.Width : big.Width > normal.Width;
+                    bool heightOk = heightClamped ? big.Height == maxTrack.Height : big.Height > normal.Height;
+                    Check("ui3 dpi 150 larger", widthOk && heightOk &&
+                        big.ContentHeight > normal.ContentHeight &&
+                        big.MinimumSize.Width > normal.MinimumSize.Width && big.MinimumSize.Height > normal.MinimumSize.Height &&
+                        big.Width >= normal.Width && big.Height >= normal.Height,
+                        big.Width + "x" + big.Height + " / " + big.ContentHeight + " vs " + normal.Width + "x" + normal.Height + " / " + normal.ContentHeight +
+                        " max=" + maxTrack.Width + "x" + maxTrack.Height + " clamped=" + widthClamped + "/" + heightClamped);
                     Check("ui3 dpi 150 state intact", big.VisibleCheckRowCount == 8 && big.AutostartCheck.Checked &&
                         big.AutostartStatusText == Strings.AutostartStateEnabled && big.UpdatesFlowsealText == normal.UpdatesFlowsealText &&
                         big.BannerTitleText == normal.BannerTitleText && AllButtonsHaveAccessibleName(big), big.AutostartStatusText);

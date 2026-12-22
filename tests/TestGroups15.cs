@@ -20,7 +20,7 @@ namespace ZapretTray.Tests
             string[] art = RaccoonArt.AsciiArtLines;
             string docsDir = Path.Combine(_root, "docs");
             string appDir = Path.Combine(Path.Combine(_root, "src"), "ZapretTray");
-            string readme = File.ReadAllText(Path.Combine(_root, "README.md"), Encoding.UTF8);
+            string readme = NormalizeNewlines(File.ReadAllText(Path.Combine(_root, "README.md"), Encoding.UTF8));
 
             // ---------- Версия 0.6.8.
             Eq("068 app version", "1.2.2", AppInfo.Version);
@@ -50,32 +50,29 @@ namespace ZapretTray.Tests
                 }
             Check("068 art only five tones .+%@", onlyClean && hasDot && hasPlus && hasPct && hasAt);
 
-            string cleanPath = @"C:\VS\BGAssistant\outbox\zapret-tray-raccoon-ascii-clean.txt";
-            if (File.Exists(cleanPath))
+            string cleanPath = RepoPath("tests/fixtures/zapret-tray-raccoon-ascii-clean.txt");
+            byte[] cleanBytes = File.ReadAllBytes(cleanPath);
+            string cleanHash = Sha256Hex(cleanBytes);
+            Check("068 clean source unchanged", cleanHash == "B02C1FCD394B19D65DDA9F133D7DF70AD21F2934584C06E455CE5720EC0A1CD8", cleanHash);
+            string[] clean = File.ReadAllLines(cleanPath, Encoding.UTF8);
+            int firstClean = -1, countClean = 0;
+            for (int i = 0; i < clean.Length; i++)
+                if (clean[i].Trim().Length > 0) { if (firstClean < 0) firstClean = i; countClean++; }
+            int firstArt = -1, countArt = 0;
+            for (int i = 0; i < art.Length; i++)
+                if (art[i].Trim().Length > 0) { if (firstArt < 0) firstArt = i; countArt++; }
+            bool match = firstClean >= 0 && firstArt >= 0 && countClean == countArt;
+            if (match)
             {
-                byte[] cleanBytes = File.ReadAllBytes(cleanPath);
-                string cleanHash = Sha256Hex(cleanBytes);
-                Check("068 clean source unchanged", cleanHash == "B02C1FCD394B19D65DDA9F133D7DF70AD21F2934584C06E455CE5720EC0A1CD8", cleanHash);
-                string[] clean = File.ReadAllLines(cleanPath, Encoding.UTF8);
-                int firstClean = -1, countClean = 0;
-                for (int i = 0; i < clean.Length; i++)
-                    if (clean[i].Trim().Length > 0) { if (firstClean < 0) firstClean = i; countClean++; }
-                int firstArt = -1, countArt = 0;
                 for (int i = 0; i < art.Length; i++)
-                    if (art[i].Trim().Length > 0) { if (firstArt < 0) firstArt = i; countArt++; }
-                bool match = firstClean >= 0 && firstArt >= 0 && countClean == countArt;
-                if (match)
                 {
-                    for (int i = 0; i < art.Length; i++)
-                    {
-                        bool inBlock = i >= firstArt && i < firstArt + countArt;
-                        if (!inBlock && art[i].Trim().Length != 0) match = false;
-                    }
-                    for (int j = 0; j < countArt && match; j++)
-                        if (clean[firstClean + j].TrimEnd() != art[firstArt + j].TrimEnd()) match = false;
+                    bool inBlock = i >= firstArt && i < firstArt + countArt;
+                    if (!inBlock && art[i].Trim().Length != 0) match = false;
                 }
-                Check("068 art matches clean source", match, "cleanRows=" + countClean + " artRows=" + countArt);
+                for (int j = 0; j < countArt && match; j++)
+                    if (clean[firstClean + j].TrimEnd() != art[firstArt + j].TrimEnd()) match = false;
             }
+            Check("068 art matches clean source", match, "cleanRows=" + countClean + " artRows=" + countArt);
 
             // ---------- SVG-логотип: тот же арт, 648x498, 17 px, без растяжки.
             string svgPath = Path.Combine(docsDir, "zapret-tray-logo.svg");
