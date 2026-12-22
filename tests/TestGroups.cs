@@ -603,43 +603,60 @@ namespace ZapretTray.Tests
         }
 
         // ---------------------------------------------------------------- stopper with real dummy processes
+        private sealed class DummyProcesses : IBypassProcessApi
+        {
+            private readonly Process[] _owned;
+            public DummyProcesses(params Process[] owned) { _owned = owned; }
+            public List<BypassProcessInfo> List()
+            {
+                return new BypassProcessApi().List().Where(p => _owned.Any(child =>
+                    !child.HasExited && child.Id == p.Pid)).ToList();
+            }
+            public bool Kill(int pid)
+            {
+                Process child = _owned.FirstOrDefault(p => p.Id == pid && !p.HasExited);
+                if (child == null) return false;
+                child.Kill();
+                return true;
+            }
+        }
+
         private static void TestStopperReal(string tmp)
         {
-            if (Process.GetProcessesByName("winws2").Length > 0 || Process.GetProcessesByName("winws").Length > 0)
-            {
-                Skip("stopper real processes", "real winws/winws2 processes are running on this machine");
-                return;
-            }
-
             string exe = Process.GetCurrentProcess().MainModule.FileName;
-            string p2 = Path.Combine(tmp, "winws2.exe");
-            string p1 = Path.Combine(tmp, "winws.exe");
+            // Only the test process sees these names. A running tray cannot mistake them for a bypass.
+            string[] names = BypassProcessApi.ProcessNames;
+            string[] original = (string[])names.Clone();
+            string p2 = Path.Combine(tmp, "zt-test-two.exe");
+            string p1 = Path.Combine(tmp, "zt-test-one.exe");
             File.Copy(exe, p2, true);
             File.Copy(exe, p1, true);
             Process proc2 = null;
             Process proc1 = null;
             try
             {
+                names[0] = Path.GetFileNameWithoutExtension(p2);
+                names[1] = Path.GetFileNameWithoutExtension(p1);
                 proc2 = Process.Start(NewSleepStartInfo(p2, "--sleep 60000"));
                 proc1 = Process.Start(NewSleepStartInfo(p1, "--sleep 60000"));
                 Thread.Sleep(500);
-                BypassProcessApi realApi = new BypassProcessApi();
+                DummyProcesses realApi = new DummyProcesses(proc2, proc1);
                 List<BypassProcessInfo> found = realApi.List();
-                bool saw2 = found.Any(p => p.Pid == proc2.Id && string.Equals(p.Name, "winws2", StringComparison.OrdinalIgnoreCase));
-                bool saw1 = found.Any(p => p.Pid == proc1.Id && string.Equals(p.Name, "winws", StringComparison.OrdinalIgnoreCase));
+                bool saw2 = found.Any(p => p.Pid == proc2.Id && string.Equals(p.Name, names[0], StringComparison.OrdinalIgnoreCase));
+                bool saw1 = found.Any(p => p.Pid == proc1.Id && string.Equals(p.Name, names[1], StringComparison.OrdinalIgnoreCase));
                 Check("real processes detected", saw2 && saw1, "found=" + found.Count);
                 if (!saw2 || !saw1) return;
 
                 // Service-owned: must refuse and keep both alive.
                 FakeServiceProbe svc = new FakeServiceProbe();
                 svc.SetProcessService("zapret", proc2.Id, "Running");
-                StopResult refused = new BypassStopper(new BypassProcessApi(), svc).StopManual();
+                StopResult refused = new BypassStopper(realApi, svc).StopManual();
                 Check("real stopper refuses service-owned set", refused.Kind == StopResultKind.RefusedService && refused.ServiceName == "zapret");
                 Thread.Sleep(150);
                 Check("real stopper left processes alive on refusal", !proc2.HasExited && !proc1.HasExited);
 
                 // Manual: stops both dummy processes.
-                StopResult stopped = new BypassStopper(new BypassProcessApi(), new FakeServiceProbe(),
+                StopResult stopped = new BypassStopper(realApi, new FakeServiceProbe(),
                     TimeSpan.FromSeconds(5), 50, null).StopManual();
                 Check("real stopper stops manual processes", stopped.Kind == StopResultKind.Stopped, stopped.Kind + " " + stopped.Error);
                 Check("real stopper processes exited", proc2.WaitForExit(3000) && proc1.WaitForExit(3000));
@@ -647,6 +664,7 @@ namespace ZapretTray.Tests
             }
             finally
             {
+                original.CopyTo(names, 0);
                 KillQuiet(proc2);
                 KillQuiet(proc1);
             }
@@ -822,12 +840,7 @@ namespace ZapretTray.Tests
             string hostsFile = Path.Combine(tmp, "hosts-contract.txt");
             File.WriteAllText(hostsFile, "127.0.0.1 localhost\r\n");
 
-            EngineRunResult sc = host.Run(new string[] { "-ShowConfigs", "-ZapretDir", zapretDir, "-HostsFile", hostsFile, "-NoPrompt" }, null);
-            if (sc.Started && sc.ExitCode == 3)
-            {
-                Skip("real engine -ShowConfigs contract", "engine returned code 3 because a VPN default route is present on this machine");
-            }
-            else
+            EngineRunResult sc = host.Run(new string[] { "-ShowConfigs", "-DryRun", "-ZapretDir", zapretDir, "-HostsFile", hostsFile, "-NoPrompt" }, null);
             {
                 Check("real engine -ShowConfigs exit 0", sc.Started && sc.ExitCode == 0, "started=" + sc.Started + " code=" + sc.ExitCode + " err=" + sc.LaunchError + " out=" + sc.Output);
                 List<string> engineNames = new List<string>();

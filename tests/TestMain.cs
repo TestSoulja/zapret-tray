@@ -165,8 +165,10 @@ namespace ZapretTray.Tests
             return LatestLog;
         }
 
-        public EngineRunResult Run(IList<string> engineArgs, Action<string> onLine)
+        public EngineAttempt Attempt;
+        public EngineRunResult Run(IList<string> engineArgs, Action<string> onLine, EngineAttempt attempt = null)
         {
+            Attempt = attempt;
             Calls.Add(new List<string>(engineArgs));
             if (onLine != null) onLine("fake engine line");
             if (Handler != null) return Handler(engineArgs, onLine);
@@ -449,13 +451,16 @@ namespace ZapretTray.Tests
         public ManualResetEventSlim Entered = new ManualResetEventSlim(false);
         public ManualResetEventSlim Gate = new ManualResetEventSlim(true);
 
-        public ProbeResults Run()
+        public bool LastIncludeYoutube;
+        public ProbeResults Run(bool includeYoutube = true)
         {
+            LastIncludeYoutube = includeYoutube;
             Calls++;
             Entered.Set();
             if (Block) Gate.Wait(7000);
-            if (Handler != null) return Handler();
-            return ProbeFixtures.Ok();
+            ProbeResults result = Handler != null ? Handler() : ProbeFixtures.Ok();
+            if (result != null) result.YoutubeSkipped = !includeYoutube;
+            return result;
         }
     }
 

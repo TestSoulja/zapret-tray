@@ -2645,7 +2645,8 @@ namespace ZapretTray.Tests
             bool caaFlag = false;
             caa.Engine.Handler = delegate { caaFlag = true; return FakeEngineHost.Result(3); };
             r = RunChainWith(caa, MakeChainCallbacks(caa), false, "general (ALT 2).bat", delegate { return caaFlag; });
-            Check("chain cancel after autoselect", r.Kind == ChainResultKind.Cancelled && r.Error == "отменено после автоподбора" &&
+            Check("chain cancel inside first engine", r.Kind == ChainResultKind.Cancelled && r.AutoSelect.Cancelled &&
+                !r.AutoSelect.LeftLive && r.Error == string.Format(Strings.ChainAutoSelectCancelledFormat, 0, 2) &&
                 JoinInts(caa.Steps) == "1,2,3" && caa.Engine.Calls.Count == 1 && !r.Launch.Ran && caa.Probe.Calls == 1 &&
                 caa.ConfirmLaunchCalls == 0 && !caa.Store.Exists(), r.Error + "|" + JoinInts(caa.Steps));
 

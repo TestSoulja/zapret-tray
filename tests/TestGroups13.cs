@@ -131,7 +131,7 @@ namespace ZapretTray.Tests
             }
             Check("066 readme logo removed 068", !logoImg.Success && readme.Contains("docs/zapret-tray-overview.svg"), logoImg.Value + " w=" + imgW);
             Check("066 readme version 100", readme.Contains("**1.1.0**") && readme.Contains("e27918f") &&
-                featuresDoc.Contains("**Статус:** 1.2.1") && featuresDoc.Contains("версия 1.2.1") &&
+                featuresDoc.Contains("**Статус:** 1.2.2") && featuresDoc.Contains("версия 1.2.2") &&
                 checklistsDoc.Contains("Ручной чек-лист 1.2.1") && checklistsDoc.Contains("Ручной чек-лист 1.2.0") &&
                 checklistsDoc.Contains("Ручной чек-лист 1.1.0"));
             string ss = screenshotsDoc;

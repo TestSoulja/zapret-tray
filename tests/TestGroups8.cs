@@ -66,14 +66,14 @@ namespace ZapretTray.Tests
             return JoinArgs(args) == JoinArgs(expected);
         }
 
-        private static StartupFlowResult RunStartupFlow(StartupCase fc, StartupFlowRequest request)
+        private static StartupFlowResult RunStartupFlow(StartupCase fc, StartupFlowRequest request, bool includeYoutube = true)
         {
             BypassMonitor monitor = new BypassMonitor(fc.Processes, fc.Services, new FakeNetworkProvider());
             StartupAutoFlow flow = new StartupAutoFlow(fc.Engine, fc.Probe,
                 delegate { return monitor.GetBypassSnapshot(true); },
                 delegate { return fc.Network != null ? fc.Network : new NetworkStatus { Kind = NetworkStatusKind.Normal }; },
                 fc.LocalAppData, fc.LogDir, fc.Dir, null, null,
-                delegate { return fc.CancelFlag; }, null);
+                delegate { return fc.CancelFlag; }, null, includeYoutube);
             return flow.Run(request, delegate (string purpose)
             {
                 fc.ConfirmCalls.Add(purpose ?? "");

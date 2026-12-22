@@ -24,6 +24,10 @@
 
 ## Что проверяет
 
+В окне статуса в разделе «Обновления и запуск» можно снять галочку **«Учитывать YouTube при автоподборе»**. Тогда достаточно первого ALT с рабочим Discord-медиа. Настройка сохраняется сразу. По умолчанию проверяются оба сервиса. «Проверить» и проверка закреплённого ALT всегда проверяют оба.
+
+«Отменить автоподбор» прерывает текущую попытку. Если уже найден рабочий ALT для Discord, трей попробует его вернуть. Лимит на запуск и проверку одного кандидата — 120 секунд.
+
 - **Discord-медиа** — `media.discordapp.net` и `cdn.discordapp.com` через системный `curl.exe` с `--resolve`.
 - **YouTube** — три подпробы: сайт `youtube.com`, превью `i.ytimg.com` и видео-хост `redirector.googlevideo.com`; **воспроизведение видео не проверяется**.
 - **Discord-голос** — только диагностика: DNS `discord.media` и TCP-порты 2053/2083/2087/2096/8443; **UDP и медиа-сессия не проверяются**, на вердикт и автоподбор не влияет.
@@ -57,11 +61,11 @@
 - **Зелёный тест — не гарантия:** проверяются сайт, превью и видео-хост YouTube (не воспроизведение), а для голоса — только DNS/TCP (не UDP и не медиа-сессия).
 - **Отчёт без сети:** «Сохранить диагностику» открывает диалог записи текстового файла. «Скопировать» (в трее — «Скопировать диагностику») помещает текст в буфер обмена. Перед передачей проверь отчёт: в конце журнала могут быть пути, адреса и текст удалённых записей.
 - **Требования:** Windows 10 1903+ или Windows 11, .NET Framework 4.8, Windows PowerShell 5.1, системный `curl.exe`; для автозапуска — планировщик задач. GitHub — только по кнопке или шагу цепочки.
-- **Сборка и тесты:** `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1` → `dist\ZapretTray.exe` (1.2.1, in-box `csc.exe`, без NuGet); движок v1.12.0 не изменён. `powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1` → **3416 проверок**, 0 падений, 2 SKIP (живые процессы `winws`/`winws2`; контракт движка `-ShowConfigs` при VPN-маршруте по умолчанию).
+- **Сборка и тесты:** `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1` → `dist\ZapretTray.exe` (1.2.2, in-box `csc.exe`, без NuGet); движок v1.12.0 не изменён. `powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1` → **3457 проверок**, 0 падений, 0 SKIP.
 
 ## Статус
 
-**1.2.1** — текущая версия (релиз [`v1.2.1`](https://github.com/TestSoulja/zapret-tray/releases/tag/v1.2.1)); **1.2.0** — предыдущая (релиз [`v1.2.0`](https://github.com/TestSoulja/zapret-tray/releases/tag/v1.2.0)); **1.1.0** — релиз [`v1.1.0`](https://github.com/TestSoulja/zapret-tray/releases/tag/v1.1.0), коммит `e27918f`; **1.0.0** — первый публичный релиз [`v1.0.0`](https://github.com/TestSoulja/zapret-tray/releases/tag/v1.0.0). В каждом релизе — `ZapretTray.exe` и `SHA256SUMS.txt`. Шаблон заметок Release — [docs/release-notes-template.md](docs/release-notes-template.md): нужен только `ZapretTray.exe`, `SHA256SUMS.txt` вручную скачивать не нужно (он для self-update). Архивные требования и релиз — [docs/history/build-and-release.md](docs/history/build-and-release.md).
+**1.2.2** — текущая версия (релиз [`v1.2.2`](https://github.com/TestSoulja/zapret-tray/releases/tag/v1.2.2)); **1.2.1** — предыдущая (релиз [`v1.2.1`](https://github.com/TestSoulja/zapret-tray/releases/tag/v1.2.1)); **1.2.0** — релиз [`v1.2.0`](https://github.com/TestSoulja/zapret-tray/releases/tag/v1.2.0); **1.1.0** — релиз [`v1.1.0`](https://github.com/TestSoulja/zapret-tray/releases/tag/v1.1.0), коммит `e27918f`; **1.0.0** — первый публичный релиз [`v1.0.0`](https://github.com/TestSoulja/zapret-tray/releases/tag/v1.0.0). В каждом релизе — `ZapretTray.exe` и `SHA256SUMS.txt`. Шаблон заметок Release — [docs/release-notes-template.md](docs/release-notes-template.md): нужен только `ZapretTray.exe`, `SHA256SUMS.txt` вручную скачивать не нужно (он для self-update). Архивные требования и релиз — [docs/history/build-and-release.md](docs/history/build-and-release.md).
 
 ## Ссылки
 

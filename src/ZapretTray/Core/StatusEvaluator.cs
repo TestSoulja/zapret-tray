@@ -213,7 +213,8 @@ namespace ZapretTray.Core
             bool youtubeLimited = youtubeState == ProbeConstants.StateLimited;
             bool youtubeFailed = youtubeState == ProbeConstants.StateFailed;
             bool youtubeError = youtubeState == ProbeConstants.StateError;
-            bool youtubeRecognized = youtubeOk || youtubePartial || youtubeLimited || youtubeFailed || youtubeError;
+            bool youtubeSkipped = probeFresh && probe.YoutubeSkipped;
+            bool youtubeRecognized = youtubeSkipped || youtubeOk || youtubePartial || youtubeLimited || youtubeFailed || youtubeError;
 
             LastEngineInfo launch = s.LastLaunch;
             bool launchKind = launch != null && (launch.Kind == OperationKind.LaunchAlt || launch.Kind == OperationKind.AutoSelect);
@@ -318,7 +319,7 @@ namespace ZapretTray.Core
                 remarks.Add(string.Format(Strings.RemarkDiscordPartialFormat, partialHost, partialWhy));
             }
 
-            bool youtubeAttention = probeFresh && !youtubeOk &&
+            bool youtubeAttention = probeFresh && !youtubeSkipped && !youtubeOk &&
                 (youtubePartial || youtubeLimited || youtubeFailed || youtubeError || !youtubeRecognized);
             if (youtubeAttention)
             {
@@ -495,12 +496,14 @@ namespace ZapretTray.Core
             // --- 11. Всё чисто ---
             v.Color = StatusColor.Green;
             v.IconKind = TrayIconKind.Running;
-            v.Title = Strings.VerdictGreenTitle;
+            v.Title = youtubeSkipped ? Strings.DiscordWorking : Strings.VerdictGreenTitle;
             bool viaDoh = youtube != null && youtube.ViaDoh;
-            string greenDescription = string.Format(viaDoh ? Strings.VerdictGreenDescriptionDohFormat : Strings.VerdictGreenDescriptionFormat,
+            string greenDescription = string.Format(youtubeSkipped ? Strings.DiscordDescription :
+                viaDoh ? Strings.VerdictGreenDescriptionDohFormat : Strings.VerdictGreenDescriptionFormat,
                 sourceLabel, shortName);
             v.Description = flowNotice.Length > 0 ? flowNotice + " · " + greenDescription : greenDescription;
-            v.Tooltip = ClampTooltip(string.Format(Strings.TooltipRunningFullFormat, shortName));
+            v.Tooltip = ClampTooltip(youtubeSkipped ? shortName + " · " + Strings.DiscordWorking :
+                string.Format(Strings.TooltipRunningFullFormat, shortName));
             Apply(s, v);
         }
 
@@ -743,6 +746,7 @@ namespace ZapretTray.Core
         private static CheckRow BuildYoutubeCheck(ProbeResults probe, bool hasResult, bool stale, YoutubeProbeStatus youtube, DateTime localNow)
         {
             if (!hasResult) return MakeRow("youtube", Strings.CheckYoutube, CheckMark.None, Strings.CheckNotRun, Strings.CheckTimeNever);
+            if (probe.YoutubeSkipped) return MakeRow("youtube", Strings.CheckYoutube, CheckMark.None, Strings.CheckNotRun, Strings.CheckTimeNever);
             if (stale)
             {
                 YoutubeProbeStatus old = probe.Youtube ?? new YoutubeProbeStatus();

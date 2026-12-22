@@ -411,6 +411,7 @@ namespace ZapretTray.Core
 
     public sealed class ProbeResults
     {
+        public bool YoutubeSkipped { get; set; }
         public bool Completed { get; set; }
         public bool Stale { get; set; }
         public bool SkippedBusy { get; set; }
@@ -572,7 +573,7 @@ namespace ZapretTray.Core
     public interface IProbeService
     {
         /// <summary>Выполняет проверки последовательно. Второй одновременный вызов возвращает SkippedBusy.</summary>
-        ProbeResults Run();
+        ProbeResults Run(bool includeYoutube = true);
     }
 
     /// <summary>
@@ -676,7 +677,7 @@ namespace ZapretTray.Core
                 ProbeConstants.YoutubeWriteFormatHttpCode);
         }
 
-        public ProbeResults Run()
+        public ProbeResults Run(bool includeYoutube = true)
         {
             if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
             {
@@ -694,7 +695,8 @@ namespace ZapretTray.Core
                 catch (Exception) { hasCurl = false; }
 
                 results.Discord = ProbeDiscord(overall, hasCurl);
-                results.Youtube = ProbeYoutube(overall, hasCurl);
+                results.YoutubeSkipped = !includeYoutube;
+                if (includeYoutube) results.Youtube = ProbeYoutube(overall, hasCurl);
                 // 1.1.0: голос Discord — отдельная диагностика, не влияет на Discord-медиа и вердикт.
                 // Свой бюджет не больше 5 с; при исчерпанном общем лимите даём минимум 0.5 с.
                 int remaining = _overallLimitMs - (int)overall.ElapsedMilliseconds;
@@ -708,7 +710,7 @@ namespace ZapretTray.Core
 
                 LogFiles.AppendAppLog(_logDirectory, string.Format(Strings.ProbeLogFormat,
                     results.Discord.State + "/" + results.Discord.Reason + " (" + results.Discord.HttpSummary + ")",
-                    YoutubeLogSummary(results.Youtube),
+                    includeYoutube ? YoutubeLogSummary(results.Youtube) : Strings.YoutubeIgnored,
                     results.Voice == null ? "" : results.Voice.LogSummary,
                     results.DurationMs, results.OverallError));
                 return results;

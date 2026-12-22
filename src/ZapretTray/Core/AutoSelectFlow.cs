@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace ZapretTray.Core
 {
@@ -30,12 +31,14 @@ namespace ZapretTray.Core
         public ProbeResults FirstProbe { get; set; }
         public bool RestoredFirst { get; set; }
         public bool RestoreVerifiedDiscord { get; set; }
+        public string PreviousConfig { get; set; }
 
         public AutoSelectFlowResult()
         {
             Winner = "";
             FirstDiscordOk = "";
             LastChoiceRaw = "";
+            PreviousConfig = "";
             CheckedConfigs = new List<string>();
         }
 
@@ -46,13 +49,14 @@ namespace ZapretTray.Core
     }
 
     /// <summary>
-    /// Комбинированный автоподбор (шаг 4): кандидат движка (без -Config), проверка Discord+YouTube,
-    /// затем перебор остальных ALT в естественном порядке (-Config ...). Критерий успеха —
-    /// Discord-медиа OK и YouTube (сайт) OK. Если YouTube не OK нигде — восстанавливается первый
-    /// Discord-OK конфиг; при отмене — тоже. Движок и проверка вызываются только через интерфейсы.
+    /// Сначала кандидат движка без -Config. Если требуется YouTube и он недоступен,
+    /// проверяем оставшиеся ALT, сохраняя первый Discord-OK для восстановления.
     /// </summary>
     public sealed class AutoSelectFlow
     {
+        // Restore after cancel/DiscordOnly uses the same engine launch + probe as a normal attempt.
+        // A real LaunchAlt takes ~9-12 s, so the old 8 s limit killed a healthy restore mid-probe.
+        public const int RestoreLimitMs = 40000;
         private readonly IEngineHost _engine;
         private readonly IProbeService _probe;
         private readonly Func<BypassSnapshot> _getSnapshot;
@@ -63,10 +67,13 @@ namespace ZapretTray.Core
         private readonly Action<int, int, string> _onProgress;
         private readonly Func<bool> _isCancelled;
         private readonly Func<DateTime> _utcNow;
+        private readonly bool _includeYoutube;
+        private readonly Func<long> _elapsed;
 
         public AutoSelectFlow(IEngineHost engine, IProbeService probe, Func<BypassSnapshot> getSnapshot,
             string localAppData, string logDirectory, string zapretDir, Action<string> engineLine,
-            Action<int, int, string> onProgress, Func<bool> isCancelled, Func<DateTime> utcNow = null)
+            Action<int, int, string> onProgress, Func<bool> isCancelled, Func<DateTime> utcNow = null,
+            bool includeYoutube = true, Func<long> elapsed = null)
         {
             if (engine == null) throw new ArgumentNullException("engine");
             if (probe == null) throw new ArgumentNullException("probe");
@@ -80,6 +87,8 @@ namespace ZapretTray.Core
             _engineLine = engineLine;
             _onProgress = onProgress;
             _isCancelled = isCancelled;
+            _includeYoutube = includeYoutube;
+            _elapsed = elapsed;
             _utcNow = utcNow ?? (() => DateTime.UtcNow);
         }
 
@@ -103,7 +112,7 @@ namespace ZapretTray.Core
             {
                 if (string.Equals(configs[i], name, StringComparison.OrdinalIgnoreCase)) { index = i + 1; break; }
             }
-            Log(string.Format(Strings.AutoSelectProgressFormat, index, configs.Count, name));
+            Log(string.Format(_includeYoutube ? Strings.AutoSelectProgressFormat : Strings.DiscordProgress, index, configs.Count, name));
             if (_onProgress == null) return;
             try { _onProgress(index, configs.Count, name); }
             catch (Exception) { }
@@ -115,10 +124,11 @@ namespace ZapretTray.Core
             catch (Exception) { return null; }
         }
 
-        private EngineRunResult RunEngine(IList<string> args)
+        private EngineRunResult RunEngine(IList<string> args, EngineAttempt attempt)
         {
             EngineRunResult run;
-            try { run = _engine.Run(args, _engineLine); }
+            if (attempt.StopRequested()) return new EngineRunResult();
+            try { run = _engine.Run(args, _engineLine, attempt); }
             catch (Exception ex)
             {
                 run = new EngineRunResult();
@@ -140,10 +150,20 @@ namespace ZapretTray.Core
             return run;
         }
 
+        private ProbeResults RunProbe(EngineAttempt attempt)
+        {
+            if (attempt.StopRequested()) return null;
+            // ProbeService bounds its I/O. Never publish late probe results.
+            Task<ProbeResults> task = Task.Run(() => RunProbeSafe());
+            while (!task.Wait(50))
+                if (attempt.StopRequested()) return null;
+            return task.Result;
+        }
+
         private ProbeResults RunProbeSafe()
         {
             ProbeResults results;
-            try { results = _probe.Run(); }
+            try { results = _probe.Run(_includeYoutube); }
             catch (Exception ex) { results = ProbeResults.InternalError(ex.Message); }
             if (results == null) results = ProbeResults.InternalError("нет результата");
             return results;
@@ -215,12 +235,47 @@ namespace ZapretTray.Core
             AutoSelectFlowResult result = new AutoSelectFlowResult();
             List<string> configs = FlowsealConfigs.List(_dir);
             result.TotalConfigs = configs.Count;
-            Log(string.Format(Strings.AutoSelectLogStartFormat, configs.Count));
+            BypassSnapshot initial = GetSnapshotSafe();
+            if (initial != null && initial.Kind == BypassKind.RunningManual
+                && initial.Processes != null && initial.Processes.Count > 0)
+            {
+                string previous = FlowsealConfigs.FindIgnoreCase(configs, FlowsealConfigs.ReadLastChoice(_localAppData));
+                if (!string.IsNullOrEmpty(previous)) result.PreviousConfig = previous;
+            }
+            Log(_includeYoutube ? string.Format(Strings.AutoSelectLogStartFormat, configs.Count)
+                : Strings.DiscordCandidate + " YouTube " + Strings.YoutubeIgnored);
+            using (EngineAttempt attempt = new EngineAttempt(Cancelled, EngineAttempt.DefaultLimitMs, _elapsed))
+            {
+                FirstCandidate(result, configs, beforePids, attempt);
+                if (attempt.StopRequested())
+                {
+                    bool cancelled = attempt.Cancelled;
+                    result.Outcome = cancelled ? AutoSelectFlowOutcome.Cancelled : AutoSelectFlowOutcome.EarlyEngineFailure;
+                    result.Winner = result.FirstDiscordOk = "";
+                    result.Probe = result.FirstProbe = null;
+                    result.FirstResult.ExitCode = -1;
+                    result.FirstResult.LaunchError = cancelled ? Strings.AutoSelectCancelledTitle : Strings.AttemptTimeout;
+                    if (cancelled && result.PreviousConfig.Length > 0)
+                        FinishRestore(result, configs, result.PreviousConfig);
+                    else
+                        Log(result.FirstResult.LaunchError);
+                    return result;
+                }
+            }
+            if (result.FirstDiscordOk.Length > 0 && result.Outcome != AutoSelectFlowOutcome.Success)
+                return SelectRemaining(result, configs, result.FirstDiscordOk);
+            return result;
+        }
+
+        private void FirstCandidate(AutoSelectFlowResult result, IList<string> configs, IList<int> beforePids,
+            EngineAttempt attempt)
+        {
 
             // (1) Движковый автоподбор как раньше: без -Config.
-            EngineRunResult first = RunEngine(EngineCommands.AutoSelect(_dir));
+            EngineRunResult first = RunEngine(EngineCommands.AutoSelect(_dir), attempt);
             result.FirstResult = first;
             result.EngineResult = first;
+            if (attempt.StopRequested()) return;
 
             BypassSnapshot snap = GetSnapshotSafe();
             result.ConflictOrService = snap != null
@@ -242,37 +297,41 @@ namespace ZapretTray.Core
             {
                 // Ошибка/код 2/3/нет процесса/нет победителя — как раньше, без перебора.
                 result.Outcome = AutoSelectFlowOutcome.EarlyEngineFailure;
-                return result;
+                return;
             }
 
             // (2) Проба кандидата: Discord ok + YouTube ok -> успех.
             Progress(configs, candidate);
-            ProbeResults probe = RunProbeSafe();
+            ProbeResults probe = RunProbe(attempt);
+            if (attempt.StopRequested()) return;
             result.FirstProbe = probe;
             result.Probe = probe;
             result.CheckedCount = 1;
             result.CheckedConfigs.Add(candidate);
-            Log(string.Format(Strings.AutoSelectLogCandidateFormat, candidate,
+            Log(string.Format(_includeYoutube ? Strings.AutoSelectLogCandidateFormat : Strings.DiscordCandidateLog, candidate,
                 ChainCoordinator.DiscordSummary(probe), ChainCoordinator.YoutubeSummary(probe)));
 
             bool discordOk = IsDiscordOk(probe);
-            bool youtubeOk = IsYoutubeOk(probe);
+            bool youtubeOk = !_includeYoutube || IsYoutubeOk(probe);
             if (!discordOk)
             {
                 // Discord не ok уже на первом кандидате — без перебора YouTube-цикла.
                 result.Outcome = AutoSelectFlowOutcome.CandidateDiscordNotOk;
                 result.Winner = candidate;
-                return result;
+                return;
             }
             result.FirstDiscordOk = candidate;
             if (youtubeOk)
             {
                 result.Outcome = AutoSelectFlowOutcome.Success;
                 result.Winner = candidate;
-                Log(string.Format(Strings.AutoSelectLogSuccessFormat, candidate, result.CheckedCount, result.TotalConfigs));
-                return result;
+                Log(string.Format(_includeYoutube ? Strings.AutoSelectLogSuccessFormat : Strings.DiscordSelection,
+                    candidate, result.CheckedCount, result.TotalConfigs));
             }
+        }
 
+        private AutoSelectFlowResult SelectRemaining(AutoSelectFlowResult result, IList<string> configs, string candidate)
+        {
             // (3) Discord ok, YouTube не ok -> перебор остальных general*.bat в естественном порядке.
             for (int i = 0; i < configs.Count; i++)
             {
@@ -285,18 +344,28 @@ namespace ZapretTray.Core
                     return result;
                 }
                 Progress(configs, name);
-                EngineRunResult run = RunEngine(EngineCommands.LaunchAlt(_dir, name));
-                BypassSnapshot applied;
-                if (!EngineApplied(run, configs, name, out applied))
+                EngineRunResult run;
+                ProbeResults p = null;
+                using (EngineAttempt attempt = new EngineAttempt(Cancelled, EngineAttempt.DefaultLimitMs, _elapsed))
                 {
+                    run = RunEngine(EngineCommands.LaunchAlt(_dir, name), attempt);
+                    BypassSnapshot applied;
+                    if (!attempt.StopRequested() && EngineApplied(run, configs, name, out applied))
+                        p = RunProbe(attempt);
                     result.CheckedCount++;
                     result.CheckedConfigs.Add(name);
-                    Log(string.Format(Strings.AutoSelectLogEngineFailFormat, name, DescribeEngineFailure(run, configs, name)));
-                    continue;
+                    if (attempt.StopRequested())
+                    {
+                        if (attempt.Cancelled) break;
+                        Log(Strings.AttemptTimeout + ": " + name);
+                        continue;
+                    }
+                    if (p == null)
+                    {
+                        Log(string.Format(Strings.AutoSelectLogEngineFailFormat, name, DescribeEngineFailure(run, configs, name)));
+                        continue;
+                    }
                 }
-                ProbeResults p = RunProbeSafe();
-                result.CheckedCount++;
-                result.CheckedConfigs.Add(name);
                 bool dOk = IsDiscordOk(p);
                 bool yOk = IsYoutubeOk(p);
                 Log(string.Format(Strings.AutoSelectLogYoutubeFailFormat, name,
@@ -328,6 +397,7 @@ namespace ZapretTray.Core
         private void FinishRestore(AutoSelectFlowResult result, IList<string> configs, string first)
         {
             result.Winner = first;
+            result.RestoredFirst = true;
             BypassSnapshot snap = GetSnapshotSafe();
             string last = FlowsealConfigs.ReadLastChoice(_localAppData);
             string lastFound = FlowsealConfigs.FindIgnoreCase(configs, last);
@@ -336,32 +406,44 @@ namespace ZapretTray.Core
                 && lastFound != null && string.Equals(lastFound, first, StringComparison.OrdinalIgnoreCase);
             if (!live)
             {
-                result.RestoredFirst = true;
-                EngineRunResult run = RunEngine(EngineCommands.LaunchAlt(_dir, first));
-                result.EngineResult = run;
-                BypassSnapshot after;
-                if (EngineApplied(run, configs, first, out after))
+                bool cancelling = result.Outcome == AutoSelectFlowOutcome.Cancelled;
+                using (EngineAttempt restore = new EngineAttempt(cancelling ? null : (Func<bool>)Cancelled,
+                    RestoreLimitMs, _elapsed))
                 {
-                    ProbeResults p = RunProbeSafe();
-                    result.Probe = p;
-                    result.RestoreVerifiedDiscord = IsDiscordOk(p);
-                }
-                else
-                {
-                    result.Probe = result.FirstProbe;
-                    result.RestoreVerifiedDiscord = false;
+                    EngineRunResult run = RunEngine(EngineCommands.LaunchAlt(_dir, first), restore);
+                    result.EngineResult = run;
+                    BypassSnapshot after;
+                    ProbeResults p = !restore.StopRequested() && EngineApplied(run, configs, first, out after)
+                        ? RunProbe(restore) : null;
+                    result.RestoreVerifiedDiscord = !restore.StopRequested() && IsDiscordOk(p);
+                    result.Probe = result.RestoreVerifiedDiscord ? p : null;
+                    if (restore.Cancelled) result.Outcome = AutoSelectFlowOutcome.Cancelled;
+                    if (restore.TimedOut) Log(Strings.AttemptTimeout + ": " + first);
                 }
             }
-            else
+            else if (result.FirstProbe != null)
             {
                 result.Probe = result.FirstProbe;
                 result.RestoreVerifiedDiscord = IsDiscordOk(result.FirstProbe);
             }
+            else
+            {
+                // PreviousConfig was live before autoselect but has no cached probe (cancel in phase 1).
+                using (EngineAttempt verify = new EngineAttempt(null, RestoreLimitMs, _elapsed))
+                {
+                    ProbeResults p = RunProbe(verify);
+                    result.Probe = p;
+                    result.RestoreVerifiedDiscord = !verify.StopRequested() && IsDiscordOk(p);
+                    if (verify.TimedOut) Log(Strings.AttemptTimeout + ": " + first);
+                }
+            }
 
             if (result.Outcome == AutoSelectFlowOutcome.Cancelled)
-                Log(string.Format(Strings.AutoSelectLogCancelledFormat, result.CheckedCount, result.TotalConfigs, first));
+                Log(string.Format(result.RestoreVerifiedDiscord ? Strings.AutoSelectLogCancelledFormat
+                    : Strings.AutoSelectLogCancelledRestoreFailedFormat, result.CheckedCount, result.TotalConfigs, first));
             else
-                Log(string.Format(Strings.AutoSelectLogFallbackFormat, result.TotalConfigs, result.CheckedNames, first));
+                Log(string.Format(result.RestoreVerifiedDiscord ? Strings.AutoSelectLogFallbackFormat
+                    : Strings.AutoSelectLogFallbackRestoreFailedFormat, result.TotalConfigs, result.CheckedNames, first));
         }
     }
 }

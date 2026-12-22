@@ -50,10 +50,10 @@ namespace ZapretTray.Tests
             using (AboutForm about = new AboutForm(AppInfo.Version, new EmbeddedAssets(), 1f))
             using (StatusForm status = new StatusForm(null, 1f, 1f))
             {
-                Check("121 About caption and header", about.Text.Contains("1.2.1")
-                    && AnyControlTextContains(about, "Zapret Tray 1.2.1"));
-                Check("121 status caption and footer", status.Text.Contains("1.2.1")
-                    && AnyControlTextContains(status, "Zapret Tray 1.2.1 · движок"));
+                Check("122 About caption and header", about.Text.Contains("1.2.2")
+                    && AnyControlTextContains(about, "Zapret Tray 1.2.2"));
+                Check("122 status caption and footer", status.Text.Contains("1.2.2")
+                    && AnyControlTextContains(status, "Zapret Tray 1.2.2 · движок"));
             }
             string changes = File.ReadAllText(RepoPath("CHANGELOG.md"));
             int start = changes.IndexOf("## [1.2.1] - 2026-12-22", StringComparison.Ordinal);

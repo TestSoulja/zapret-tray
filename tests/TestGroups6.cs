@@ -586,6 +586,24 @@ namespace ZapretTray.Tests
 
         private static void TestCombinedAuto(string tmp)
         {
+            TestAutoOptions(tmp);
+            {
+                Harness h = new Harness(tmp, "cancel-first-engine");
+                h.SaveSettings("general.bat");
+                AppController c = h.MakeController();
+                bool interrupted = false;
+                h.Engine.Handler = delegate
+                {
+                    c.TryCancelAutoSelect();
+                    interrupted = h.Engine.Attempt != null && h.Engine.Attempt.StopRequested();
+                    return FakeEngineHost.Result(-1);
+                };
+                Check("cancel first engine returns idle", h.RunOp(c.TryAutoSelect) &&
+                    interrupted && h.LastOutcome.Title == Strings.AutoSelectCancelledTitle && !c.State.IsBusy && h.Probe.Calls == 0 &&
+                    h.LastOutcome.Message.Contains("проверено 0 из 3 конфигов.") &&
+                    !h.LastOutcome.Message.Contains("()") && !h.LastOutcome.Message.Contains("Оставлен") &&
+                    h.Engine.Calls.Count == 1, h.LastOutcome.Message);
+            }
             // --- B5: тексты кнопки, подтверждения и прогресса.
             Check("comb hint text", Strings.HintAutoSelect.Contains("Подберёт конфиг, где работают Discord и YouTube"),
                 Strings.HintAutoSelect);
@@ -1203,6 +1221,10 @@ namespace ZapretTray.Tests
                     form.CancelAutoSelectRequested += delegate { cancelClicks++; };
                     AppState auto = Ui4AutoState();
                     form.Bind(auto);
+                    Check("ui youtube checkbox accessible", form.AutoSelectYoutubeCheck.Visible &&
+                        form.AutoSelectYoutubeCheck.Checked && form.AutoSelectYoutubeCheck.WrapText &&
+                        form.AutoSelectYoutubeCheck.AccessibleName == Strings.AutoSelectYoutubeCheck &&
+                        form.AutoSelectYoutubeCheck.Height > 0 && !form.AutoSelectYoutubeCheck.Enabled);
                     Check("ui4 auto progress visible", form.AutoSelectProgressVisible &&
                         form.AutoSelectProgressText == auto.AutoSelectProgressText, form.AutoSelectProgressText);
                     Check("ui4 auto cancel visible enabled", form.CancelAutoSelectButton.Visible && form.CancelAutoSelectButton.Enabled &&
@@ -1304,14 +1326,14 @@ namespace ZapretTray.Tests
                     EqInt("scroll back to top", 0, form.ScrollY);
 
                     // --- Guard-проверки исходников: без пустого MouseWheel, меню трея без Clear при Opening.
-                    Eq("version release121", "1.2.1", AppInfo.Version);
+                    Eq("version release122", "1.2.2", AppInfo.Version);
                     string appDir = Path.Combine(Path.Combine(_root, "src"), "ZapretTray");
                     string manifestSource = File.ReadAllText(Path.Combine(appDir, "app.manifest"), Encoding.UTF8);
                     string programSource = File.ReadAllText(Path.Combine(appDir, "Program.cs"), Encoding.UTF8);
-                    Check("version manifest 121", manifestSource.Contains("version=\"1.2.1.0\""));
-                    Check("version program 121", programSource.Contains("AssemblyVersion(\"1.2.1.0\")") &&
-                        programSource.Contains("AssemblyFileVersion(\"1.2.1.0\")") &&
-                        programSource.Contains("AssemblyInformationalVersion(\"1.2.1\")"), programSource);
+                    Check("version manifest 122", manifestSource.Contains("version=\"1.2.2.0\""));
+                    Check("version program 122", programSource.Contains("AssemblyVersion(\"1.2.2.0\")") &&
+                        programSource.Contains("AssemblyFileVersion(\"1.2.2.0\")") &&
+                        programSource.Contains("AssemblyInformationalVersion(\"1.2.2\")"), programSource);
                     string statusSource = File.ReadAllText(Path.Combine(appDir, "UI", "StatusForm.cs"), Encoding.UTF8);
                     Check("scroll dock order without bring to front", statusSource.Contains("Controls.Add(_scroll);") &&
                         statusSource.Contains("Controls.Add(_footer);") &&

@@ -158,6 +158,8 @@ namespace ZapretTray.Core
         public string DiscordWatchdogBlockedReason { get; set; }
         // 1.1.0: настройка «не напоминать о hosts» и действия с hosts.
         public bool HostsReminderDisabled { get; set; }
+        public bool AutoSelectIncludeYoutube { get; set; }
+        public string AutoSelectYoutubeError { get; set; }
         public bool CanToggleHostsReminder { get; set; }
         public string HostsReminderBlockedReason { get; set; }
         // 1.2.1: ошибка сохранения настройки напоминаний (видна в UI и сбрасывается при успехе).
@@ -198,6 +200,7 @@ namespace ZapretTray.Core
 
         public AppState()
         {
+            AutoSelectIncludeYoutube = true;
             ZapretDir = "";
             Configs = new List<string>();
             SelectedConfig = "";
@@ -821,6 +824,7 @@ namespace ZapretTray.Core
         private SettingsLoadStatus _settingsLoadStatus;
         private string _settingsLoadNotice;
         private string _hostsReminderError;
+        private string _autoSelectYoutubeError = "";
         private ProbeResults _probeResults;
         private bool _probeStale;
         private bool _probeHadBypass;
@@ -1155,6 +1159,7 @@ namespace ZapretTray.Core
                 next.AutoConnectOnStart = _settings.AutoConnectOnStart;
                 next.DiscordWatchdogEnabled = _settings.DiscordWatchdogEnabled;
                 next.HostsReminderDisabled = _settings.HostsReminderDisabled;
+                next.AutoSelectIncludeYoutube = _settings.AutoSelectIncludeYoutube;
                 if (_settings.ExtraFields != null) next.ExtraFields = new Dictionary<string, object>(_settings.ExtraFields);
             }
             try { _settingsStore.Save(next); }
@@ -1590,6 +1595,8 @@ namespace ZapretTray.Core
             else { s.CanToggleDiscordWatchdog = true; s.DiscordWatchdogBlockedReason = ""; }
             // 1.1.0: настройка «не напоминать о hosts» и доступность действий с hosts.
             s.HostsReminderDisabled = _settings != null && _settings.HostsReminderDisabled;
+            s.AutoSelectIncludeYoutube = _settings == null || _settings.AutoSelectIncludeYoutube;
+            s.AutoSelectYoutubeError = _autoSelectYoutubeError;
             s.HostsReminderErrorText = _hostsReminderError ?? "";
             if (busy) { s.CanToggleHostsReminder = false; s.HostsReminderBlockedReason = Strings.ReasonBusy; }
             else { s.CanToggleHostsReminder = true; s.HostsReminderBlockedReason = ""; }
@@ -1663,7 +1670,8 @@ namespace ZapretTray.Core
             }
 
             // ----- Шаг 4: ход и отмена комбинированного автоподбора -----
-            bool autoSelectRunning = _busyKind == OperationKind.AutoSelect;
+            bool autoSelectRunning = _busyKind == OperationKind.AutoSelect ||
+                (_busyKind == OperationKind.StartupAutoFlow && !string.IsNullOrEmpty(_autoSelectProgress));
             s.AutoSelectRunning = autoSelectRunning;
             s.AutoSelectCancelPending = _autoSelectCancelRequested;
             if (autoSelectRunning)
@@ -2233,6 +2241,25 @@ namespace ZapretTray.Core
             RebuildState();
         }
 
+        public bool TrySetAutoSelectIncludeYoutube(bool enabled)
+        {
+            if (_busyKind != OperationKind.None || _settings == null) return false;
+            AppSettings next = _settings.Copy();
+            next.AutoSelectIncludeYoutube = enabled;
+            try { _settingsStore.Save(next); }
+            catch (Exception ex)
+            {
+                _autoSelectYoutubeError = string.Format(Strings.AutoSelectYoutubeSaveError, ex.Message);
+                LogFiles.AppendAppLog(LogDirectory, _autoSelectYoutubeError);
+                RebuildState();
+                return false;
+            }
+            _settings = next;
+            _autoSelectYoutubeError = "";
+            RebuildState();
+            return true;
+        }
+
         /// <summary>1.1.0: настройка «Больше не напоминать о hosts» (settings.json, schema 1).</summary>
         public bool TrySetHostsReminderDisabled(bool disabled)
         {
@@ -2539,7 +2566,8 @@ namespace ZapretTray.Core
             string dir = _settings.ZapretDir;
             List<int> beforePids = _snapshot.Processes.Select(p => p.Pid).OrderBy(p => p).ToList();
             _autoSelectCancelRequested = false;
-            _autoSelectProgress = Strings.AutoSelectProgressCandidate;
+            bool includeYoutube = _settings.AutoSelectIncludeYoutube;
+            _autoSelectProgress = includeYoutube ? Strings.AutoSelectProgressCandidate : Strings.DiscordCandidate;
 
             BeginBusy(OperationKind.AutoSelect, Strings.OpAutoSelect);
             ThreadPool.QueueUserWorkItem(delegate
@@ -2553,11 +2581,11 @@ namespace ZapretTray.Core
                         delegate (string line) { _lastEngineLine = line ?? ""; },
                         delegate (int idx, int total, string name)
                         {
-                            _autoSelectProgress = string.Format(Strings.AutoSelectProgressFormat, idx, total, name);
+                            _autoSelectProgress = string.Format(includeYoutube ? Strings.AutoSelectProgressFormat : Strings.DiscordProgress, idx, total, name);
                             PostToUi(delegate { if (_busyKind == OperationKind.AutoSelect) RebuildState(); });
                         },
                         delegate { return _autoSelectCancelRequested; },
-                        _utcNow);
+                        _utcNow, includeYoutube);
                     flowResult = flow.Run(beforePids);
                 }
                 catch (Exception ex)
@@ -2578,10 +2606,10 @@ namespace ZapretTray.Core
             return true;
         }
 
-        /// <summary>Отмена автоподбора: перебор прерывается между конфигами; текущая проверка доводится до конца.</summary>
+        /// <summary>Рабочий поток прерывает попытку и при необходимости восстанавливает первый ALT.</summary>
         public bool TryCancelAutoSelect()
         {
-            if (_busyKind != OperationKind.AutoSelect || _autoSelectCancelRequested) return false;
+            if (!_state.AutoSelectRunning || _autoSelectCancelRequested) return false;
             _autoSelectCancelRequested = true;
             LogFiles.AppendAppLog(LogDirectory, Strings.AutoSelectLogCancel);
             RebuildState();
@@ -2667,18 +2695,19 @@ namespace ZapretTray.Core
             OperationOutcome outcome;
             bool requestAutoProbe = false;
             bool hasFinalProbe = false;
-            ProbeResults finalProbe = flow.Probe ?? flow.FirstProbe;
+            ProbeResults finalProbe = flow.RestoredFirst ? flow.Probe : flow.Probe ?? flow.FirstProbe;
 
             if (flow.Outcome == AutoSelectFlowOutcome.EarlyEngineFailure)
             {
                 outcome = OutcomeBuilder.BuildAutoSelect(first, "", pidChanged, false, _snapshot.Processes.Count,
                     conflictOrService, "", lastChoiceRaw);
+                if (first.LaunchError == Strings.AttemptTimeout) outcome.Message = Strings.AttemptTimeout + "\n" + first.LogPath;
                 requestAutoProbe = first.Started && (first.ExitCode == 0 || first.ExitCode == 2) && ShouldAutoProbeAfterLaunch();
             }
             else
             {
                 winner = flow.Winner ?? "";
-                if (!string.IsNullOrEmpty(winner))
+                if (!string.IsNullOrEmpty(winner) && (!flow.RestoredFirst || flow.RestoreVerifiedDiscord))
                 {
                     string found = FlowsealConfigs.FindIgnoreCase(_configs, winner);
                     if (found != null)
@@ -2722,7 +2751,8 @@ namespace ZapretTray.Core
                     if (configClaimed)
                     {
                         outcome.Title = Strings.AutoSelectSuccessTitle;
-                        outcome.Message = string.Format(Strings.AutoSelectSuccessMessageFormat, winner, flow.CheckedCount, flow.TotalConfigs);
+                        outcome.Message = string.Format(_settings.AutoSelectIncludeYoutube ? Strings.AutoSelectSuccessMessageFormat
+                            : Strings.DiscordSelection, winner, flow.CheckedCount, flow.TotalConfigs);
                     }
                     else
                     {
@@ -2735,23 +2765,44 @@ namespace ZapretTray.Core
                 {
                     outcome.IsWarning = true;
                     outcome.Title = Strings.AutoSelectYoutubeFailedTitle;
-                    string message = string.Format(Strings.AutoSelectYoutubeFailedMessageFormat,
-                        flow.TotalConfigs, flow.CheckedNames, winner);
-                    if (!flow.RestoreVerifiedDiscord)
-                        message += "\n" + string.Format(Strings.AutoSelectRestoreFailedNoteFormat, winner);
+                    string message = flow.RestoreVerifiedDiscord
+                        ? string.Format(Strings.AutoSelectYoutubeFailedMessageFormat,
+                            flow.TotalConfigs, flow.CheckedNames, winner)
+                        : string.Format(Strings.AutoSelectYoutubeFailedRestoreFailedMessageFormat,
+                            flow.TotalConfigs, flow.CheckedNames, winner);
                     outcome.Message = message + logSuffix;
                 }
                 else
                 {
                     outcome.IsWarning = true;
                     outcome.Title = Strings.AutoSelectCancelledTitle;
-                    string message = string.IsNullOrEmpty(winner)
-                        ? string.Format(Strings.AutoSelectCancelledNoWinnerFormat,
-                            flow.CheckedCount, flow.TotalConfigs, flow.CheckedNames)
-                        : string.Format(Strings.AutoSelectCancelledMessageFormat,
-                            flow.CheckedCount, flow.TotalConfigs, flow.CheckedNames, winner);
-                    if (!flow.RestoreVerifiedDiscord && !string.IsNullOrEmpty(winner))
-                        message += "\n" + string.Format(Strings.AutoSelectRestoreFailedNoteFormat, winner);
+                    string names = flow.CheckedNames;
+                    bool hasNames = !string.IsNullOrEmpty(names);
+                    string message;
+                    if (string.IsNullOrEmpty(winner))
+                    {
+                        message = hasNames
+                            ? string.Format(Strings.AutoSelectCancelledNoWinnerFormat,
+                                flow.CheckedCount, flow.TotalConfigs, names)
+                            : string.Format(Strings.AutoSelectCancelledNoWinnerEmptyCheckedFormat,
+                                flow.CheckedCount, flow.TotalConfigs);
+                    }
+                    else if (flow.RestoreVerifiedDiscord)
+                    {
+                        message = hasNames
+                            ? string.Format(Strings.AutoSelectCancelledMessageFormat,
+                                flow.CheckedCount, flow.TotalConfigs, names, winner)
+                            : string.Format(Strings.AutoSelectCancelledEmptyCheckedMessageFormat,
+                                flow.CheckedCount, flow.TotalConfigs, winner);
+                    }
+                    else
+                    {
+                        message = hasNames
+                            ? string.Format(Strings.AutoSelectCancelledRestoreFailedMessageFormat,
+                                flow.CheckedCount, flow.TotalConfigs, names, winner)
+                            : string.Format(Strings.AutoSelectCancelledRestoreFailedEmptyCheckedMessageFormat,
+                                flow.CheckedCount, flow.TotalConfigs, winner);
+                    }
                     outcome.Message = message + logSuffix;
                 }
             }
@@ -2770,7 +2821,8 @@ namespace ZapretTray.Core
             if (!configClaimed) RefreshActiveMatching();
             RecordLaunchedBypassAndHide(pidChanged && result.Started);
 
-            if (flow.Outcome == AutoSelectFlowOutcome.EarlyEngineFailure)
+            if (flow.Outcome == AutoSelectFlowOutcome.EarlyEngineFailure ||
+                ((flow.RestoredFirst || flow.Outcome == AutoSelectFlowOutcome.Cancelled) && !flow.RestoreVerifiedDiscord))
             {
                 if (_probeResults != null) _probeStale = true;
             }
@@ -2843,9 +2895,20 @@ namespace ZapretTray.Core
                         delegate { return _monitor.GetNetworkStatus(true); },
                         _localAppData, LogDirectory, dir,
                         delegate (string line) { _lastEngineLine = line ?? ""; },
-                        null,
-                        null,
-                        _utcNow);
+                        delegate (int idx, int total, string name)
+                        {
+                            _autoSelectProgress = string.Format(_settings.AutoSelectIncludeYoutube ?
+                                Strings.AutoSelectProgressFormat : Strings.DiscordProgress, idx, total, name);
+                            PostToUi(delegate { if (_busyKind == OperationKind.StartupAutoFlow) RebuildState(); });
+                        },
+                        delegate { return _autoSelectCancelRequested; },
+                        _utcNow, _settings.AutoSelectIncludeYoutube);
+                    flow.AutoSelectStarting = delegate
+                    {
+                        _autoSelectProgress = _settings.AutoSelectIncludeYoutube ?
+                            Strings.AutoSelectProgressCandidate : Strings.DiscordCandidate;
+                        PostToUi(delegate { if (_busyKind == OperationKind.StartupAutoFlow) RebuildState(); });
+                    };
                     flowResult = flow.Run(request,
                         delegate (string purpose)
                         {
@@ -2966,6 +3029,7 @@ namespace ZapretTray.Core
         {
             if (probe == null || !probe.Completed || probe.SkippedBusy || probe.CheckedAtUtc == default(DateTime)) return false;
             if (probe.Discord == null || !string.Equals(probe.Discord.State, ProbeConstants.StateOk, StringComparison.Ordinal)) return false;
+            if (probe.YoutubeSkipped) return true;
             if (probe.Youtube == null) return false;
             string yt = probe.Youtube.State ?? "";
             return string.Equals(yt, ProbeConstants.StateOk, StringComparison.Ordinal)
@@ -3176,6 +3240,8 @@ namespace ZapretTray.Core
                     break;
             }
 
+            _autoSelectProgress = "";
+            _autoSelectCancelRequested = false;
             EndBusy();
             RebuildState();
         }
@@ -3678,6 +3744,7 @@ namespace ZapretTray.Core
             // 0.5.0: шаг 3 цепочки — StartupAutoFlow (закреплённый → сохранённый → автоподбор).
             options.UseStartupAutoFlow = true;
             options.PinnedConfig = pinned;
+            options.IncludeYoutube = _settings.AutoSelectIncludeYoutube;
 
             ChainCallbacks callbacks = new ChainCallbacks();
             callbacks.ConfirmFlowseal = delegate (FlowsealUpdatePlan plan)

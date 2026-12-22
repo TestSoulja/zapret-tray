@@ -95,6 +95,8 @@ namespace ZapretTray.UI
         private readonly FlatCheckBox _discordWatchdogCheck;
         // 1.1.0: настройка «больше не напоминать о hosts» и ручные действия с hosts.
         private readonly FlatCheckBox _hostsReminderCheck;
+        private readonly FlatCheckBox _youtubeCheck;
+        private readonly Label _youtubeError;
         private readonly Label _hostsReminderError;
         private readonly Label _launchNotice;
         private readonly Label _autostartStatus;
@@ -151,6 +153,8 @@ namespace ZapretTray.UI
         public Action<bool> AutoConnectToggleRequested;
         public Action<bool> DiscordWatchdogToggleRequested;
         public Action<bool> HostsReminderToggleRequested;
+        public Action<bool> AutoSelectYoutubeToggleRequested;
+        public FlatCheckBox AutoSelectYoutubeCheck { get { return _youtubeCheck; } }
         public event EventHandler FixHostsRequested;
         public event EventHandler RestoreHostsRequested;
         public event EventHandler UpdateHostsRequested;
@@ -483,6 +487,19 @@ namespace ZapretTray.UI
                 if (DiscordWatchdogToggleRequested != null) DiscordWatchdogToggleRequested(_discordWatchdogCheck.Checked);
             };
             // 1.1.0: «Больше не напоминать о hosts» (хранится в settings.json, schema 1).
+            _youtubeCheck = new FlatCheckBox();
+            _youtubeCheck.Text = Strings.AutoSelectYoutubeCheck;
+            _youtubeCheck.AccessibleName = _youtubeCheck.Text;
+            _youtubeCheck.Font = _bodyFont;
+            _youtubeCheck.BackColor = Theme.CardBackground;
+            _youtubeCheck.WrapText = true;
+            _youtubeCheck.CheckedChanged += delegate
+            {
+                if (!_updating && AutoSelectYoutubeToggleRequested != null)
+                    AutoSelectYoutubeToggleRequested(_youtubeCheck.Checked);
+            };
+            _youtubeError = NewLabel("", _smallFont, Theme.ErrorText, ContentAlignment.TopLeft, false);
+            _youtubeError.Visible = false;
             _hostsReminderCheck = new FlatCheckBox();
             _hostsReminderCheck.Text = Strings.HostsReminderCheckBox;
             _hostsReminderCheck.Font = _bodyFont;
@@ -513,6 +530,8 @@ namespace ZapretTray.UI
             _updatesCard.Controls.Add(_autostartCheck);
             _updatesCard.Controls.Add(_autoConnectCheck);
             _updatesCard.Controls.Add(_discordWatchdogCheck);
+            _updatesCard.Controls.Add(_youtubeCheck);
+            _updatesCard.Controls.Add(_youtubeError);
             _updatesCard.Controls.Add(_hostsReminderCheck);
             _updatesCard.Controls.Add(_hostsReminderError);
             _updatesCard.Controls.Add(_launchNotice);
@@ -621,6 +640,7 @@ namespace ZapretTray.UI
             _cancelChainButton.TabIndex = 16;
             _repairAutostartButton.TabIndex = 17;
             _cancelAutoSelectButton.TabIndex = 18;
+            _youtubeCheck.TabIndex = 19;
             _discordWatchdogCheck.TabIndex = 20;
             _hostsReminderCheck.TabIndex = 21;
             _fixHostsButton.TabIndex = 22;
@@ -1040,6 +1060,16 @@ namespace ZapretTray.UI
                 uy += autoCheckH;
                 _autoConnectCheck.SetBounds(innerLeftPad, uy, innerW, autoConnectCheckH);
                 uy += autoConnectCheckH;
+                int youtubeH = CheckBoxHeight(_youtubeCheck, innerW);
+                _youtubeCheck.SetBounds(innerLeftPad, uy, innerW, youtubeH);
+                uy += youtubeH;
+                if (_youtubeError.Visible)
+                {
+                    int width = Math.Max(1, innerW - Px(4));
+                    int height = MeasureTextHeight(_youtubeError.Text, _smallFont, width) + Px(2);
+                    _youtubeError.SetBounds(innerLeftPad + Px(4), uy, width, height);
+                    uy += height + Px(4);
+                }
                 _discordWatchdogCheck.SetBounds(innerLeftPad, uy, innerW, watchdogCheckH);
                 uy += watchdogCheckH;
                 _hostsReminderCheck.SetBounds(innerLeftPad, uy, innerW, hostsReminderCheckH);
@@ -1377,6 +1407,12 @@ namespace ZapretTray.UI
                 _discordWatchdogCheck.Enabled = s.CanToggleDiscordWatchdog;
                 _discordWatchdogCheck.Hint = s.CanToggleDiscordWatchdog ? "" : (s.DiscordWatchdogBlockedReason ?? "");
                 _tips.SetToolTip(_discordWatchdogCheck, _discordWatchdogCheck.Hint);
+                _youtubeCheck.Checked = s.AutoSelectIncludeYoutube;
+                _youtubeCheck.Enabled = !s.IsBusy;
+                _youtubeCheck.Hint = s.IsBusy ? Strings.ReasonBusy : "";
+                _tips.SetToolTip(_youtubeCheck, _youtubeCheck.Hint);
+                _youtubeError.Text = s.AutoSelectYoutubeError ?? "";
+                _youtubeError.Visible = _youtubeError.Text.Length > 0;
                 _hostsReminderCheck.Checked = s.HostsReminderDisabled;
                 _hostsReminderCheck.Enabled = s.CanToggleHostsReminder;
                 _hostsReminderCheck.Hint = s.CanToggleHostsReminder ? "" : (s.HostsReminderBlockedReason ?? "");
@@ -1418,7 +1454,7 @@ namespace ZapretTray.UI
                 SetButton(_startButton, s.CanStart, startHint);
                 SetButton(_stopButton, s.CanStop, s.CanStop ? "" : (s.StopBlockedReason ?? ""));
                 SetButton(_autoSelectButton, s.CanAutoSelect,
-                    s.CanAutoSelect ? Strings.HintAutoSelect : (s.AutoSelectBlockedReason ?? ""));
+                    s.CanAutoSelect ? (s.AutoSelectIncludeYoutube ? Strings.HintAutoSelect : Strings.DiscordHint) : (s.AutoSelectBlockedReason ?? ""));
                 SetButton(_probeButton, s.CanProbe, s.CanProbe ? "" : (s.ProbeBlockedReason ?? ""));
                 SetButton(_restartDiscordButton, s.CanRestartDiscord,
                     s.CanRestartDiscord ? "" : (s.RestartDiscordBlockedReason ?? ""));

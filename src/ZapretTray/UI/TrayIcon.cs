@@ -142,6 +142,11 @@ namespace ZapretTray.UI
             _statusForm.AutoConnectToggleRequested += delegate (bool enabled) { ToggleAutoConnect(enabled); };
             _statusForm.DiscordWatchdogToggleRequested += delegate (bool enabled) { ToggleDiscordWatchdog(enabled); };
             _statusForm.HostsReminderToggleRequested += delegate (bool disabled) { ToggleHostsReminder(disabled); };
+            _statusForm.AutoSelectYoutubeToggleRequested += delegate (bool enabled)
+            {
+                if (!_exiting && !_controller.TrySetAutoSelectIncludeYoutube(enabled))
+                    _statusForm.Bind(_controller.State);
+            };
             _statusForm.FixHostsRequested += delegate { ConfirmAndFixHosts(); };
             _statusForm.RestoreHostsRequested += delegate { ConfirmAndRestoreHosts(); };
             _statusForm.UpdateHostsRequested += delegate { ConfirmAndUpdateHosts(); };
@@ -777,7 +782,7 @@ namespace ZapretTray.UI
                 ApplyMenuAction(_menuUpdateHosts, s.CanUpdateHostsFlowseal,
                     s.CanUpdateHostsFlowseal ? "" : s.UpdateHostsFlowsealBlockedReason);
                 ApplyMenuAction(_menuAutoSelect, s.CanAutoSelect, s.AutoSelectBlockedReason);
-                _menuAutoSelect.ToolTipText = s.CanAutoSelect ? Strings.HintAutoSelect : (s.AutoSelectBlockedReason ?? "");
+                _menuAutoSelect.ToolTipText = s.CanAutoSelect ? (s.AutoSelectIncludeYoutube ? Strings.HintAutoSelect : Strings.DiscordHint) : (s.AutoSelectBlockedReason ?? "");
                 ApplyMenuAction(_menuProbe, s.CanProbe, s.CanProbe ? "" : s.ProbeBlockedReason);
                 ApplyMenuAction(_menuOpenFolder, s.CanOpenZapretFolder,
                     s.CanOpenZapretFolder ? "" : Strings.OpenFolderMissing);
@@ -933,7 +938,10 @@ namespace ZapretTray.UI
         private void ConfirmAndAutoSelect()
         {
             if (_exiting || !_controller.State.CanAutoSelect) return;
-            string text = AnyDiscordRunning() ? Strings.ConfirmAutoSelectDiscord : Strings.ConfirmAutoSelect;
+            bool discord = AnyDiscordRunning();
+            string text = _controller.State.AutoSelectIncludeYoutube
+                ? (discord ? Strings.ConfirmAutoSelectDiscord : Strings.ConfirmAutoSelect)
+                : (discord ? Strings.DiscordConfirmRestart : Strings.DiscordConfirm);
             if (!Confirm(text)) return;
             _controller.TryAutoSelect();
         }

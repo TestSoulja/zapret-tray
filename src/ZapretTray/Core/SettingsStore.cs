@@ -23,6 +23,7 @@ namespace ZapretTray.Core
         public bool DiscordWatchdogEnabled { get; set; }
         // 1.1.0: «не напоминать больше о hosts»; по умолчанию false, старые файлы читаются как false.
         public bool HostsReminderDisabled { get; set; }
+        public bool AutoSelectIncludeYoutube { get; set; }
         // Неизвестные поля из settings.json: сохраняются при записи, схема не ломается.
         internal Dictionary<string, object> ExtraFields { get; set; }
 
@@ -44,6 +45,7 @@ namespace ZapretTray.Core
             HadMissingLaunchSettings = false;
             DiscordWatchdogEnabled = false;
             HostsReminderDisabled = false;
+            AutoSelectIncludeYoutube = true;
             ExtraFields = new Dictionary<string, object>(StringComparer.Ordinal);
         }
     }
@@ -148,6 +150,9 @@ namespace ZapretTray.Core
                 object autoConnectValue;
                 object watchdogValue;
                 object hostsReminderValue;
+                object youtubeValue;
+                obj.TryGetValue("autoSelectIncludeYoutube", out youtubeValue);
+                if (youtubeValue != null && !(youtubeValue is bool)) throw new FormatException("autoSelectIncludeYoutube");
                 obj.TryGetValue("zapretDir", out dirValue);
                 obj.TryGetValue("selectedConfig", out cfgValue);
                 obj.TryGetValue("pinnedConfig", out pinValue);
@@ -164,6 +169,7 @@ namespace ZapretTray.Core
                 if (hostsReminderValue != null && !(hostsReminderValue is bool)) throw new FormatException("hostsReminderDisabled");
 
                 AppSettings settings = new AppSettings();
+                settings.AutoSelectIncludeYoutube = youtubeValue == null || (bool)youtubeValue;
                 settings.ZapretDir = dirValue == null ? "" : ((string)dirValue).Trim();
                 settings.SelectedConfig = cfgValue == null ? "" : ((string)cfgValue).Trim();
                 // Старые settings.json без pinnedConfig читаются: поле пустое.
@@ -180,7 +186,8 @@ namespace ZapretTray.Core
                 {
                     if (pair.Key == "schema" || pair.Key == "zapretDir" || pair.Key == "selectedConfig" || pair.Key == "pinnedConfig" ||
                         pair.Key == "autostartWithWindows" || pair.Key == "autoConnectOnStart" ||
-                        pair.Key == "discordWatchdogEnabled" || pair.Key == "hostsReminderDisabled") continue;
+                        pair.Key == "discordWatchdogEnabled" || pair.Key == "hostsReminderDisabled" ||
+                        pair.Key == "autoSelectIncludeYoutube") continue;
                     settings.ExtraFields[pair.Key] = pair.Value;
                 }
                 LastLoadStatus = SettingsLoadStatus.Loaded;
@@ -275,6 +282,7 @@ namespace ZapretTray.Core
             obj["autoConnectOnStart"] = settings.AutoConnectOnStart;
             obj["discordWatchdogEnabled"] = settings.DiscordWatchdogEnabled;
             obj["hostsReminderDisabled"] = settings.HostsReminderDisabled;
+            obj["autoSelectIncludeYoutube"] = settings.AutoSelectIncludeYoutube;
 
             JavaScriptSerializer serializer = new JavaScriptSerializer();
             string json = serializer.Serialize(obj);

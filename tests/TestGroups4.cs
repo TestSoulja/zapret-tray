@@ -763,7 +763,7 @@ namespace ZapretTray.Tests
                     Eq("ui updates hint hidden when no update", "", form.UpdatesHintText);
                     Check("ui buttons accessible", AllButtonsHaveAccessibleName(form) && !string.IsNullOrEmpty(form.ConfigCombo.AccessibleName) && !string.IsNullOrEmpty(form.CloseButton.AccessibleName));
                     Check("ui form title", form.Text == string.Format(Strings.StatusWindowTitleFormat, AppInfo.Version) &&
-                form.Text.Contains("1.2.1") && form.BackColor == Theme.PageBackground);
+                form.Text.Contains("1.2.2") && form.BackColor == Theme.PageBackground);
                     Check("ui form key preview", form.KeyPreview && form.MinimizeBox && form.MaximizeBox);
                     Check("ui content lays out", form.ContentHeight > 300, form.ContentHeight.ToString());
 

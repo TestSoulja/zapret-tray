@@ -681,8 +681,8 @@ namespace ZapretTray.Tests
                     readme.Contains("| `winws2.exe` (Flowseal, не трей) |") &&
                     readme.Contains("Замер на 1.1.0: 360 с, 21.12.2026, окно скрыто, обход работает, метод `Get-Process`"));
                 Check("120 docs readme status and fixed problems", readme.Contains("## Статус") &&
-                    readme.Contains("**1.2.1** — текущая версия (релиз [`v1.2.1`]") &&
-                    readme.Contains("**1.2.0** — предыдущая (релиз [`v1.2.0`]") &&
+                    readme.Contains("**1.2.2** — текущая версия (релиз [`v1.2.2`]") &&
+                    readme.Contains("**1.2.1** — предыдущая (релиз [`v1.2.1`]") &&
                     readme.Contains("**1.1.0** — релиз [`v1.1.0`]") && readme.Contains("e27918f") &&
                     readme.Contains("**1.0.0** — первый публичный релиз") &&
                     !readme.Contains("рабочем дереве") && !readme.Contains("ещё не создавались") &&
@@ -691,7 +691,7 @@ namespace ZapretTray.Tests
                     !readme.Contains("1.0.0) in-box") &&
                     !readme.Contains("__TESTS__") && Regex.IsMatch(readme, @"\d+ проверок"));
                 Check("120 docs features moved without old version tags", features.Contains("# Возможности Zapret Tray") &&
-                    features.Contains("**Статус:** 1.2.1") && features.Contains("Диагностика запуска (1.2.0)") &&
+                    features.Contains("**Статус:** 1.2.2") && features.Contains("Диагностика запуска (1.2.0)") &&
                     features.Contains("Свежесть блока `hosts` (1.2.0") &&
                     features.Contains("Экспорт текстовой диагностики (1.2.0; обновлено в 1.2.1)") &&
                     features.Contains("хвост `app.log`") &&

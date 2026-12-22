@@ -221,7 +221,7 @@ namespace ZapretTray.Core
     {
         string LogDirectory { get; }
         string GetLatestEngineLogPath();
-        EngineRunResult Run(IList<string> engineArgs, Action<string> onLine);
+        EngineRunResult Run(IList<string> engineArgs, Action<string> onLine, EngineAttempt attempt = null);
     }
 
     public static class LogFiles
@@ -424,7 +424,7 @@ namespace ZapretTray.Core
                 throw new IOException("SHA-256 извлечённого файла не совпал: " + path);
         }
 
-        public EngineRunResult Run(IList<string> engineArgs, Action<string> onLine)
+        public EngineRunResult Run(IList<string> engineArgs, Action<string> onLine, EngineAttempt attempt = null)
         {
             DateTime startedAt = _utcNow();
             Stopwatch watch = Stopwatch.StartNew();
@@ -547,10 +547,29 @@ namespace ZapretTray.Core
                 {
                     process.BeginOutputReadLine();
                     process.BeginErrorReadLine();
-                    process.WaitForExit();
-                    outDone.Wait(5000);
-                    errDone.Wait(5000);
-                    result.ExitCode = process.ExitCode;
+                    if (attempt != null) attempt.Attach(process);
+                    // Parameterless WaitForExit also waits for inherited output pipes indefinitely.
+                    while (!process.WaitForExit(50))
+                    {
+                        if (attempt == null || !attempt.StopRequested()) continue;
+                        attempt.StopTree(process);
+                        process.WaitForExit(1000);
+                        break;
+                    }
+                    Stopwatch drain = Stopwatch.StartNew();
+                    while ((!outDone.IsSet || !errDone.IsSet) && drain.ElapsedMilliseconds < 500)
+                    {
+                        if (attempt != null && attempt.StopRequested()) break;
+                        if (!outDone.IsSet) outDone.Wait(25);
+                        if (!errDone.IsSet) errDone.Wait(25);
+                    }
+                    if (attempt != null && attempt.StopRequested())
+                    {
+                        result.ExitCode = -1;
+                        result.LaunchError = attempt.Cancelled ? Strings.AutoSelectCancelledTitle : Strings.AttemptTimeout;
+                        lock (gate) writer.WriteLine(result.LaunchError + " (PID " + process.Id + ")");
+                    }
+                    else result.ExitCode = process.ExitCode;
                 }
                 finally
                 {
@@ -559,8 +578,11 @@ namespace ZapretTray.Core
                     process.Dispose();
                 }
 
-                result.Output = stdout.ToString();
-                result.ErrorOutput = stderr.ToString();
+                lock (gate)
+                {
+                    result.Output = stdout.ToString();
+                    result.ErrorOutput = stderr.ToString();
+                }
                 result.FinishedAtUtc = _utcNow();
                 result.DurationMilliseconds = watch.ElapsedMilliseconds;
 
