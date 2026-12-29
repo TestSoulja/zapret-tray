@@ -61,7 +61,7 @@
 - **Зелёный тест — не гарантия:** проверяются сайт, превью и видео-хост YouTube (не воспроизведение), а для голоса — только DNS/TCP (не UDP и не медиа-сессия).
 - **Отчёт без сети:** «Сохранить диагностику» открывает диалог записи текстового файла. «Скопировать» (в трее — «Скопировать диагностику») помещает текст в буфер обмена. Перед передачей проверь отчёт: в конце журнала могут быть пути, адреса и текст удалённых записей.
 - **Требования:** Windows 10 1903+ или Windows 11, .NET Framework 4.8, Windows PowerShell 5.1, системный `curl.exe`; для автозапуска — планировщик задач. GitHub — только по кнопке или шагу цепочки.
-- **Сборка и тесты:** `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1` → `dist\ZapretTray.exe` (1.2.3, in-box `csc.exe`, без NuGet); движок v1.12.0 не изменён. `powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1` → итог в строке `RESULT`. Для сравнения: у 1.2.2 было 3457 проверок.
+- **Сборка и тесты:** `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1` → `dist\ZapretTray.exe` (1.2.3, in-box `csc.exe`, без NuGet); движок v1.12.0 не изменён. `powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1` → итог в строке `RESULT`. Приёмка 1.2.3: пройдено 3974 из 3974 проверок в 60 группах.
 
 ## Обновление и удаление
 
